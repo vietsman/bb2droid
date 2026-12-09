@@ -1,0 +1,277 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 00:00:00 +0000
+Subject: [PATCH] usb: gadget: u_serial: no hang on a hangup with output
+ pending
+
+On the phone a root shell on ttyGS0 stopped answering for good after two
+USB resets half a second apart.  The hangup work waited in
+tty_ldisc_hangup() ("waiting (kworker/0:1) for ttyGS0 took too long, but
+we keep waiting..."), the shell never got its SIGHUP, and when the shell
+was finally killed (SysRq "Kill All Tasks" during the reboot)
+flush_to_ldisc() echoed into gs_write_room() of the closed tty and
+dereferenced a NULL port.
+
+1. tty_ldisc_hangup() waits without a timeout until no task holds a line
+   discipline reference, and __tty_hangup() sends SIGHUP only after that.
+   A shell in tcsetattr(TCSADRAIN), which mksh calls whenever it enters
+   or leaves line editing, holds a reference while tty_wait_until_sent()
+   waits for chars_in_buffer() to reach 0.  gs_chars_in_buffer() counted
+   the circular buffer even when nothing could drain it (bus suspended,
+   disconnected, host not reading), and without a flush_buffer method the
+   flush of the hangup left it as it was: the hangup and the shell waited
+   for each other.  gs_flush_buffer() now discards the buffer and wakes
+   the writers, and gs_chars_in_buffer() reports nothing pending while
+   the tty is being hung up (TTY_HUPPING).
+
+2. gs_close() clears tty->driver_data at the last close, but the line
+   discipline of that tty calls the driver until the tty core has halted
+   it.  Every method now returns early without a port and, under
+   port_lock, acts only while the port is still open on this tty, so the
+   write buffer of a closed port (freed when the port was disconnected)
+   is never touched.  gs_buf_free() resets the buffer fields and the size
+   helpers return 0 without a buffer.  gs_close() returns early without a
+   port (a failed open).
+
+Upstream changed the order in __tty_hangup() instead (25fdf2435139,
+"tty: Signal SIGHUP before hanging up ldisc", 3.10), which ends the wait
+of the process that gets the signal.  This driver change leaves the tty
+core as it is and ends the wait of any task.
+---
+ drivers/usb/gadget/u_serial.c | 103 +++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 97 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/usb/gadget/u_serial.c b/drivers/usb/gadget/u_serial.c
+index 42134c6..37094e2 100644
+--- a/drivers/usb/gadget/u_serial.c
++++ b/drivers/usb/gadget/u_serial.c
+@@ -192,6 +192,9 @@ static void gs_buf_free(struct gs_buf *gb)
+ {
+ 	kfree(gb->buf_buf);
+ 	gb->buf_buf = NULL;
++	gb->buf_size = 0;
++	gb->buf_get = NULL;
++	gb->buf_put = NULL;
+ }
+ 
+ /*
+@@ -213,6 +216,8 @@ static void gs_buf_clear(struct gs_buf *gb)
+  */
+ static unsigned gs_buf_data_avail(struct gs_buf *gb)
+ {
++	if (!gb->buf_buf)
++		return 0;
+ 	return (gb->buf_size + gb->buf_put - gb->buf_get) % gb->buf_size;
+ }
+ 
+@@ -224,6 +229,8 @@ static unsigned gs_buf_data_avail(struct gs_buf *gb)
+  */
+ static unsigned gs_buf_space_avail(struct gs_buf *gb)
+ {
++	if (!gb->buf_buf)
++		return 0;
+ 	return (gb->buf_size + gb->buf_get - gb->buf_put - 1) % gb->buf_size;
+ }
+ 
+@@ -900,6 +907,10 @@ static void gs_close(struct tty_struct *tty, struct file *file)
+ 	struct gs_port *port = tty->driver_data;
+ 	struct gserial	*gser;
+ 
++	/* a failed open (no port, no buffer) or a close after the last one */
++	if (!port)
++		return;
++
+ 	spin_lock_irq(&port->port_lock);
+ 
+ 	if (port->open_count != 1) {
+@@ -972,16 +983,39 @@ exit:
+ 	spin_unlock_irq(&port->port_lock);
+ }
+ 
++/*
++ * gs_close() sets tty->driver_data to NULL at the last close, but the line
++ * discipline of that tty can still call in until the tty core has halted it
++ * (echoes from flush_to_ldisc(), a hangup, a flush): every method below
++ * returns early without a port.  A method that read driver_data just before
++ * gs_close() cleared it still finds valid memory (ports are freed only by
++ * gserial_cleanup(), after the last close), and port_tty, set and cleared
++ * under port_lock, says whether the port is still open on this tty.  So no
++ * method touches the write buffer of a closed port, which gs_close() and
++ * gserial_disconnect() may have freed.
++ */
++static bool gs_port_open_on(struct gs_port *port, struct tty_struct *tty)
++{
++	return port->port_tty == tty;
++}
++
+ static int gs_write(struct tty_struct *tty, const unsigned char *buf, int count)
+ {
+ 	struct gs_port	*port = tty->driver_data;
+ 	unsigned long	flags;
+ 	int		status;
+ 
++	if (!port)
++		return 0;
++
+ 	pr_vdebug("gs_write: ttyGS%d (%p) writing %d bytes\n",
+ 			port->port_num, tty, count);
+ 
+ 	spin_lock_irqsave(&port->port_lock, flags);
++	if (!gs_port_open_on(port, tty)) {
++		spin_unlock_irqrestore(&port->port_lock, flags);
++		return 0;
++	}
+ 	if (count)
+ 		count = gs_buf_put(&port->port_write_buf, buf, count);
+ 	/* treat count == 0 as flush_chars() */
+@@ -996,13 +1030,17 @@ static int gs_put_char(struct tty_struct *tty, unsigned char ch)
+ {
+ 	struct gs_port	*port = tty->driver_data;
+ 	unsigned long	flags;
+-	int		status;
++	int		status = 0;
++
++	if (!port)
++		return 0;
+ 
+ 	pr_vdebug("gs_put_char: (%d,%p) char=0x%x, called from %p\n",
+ 		port->port_num, tty, ch, __builtin_return_address(0));
+ 
+ 	spin_lock_irqsave(&port->port_lock, flags);
+-	status = gs_buf_put(&port->port_write_buf, &ch, 1);
++	if (gs_port_open_on(port, tty))
++		status = gs_buf_put(&port->port_write_buf, &ch, 1);
+ 	spin_unlock_irqrestore(&port->port_lock, flags);
+ 
+ 	return status;
+@@ -1013,22 +1051,52 @@ static void gs_flush_chars(struct tty_struct *tty)
+ 	struct gs_port	*port = tty->driver_data;
+ 	unsigned long	flags;
+ 
++	if (!port)
++		return;
++
+ 	pr_vdebug("gs_flush_chars: (%d,%p)\n", port->port_num, tty);
+ 
+ 	spin_lock_irqsave(&port->port_lock, flags);
+-	if (port->port_usb)
++	if (gs_port_open_on(port, tty) && port->port_usb)
+ 		gs_start_tx(port);
+ 	spin_unlock_irqrestore(&port->port_lock, flags);
+ }
+ 
++/*
++ * Discard what has not been handed to the controller yet.  The tty core
++ * calls this on a hangup (tty_ldisc_hangup(), before it waits for the line
++ * discipline to go idle), on tcflush(TCOFLUSH) and on a signal character.
++ */
++static void gs_flush_buffer(struct tty_struct *tty)
++{
++	struct gs_port	*port = tty->driver_data;
++	unsigned long	flags;
++
++	if (!port)
++		return;
++
++	spin_lock_irqsave(&port->port_lock, flags);
++	if (gs_port_open_on(port, tty)) {
++		gs_buf_clear(&port->port_write_buf);
++		wake_up_interruptible(&port->drain_wait);
++	}
++	spin_unlock_irqrestore(&port->port_lock, flags);
++
++	/* tty_wait_until_sent() sleeps on tty->write_wait */
++	tty_wakeup(tty);
++}
++
+ static int gs_write_room(struct tty_struct *tty)
+ {
+ 	struct gs_port	*port = tty->driver_data;
+ 	unsigned long	flags;
+ 	int		room = 0;
+ 
++	if (!port)
++		return 0;
++
+ 	spin_lock_irqsave(&port->port_lock, flags);
+-	if (port->port_usb)
++	if (gs_port_open_on(port, tty) && port->port_usb)
+ 		room = gs_buf_space_avail(&port->port_write_buf);
+ 	spin_unlock_irqrestore(&port->port_lock, flags);
+ 
+@@ -1038,14 +1106,27 @@ static int gs_write_room(struct tty_struct *tty)
+ 	return room;
+ }
+ 
++/*
++ * While the tty is being hung up nothing counts as pending: a task that
++ * waits for the output to drain (tcsetattr(TCSADRAIN), which an interactive
++ * shell does at every prompt) holds a line discipline reference, and
++ * tty_ldisc_hangup() waits, without a timeout, for every such reference to
++ * be dropped, and only then sends SIGHUP.  Output that cannot drain (USB
++ * suspended, disconnected, or the host not reading) would keep both waiting
++ * for ever.
++ */
+ static int gs_chars_in_buffer(struct tty_struct *tty)
+ {
+ 	struct gs_port	*port = tty->driver_data;
+ 	unsigned long	flags;
+ 	int		chars = 0;
+ 
++	if (!port || test_bit(TTY_HUPPING, &tty->flags))
++		return 0;
++
+ 	spin_lock_irqsave(&port->port_lock, flags);
+-	chars = gs_buf_data_avail(&port->port_write_buf);
++	if (gs_port_open_on(port, tty))
++		chars = gs_buf_data_avail(&port->port_write_buf);
+ 	spin_unlock_irqrestore(&port->port_lock, flags);
+ 
+ 	pr_vdebug("gs_chars_in_buffer: (%d,%p) chars=%d\n",
+@@ -1068,7 +1149,7 @@ static void gs_unthrottle(struct tty_struct *tty)
+ 		return;
+ 
+ 	spin_lock_irqsave(&port->port_lock, flags);
+-	if (port->port_usb) {
++	if (gs_port_open_on(port, tty) && port->port_usb) {
+ 		/* Kickstart read queue processing.  We don't do xon/xoff,
+ 		 * rts/cts, or other handshaking with the host, but if the
+ 		 * read queue backs up enough we'll be NAKing OUT packets.
+@@ -1085,6 +1166,9 @@ static int gs_break_ctl(struct tty_struct *tty, int duration)
+ 	int		status = 0;
+ 	struct gserial	*gser;
+ 
++	if (!port)
++		return -ENODEV;
++
+ 	pr_vdebug("gs_break_ctl: ttyGS%d, send break (%d) \n",
+ 			port->port_num, duration);
+ 
+@@ -1103,6 +1187,9 @@ static int gs_tiocmget(struct tty_struct *tty)
+ 	struct gserial	*gser;
+ 	unsigned int result = 0;
+ 
++	if (!port)
++		return -ENODEV;
++
+ 	spin_lock_irq(&port->port_lock);
+ 	gser = port->port_usb;
+ 	if (!gser) {
+@@ -1133,6 +1220,9 @@ static int gs_tiocmset(struct tty_struct *tty,
+ 	struct gserial *gser;
+ 	int	status = 0;
+ 
++	if (!port)
++		return -ENODEV;
++
+ 	spin_lock_irq(&port->port_lock);
+ 	gser = port->port_usb;
+ 	if (!gser) {
+@@ -1174,6 +1264,7 @@ static const struct tty_operations gs_tty_ops = {
+ 	.write =		gs_write,
+ 	.put_char =		gs_put_char,
+ 	.flush_chars =		gs_flush_chars,
++	.flush_buffer =		gs_flush_buffer,
+ 	.write_room =		gs_write_room,
+ 	.chars_in_buffer =	gs_chars_in_buffer,
+ 	.unthrottle =		gs_unthrottle,

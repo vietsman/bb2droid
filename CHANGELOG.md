@@ -90,6 +90,19 @@ are in UTC.
   or `q20_audio_amp=`. A host test checks the mixer settings against the card's control list. The
   speaker has played on a phone; the microphone has recorded on a phone with the same settings
   set by hand, but not yet through the HAL.
+- Cameras in `dev` images (issue #43): `camera.q20` (`devices/classic/android/device/camera/`) is
+  now a camera HAL with image capture, device API 3.3, hardware level LEGACY. It finds the test
+  kernel's capture nodes (`q20_cam=v4l2`) by name, reads sizes, Bayer order and control ranges from
+  them (the rear module is an S5K3H7 or an OV8835), and turns the raw 10-bit frames into RGBA preview,
+  YUV_420_888 and JPEG (libjpeg-turbo, EXIF with orientation and a thumbnail) on the CPU, with auto
+  exposure from the frame statistics, grey-world white balance and a contrast-sweep autofocus on the
+  rear lens. Preview comes from the rear's binned 60 fps mode at up to 30 fps, stills from its
+  3280x1852 mode. The torch stays the flashlight tile's and becomes the rear camera's flash. Camcorder
+  profiles for both cameras (the AOSP Camera2 app crashed on a second camera without them), the
+  capture nodes' owner and SELinux type, and five camera features come with it. `gralloc.q20ion`
+  now allocates YUV buffers that only the CPU touches (camera YUV outputs, preview callbacks), with
+  `lock_ycbcr`; GPU, composer and encoder use of YUV stays refused. Host tests run the pipeline, 3A,
+  capture engine and camera3 device against a stand-in capture driver. Not yet run on a phone.
 - The torch from the flashlight tile of Quick Settings in `dev` images (issue #43): `camera.q20`,
   a camera HAL module for the torch only (`devices/classic/android/device/camera/`), loaded by the
   AOSP camera provider 2.4. It offers one back camera with a flash unit when the test kernel
@@ -99,6 +112,17 @@ are in UTC.
   is declared. `standard` images have no camera HAL (`Q20_CAMERA_HAL=none` is fixed). A host
   test checks the configuration and runs the torch logic against a fake kernel. Not yet run on a
   phone.
+- WebView on the GPU, in both flavours: the image's system WebView (Chromium 158.0.8127.92) is
+  built from LineageOS's prebuilt with a few instructions changed (`Q20WebView`,
+  `devices/classic/android/device/webview/`), so that Chromium's GPU information context may fall
+  back to OpenGL ES 2.0. The stock one refuses ES 2.0 there, and every WebView then draws in
+  software and shows video as a black rectangle. WebGL, WebGL 2 and WebGPU are always off for web
+  pages, so that page scripts cannot drive the 2014-era GPU driver. `patch-webview.py` makes the change during the
+  build, checks input and result against pinned SHA-256 values, keeps the library stored and
+  page-aligned, and stops the build when the WebView is updated. An overlay
+  (`Q20WebViewProviders`) makes `com.android.webview` the only WebView provider, so that Google's
+  WebView, which lacks the change, is never chosen. A host test runs the script on a made-up APK.
+  Not yet run on a phone.
 - `development.json` switches on WFI in the idle loop (`q20_idle=wfi`, which has run on a phone)
   and the torch (`q20_torch=on`) for test kernels.
 - `audio-tone record` (`tools/audio-tone`): captures from a PCM capture device and prints the
@@ -175,5 +199,13 @@ are in UTC.
   configuration fragment recorded a wrong tree state.
 - `bb10/loader/make-boot-bundle.sh` printed the command line cut short.
 - The serial watcher reopens a port that stops answering; `serial-cmd.sh` says why none came.
+- The modem SIM tools host test builds the host version of `qmi-query.c` on Linux too: under
+  `-std=c11` glibc did not declare `clock_gettime` and `CLOCK_MONOTONIC`, so `host-tests` failed
+  on the CI runners.
+- Codec2 software decoders take their linear buffers from shared memory (the BLOB allocator)
+  instead of ION: `debug.stagefright.c2-poolmask` in `vendor.prop`. With the default pool the
+  3.4 kernel's ION refused the buffers, so software decoders stopped at start (no ringtone,
+  notification sound or media on Android 11; on 12L a wake-up loop of SoundPool's decoder
+  threads, about 1500 rescheduling IPIs a second). From #71 by Lorenzo Giannoccaro.
 
 [Unreleased]: https://github.com/meowingwhitey/bb2droid/commits/main

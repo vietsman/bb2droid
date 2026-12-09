@@ -1,0 +1,636 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ARM: msm: Q20: camera: hold a camera powered for capture
+
+board-q20-camera.c powers a camera only for an ID probe and powers it
+down again within 2 s.  The capture driver needs the same power-up to
+last while it streams.
+
+q20_cam_hold(cam) runs the probe's checks (found as BB10 leaves it with
+the cameras closed, no RPM trouble this boot, not during reboot or
+suspend), the same power-up table and ID reads, and on success leaves
+the camera powered and reports which sensor answered.  Any failure runs
+the power-down table, as a probe does.  q20_cam_unhold(cam) runs the
+power-down table.  The 1 s gap after the last power-down is waited for
+instead of refused.  The 3 s backstop timer is not armed while a camera
+is held: the capture driver's stall watchdog, close, suspend and reboot
+handling and its panic notifier take its place, and this file's panic
+notifier still drives the resets and TLMM 22 low and stops MCLK.
+
+q20_cam=v4l2 (and v4l2,pll2) is accepted like q20_cam=on; the capture
+driver reads the same word.  A probe is refused while a camera is held.  /proc/q20_cam shows which
+camera is held.  No new register or pin is written.
+
+One new RPM request, for capture only: q20_cam_vfe_port_unhalt()
+un-halts the VFE's port on the multimedia fabric (ids 88/89, selector
+26: value 0, mask 0x80; msm_bus_rpm.c's port_unhalt for
+MSM_BUS_MASTER_PORT_VFE = 7) only when RPM status word 27 shows bit 7
+set while a capture gets no interrupt; BB10's camera finder read that
+word 0 in every phase.  The power-down halts it again (0x80, 0x80), also
+from the panic notifier (polled with udelay).  The answer is checked as
+for the rails; after a bad one no RPM request is sent until the next
+boot.  The words found at boot in status word 27 and request/ack 88/89
+are logged and shown in /proc/q20_cam.  The camera enum moves to
+board-q20-camera.h, shared with the capture driver.
+---
+ arch/arm/mach-msm/board-q20-camera.c | 317 ++++++++++++++++++++++++++++++++---
+ arch/arm/mach-msm/board-q20-camera.h |  43 +++++
+ 2 files changed, 339 insertions(+), 21 deletions(-)
+ create mode 100644 arch/arm/mach-msm/board-q20-camera.h
+
+diff --git a/arch/arm/mach-msm/board-q20-camera.c b/arch/arm/mach-msm/board-q20-camera.c
+index 6070207..cfb03cb 100644
+--- a/arch/arm/mach-msm/board-q20-camera.c
++++ b/arch/arm/mach-msm/board-q20-camera.c
+@@ -6,6 +6,8 @@
+  *
+  *   q20_cam=off   (default) nothing is read or written
+  *   q20_cam=on    at boot: prepare only (below); power only on request
++ *   q20_cam=v4l2  the same, and board-q20-camera-capture.c runs (v4l2,pll2: with
++ *                 BB10's clock rates); see that file
+  *
+  * What BB10 does, from its camera stack and the camera finder (the BB10
+  * phone in four phases: quiet, rear viewfinder, front viewfinder, closed):
+@@ -100,7 +102,12 @@
+  *     q20_cam_rails[]: BB10's open and closed words), REQ_SEL_0..2 (the
+  *     selector of that one regulator), REQ_CTX_0 = 1 (active set), APCS IPC
+  *     bit 2 (MSM_APCS_GCC_BASE + 8), then ACK_SEL_0..2 and ACK_CTX_0 = 0 as
+- *     rpm.c does after reading an answer.  One regulator per request, the
++ *     rpm.c does after reading an answer.  For capture only, also ids 88/89
++ *     (multimedia fabric port halt value/mask, selector 26) with the words of
++ *     q20_cam_port_vfe: 0/0x80 to un-halt the VFE port, only when status word
++ *     27 shows it halted while a capture gets no interrupt, and 0x80/0x80 to
++ *     halt it again at the power-down (also from the panic notifier, polled
++ *     with udelay).  One regulator or port per request, the
+  *     answer polled for 500 ms as board-q20-clkmeas.c does for the
+  *     multimedia fabric.  No answer, or an answer that is not this
+  *     request's: no RPM request until the next boot (a rail switched on may
+@@ -116,6 +123,12 @@
+  * (SSBI is read only: the model, 0x0C4 and 0x0CC), any other RPM resource,
+  * GSBI4_CTRL, PLL votes.  No CSI receiver, VFE or V4L2 device is set up.
+  *
++ * Capture (CONFIG_Q20_CAMERA_CAPTURE, board-q20-camera-capture.c) uses
++ * q20_cam_hold()/q20_cam_unhold() below: the same checks, tables, ID reads
++ * and writes as a probe, but the camera stays powered until released and
++ * the 3 s backstop timer is not armed (the capture driver's watchdog and
++ * notifiers take its place).  A probe is refused while a camera is held.
++ *
+  * Hidden unless the test initramfs is built in.
+  */
+ #include <linux/kernel.h>
+@@ -151,6 +164,7 @@
+ #include <mach/q20_rails.h>
+ 
+ #include "clock-local.h"
++#include "board-q20-camera.h"
+ 
+ /* ======================================================================== */
+ /* Constants                                                                */
+@@ -229,7 +243,6 @@
+ #define Q20_CAM_BACKSTOP_MS	3000	/* pins and MCLK off from the timer */
+ #define Q20_CAM_GAP_MS		1000	/* between the end of one probe and the next */
+ 
+-enum { Q20_CAM_REAR, Q20_CAM_FRONT, Q20_CAM_NCAMS };
+ static const char * const q20_cam_name[Q20_CAM_NCAMS] = { "rear", "front" };
+ 
+ /* ======================================================================== */
+@@ -290,6 +303,24 @@ static const struct q20_cam_rail q20_cam_rails[Q20_CAM_NRAILS] = {
+ };
+ static const char * const q20_cam_rail_name[Q20_CAM_NRAILS] = { "L16", "L12" };
+ 
++/*
++ * The VFE's port on the multimedia fabric (capture only, never for a probe).
++ * footswitch-8x60.c un-halts it with msm_bus_rpm.c's port_unhalt before it
++ * powers the VFE: RPM ids 88/89 (MSM_RPM_8960_ID_MMSS_FABRIC_CFG_HALT_0/_1,
++ * selector 26) = value/mask, one bit per port, MSM_BUS_MASTER_PORT_VFE = 7.
++ * "on" un-halts (value 0, mask bit 7), "off" halts again (value and mask
++ * bit 7).  Status word 27 (MSM_RPM_8960_STATUS_ID_MMSS_FABRIC_CFG_HALT)
++ * read 0 in every BB10 camera finder sample (quiet, torch, rear and front
++ * viewfinder, closed): BB10 runs with no multimedia port halted.  Sent only
++ * when that word shows bit 7 set while a capture gets no interrupt
++ * (q20_cam_vfe_port_unhalt), and taken back at the power-down.
++ */
++static const struct q20_cam_rail q20_cam_port_vfe = {
++	26, { 88, 89 }, { 0x00000000, 0x00000080 }, { 0x00000080, 0x00000080 }, 0
++};
++#define Q20_CAM_RPM_ST_MM_HALT	27		/* status word: multimedia fabric ports halted */
++#define Q20_CAM_PORT_VFE	BIT(7)
++
+ /* The only I2C transfers: a register pointer, then a read.  BB10's detect order. */
+ enum {
+ 	Q20_CAM_RD_S5K3H7,		/* rear, 0x0000: 0x3087 (or 0x0032) */
+@@ -400,12 +431,12 @@ static bool q20_cam_enabled;
+ 
+ static int __init q20_cam_setup(char *p)
+ {
+-	if (p && !strcmp(p, "on"))
+-		q20_cam_enabled = true;
++	if (p && (!strcmp(p, "on") || !strcmp(p, "v4l2") || !strcmp(p, "v4l2,pll2")))
++		q20_cam_enabled = true;		/* v4l2: also the capture driver, if built */
+ 	else if (p && !strcmp(p, "off"))
+ 		q20_cam_enabled = false;
+ 	else
+-		pr_warn("q20: cam: q20_cam=%s ignored: off or on\n", p ? p : "");
++		pr_warn("q20: cam: q20_cam=%s ignored: off, on, v4l2 or v4l2,pll2\n", p ? p : "");
+ 	return 0;
+ }
+ early_param("q20_cam", q20_cam_setup);
+@@ -420,6 +451,7 @@ static bool q20_cam_rpm_no_on;		/* no switch-on request until the next boot */
+ static bool q20_cam_rail_left;		/* a rail may have stayed on */
+ static ktime_t q20_cam_last_end;
+ static struct hrtimer q20_cam_backstop;
++static bool q20_cam_port_unhalted;	/* this file un-halted the VFE port: halt it again at the power-down */
+ 
+ /* What is on now; written by the probe thread (and cleared by the emergency off). */
+ static struct {
+@@ -433,7 +465,8 @@ static struct {
+ 	u32 found_cfg[Q20_CAM_NPINS];
+ 	u32 found_io[Q20_CAM_NPINS];
+ 	ktime_t t0;
+-} q20_cam_pw;
++	int held;			/* -1, or the camera kept powered for capture (q20_cam_hold) */
++} q20_cam_pw = { .held = -1 };
+ 
+ /* As read at boot and at the last read. */
+ struct q20_cam_snap {
+@@ -441,6 +474,7 @@ struct q20_cam_snap {
+ 	u32 bus_cfg[2], bus_io[2];
+ 	u32 cc[Q20_CAM_NCAMS], md[Q20_CAM_NCAMS], ns[Q20_CAM_NCAMS], dbg_i;
+ 	u32 rpm_ver, req[Q20_CAM_NRAILS][2], ack[Q20_CAM_NRAILS][2], ack_ctx;
++	u32 port_st, port_req[2], port_ack[2];	/* MM fabric halt: status word 27, request/ack 88/89 */
+ 	int pmic_rc;
+ 	u8 pmic[Q20_CAM_NRAILS];
+ 	u32 pll8;
+@@ -589,6 +623,11 @@ static void q20_cam_snapshot(struct q20_cam_snap *s)
+ 			s->ack[i][j] = __raw_readl(Q20_CAM_RPM_ACK(q20_cam_rails[i].id[j]));
+ 		}
+ 	s->ack_ctx = __raw_readl(Q20_CAM_RPM_CTRL(Q20_CAM_RPM_ACK_CTX_0));
++	s->port_st = __raw_readl(Q20_CAM_RPM(4 * Q20_CAM_RPM_ST_MM_HALT));
++	for (j = 0; j < 2; j++) {
++		s->port_req[j] = __raw_readl(Q20_CAM_RPM_REQ(q20_cam_port_vfe.id[j]));
++		s->port_ack[j] = __raw_readl(Q20_CAM_RPM_ACK(q20_cam_port_vfe.id[j]));
++	}
+ 	s->pmic_rc = 0;
+ 	for (i = 0; i < Q20_CAM_NRAILS && !s->pmic_rc; i++)
+ 		s->pmic_rc = q20_cam_pmic_rd(q20_cam_rails[i].pmic, &s->pmic[i]);
+@@ -661,13 +700,13 @@ static bool q20_cam_judge(const struct q20_cam_snap *s)
+ /* ======================================================================== */
+ 
+ /*
+- * One request for one rail with the words of q20_cam_rails[] (on: BB10's
+- * open words, off: its closed words), as msm_rpm_set_exclusive_noirq() of
+- * rpm.c, polled.  The only RPM write of this file.
++ * One request for one entry of q20_cam_rails[] (on: BB10's open words, off:
++ * its closed words) or q20_cam_port_vfe, as msm_rpm_set_exclusive_noirq() of
++ * rpm.c, polled (@atomic: with udelay, for the panic notifier).  The only
++ * RPM write of this file.
+  */
+-static noinline int q20_cam_rpm_send(int rail, bool on)
++static noinline int q20_cam_rpm_send(const struct q20_cam_rail *r, const char *name, bool on, bool atomic)
+ {
+-	const struct q20_cam_rail *r = &q20_cam_rails[rail];
+ 	const u32 *w = on ? r->on : r->off;
+ 	u32 sel[Q20_CAM_RPM_SEL_WORDS] = { 0 }, ack_sel[Q20_CAM_RPM_SEL_WORDS];
+ 	u32 ack_ctx = 0, ack0, ack1;
+@@ -675,16 +714,18 @@ static noinline int q20_cam_rpm_send(int rail, bool on)
+ 	bool sel_ok = true;
+ 	int i, rc = 0;
+ 
+-	if (rail < 0 || rail >= Q20_CAM_NRAILS || r->sel / 32 >= Q20_CAM_RPM_SEL_WORDS)
++	if (r != &q20_cam_rails[Q20_CAM_L16] && r != &q20_cam_rails[Q20_CAM_L12] && r != &q20_cam_port_vfe)
++		return -EINVAL;
++	if (r->sel / 32 >= Q20_CAM_RPM_SEL_WORDS)
+ 		return -EINVAL;
+ 	if (q20_cam_rpm_dead) {
+ 		q20_cam_note("RPM %s %s not sent: an earlier request got no clean answer (none until the next boot)",
+-			     q20_cam_rail_name[rail], on ? "on" : "off");
++			     name, on ? "on" : "off");
+ 		return -EIO;
+ 	}
+ 	if (on && q20_cam_rpm_no_on) {
+ 		q20_cam_note("RPM %s on not sent: an earlier switch-on was rejected or answered with other words",
+-			     q20_cam_rail_name[rail]);
++			     name);
+ 		return -EPERM;
+ 	}
+ 	if (__raw_readl(Q20_CAM_RPM(0)) != 3)
+@@ -692,7 +733,7 @@ static noinline int q20_cam_rpm_send(int rail, bool on)
+ 	ack_ctx = __raw_readl(Q20_CAM_RPM_CTRL(Q20_CAM_RPM_ACK_CTX_0));
+ 	if (ack_ctx) {
+ 		q20_cam_note("RPM %s %s not sent: ACK_CTX_0 0x%08x, an answer is waiting that is not this file's",
+-			     q20_cam_rail_name[rail], on ? "on" : "off", ack_ctx);
++			     name, on ? "on" : "off", ack_ctx);
+ 		return -EBUSY;
+ 	}
+ 	sel[r->sel / 32] = BIT(r->sel % 32);
+@@ -711,13 +752,16 @@ static noinline int q20_cam_rpm_send(int rail, bool on)
+ 		ack_ctx = __raw_readl(Q20_CAM_RPM_CTRL(Q20_CAM_RPM_ACK_CTX_0));
+ 		if (ack_ctx || ktime_to_ns(ktime_get()) > ktime_to_ns(end))
+ 			break;
+-		usleep_range(50, 100);
++		if (atomic)
++			udelay(50);
++		else
++			usleep_range(50, 100);
+ 	}
+ 	if (!ack_ctx) {
+ 		q20_cam_rpm_dead = true;
+ 		q20_cam_st.rpm_failed++;
+ 		q20_cam_note("RPM %s %s (0x%08x 0x%08x): NO ANSWER in %d ms; no RPM request until the next boot",
+-			     q20_cam_rail_name[rail], on ? "on" : "off", w[0], w[1],
++			     name, on ? "on" : "off", w[0], w[1],
+ 			     Q20_CAM_RPM_WAIT_US / 1000);
+ 		return -ETIMEDOUT;
+ 	}
+@@ -733,7 +777,7 @@ static noinline int q20_cam_rpm_send(int rail, bool on)
+ 		q20_cam_rpm_dead = true;
+ 		q20_cam_st.rpm_failed++;
+ 		q20_cam_note("RPM %s %s: UNEXPECTED ANSWER ACK_CTX_0 0x%08x ACK_SEL 0x%08x 0x%08x 0x%08x (left in place); no RPM request until the next boot",
+-			     q20_cam_rail_name[rail], on ? "on" : "off", ack_ctx,
++			     name, on ? "on" : "off", ack_ctx,
+ 			     ack_sel[0], ack_sel[1], ack_sel[2]);
+ 		return -EPROTO;
+ 	}
+@@ -751,7 +795,7 @@ static noinline int q20_cam_rpm_send(int rail, bool on)
+ 		q20_cam_st.rpm_failed++;
+ 	}
+ 	q20_cam_note("RPM %s %s: request 0x%08x 0x%08x, %s after %lld us, ack words 0x%08x 0x%08x%s",
+-		     q20_cam_rail_name[rail], on ? "on" : "off", w[0], w[1],
++		     name, on ? "on" : "off", w[0], w[1],
+ 		     rc == -ENOSPC ? "REJECTED" : "acknowledged",
+ 		     ktime_to_us(ktime_sub(ktime_get(), t0)), ack0, ack1,
+ 		     rc == -EBADMSG ? " (NOT the words sent)" : "");
+@@ -841,7 +885,7 @@ static int q20_cam_act(const struct q20_cam_step *s)
+ 		if (rail >= Q20_CAM_NRAILS)
+ 			return -EINVAL;
+ 		q20_cam_pw.rail_asked[rail] = true;
+-		rc = q20_cam_rpm_send(rail, true);
++		rc = q20_cam_rpm_send(&q20_cam_rails[rail], q20_cam_rail_name[rail], true, false);
+ 		if (rc == -EBUSY || rc == -EPERM || rc == -ENODEV || rc == -EIO || rc == -EINVAL)
+ 			q20_cam_pw.rail_asked[rail] = false;	/* nothing was sent */
+ 		if (rc)
+@@ -904,7 +948,7 @@ static int q20_cam_act(const struct q20_cam_step *s)
+ 			return -EINVAL;
+ 		if (!q20_cam_pw.rail_asked[rail])
+ 			break;
+-		rc = q20_cam_rpm_send(rail, false);
++		rc = q20_cam_rpm_send(&q20_cam_rails[rail], q20_cam_rail_name[rail], false, false);
+ 		if (rc && rc != -ENOSPC && rc != -EBADMSG) {
+ 			/* not sent, or no clean answer */
+ 			q20_cam_rail_left = true;
+@@ -1013,8 +1057,28 @@ static int q20_cam_run(const struct q20_cam_step *tab, int n, bool up)
+ 	return 0;
+ }
+ 
++/* The VFE port halted again, as it was found (after the capture driver stopped the VFE). */
++static void q20_cam_port_restore(bool atomic)
++{
++	int rc;
++
++	if (!q20_cam_port_unhalted)
++		return;
++	rc = q20_cam_rpm_send(&q20_cam_port_vfe, "VFE port", false, atomic);
++	if (rc) {
++		q20_cam_rpm_dead = true;	/* no further RPM request after a bad answer */
++		q20_cam_note("VFE port NOT halted again (%d): status word 27 0x%08x; no RPM request until the next boot",
++			     rc, __raw_readl(Q20_CAM_RPM(4 * Q20_CAM_RPM_ST_MM_HALT)));
++		return;
++	}
++	q20_cam_port_unhalted = false;
++	q20_cam_note("VFE port halted again as found: status word 27 0x%08x",
++		     __raw_readl(Q20_CAM_RPM(4 * Q20_CAM_RPM_ST_MM_HALT)));
++}
++
+ static void q20_cam_power_down(int cam)
+ {
++	q20_cam_port_restore(false);
+ 	if (cam == Q20_CAM_FRONT)
+ 		q20_cam_run(q20_cam_down_front, ARRAY_SIZE(q20_cam_down_front), false);
+ 	else
+@@ -1025,6 +1089,7 @@ static void q20_cam_power_down(int cam)
+ 		     q20_cam_rail_left ? "; a rail may still be on (see above)" : "");
+ 	q20_cam_pw.powered = false;
+ 	q20_cam_pw.found_saved = false;
++	q20_cam_pw.held = -1;
+ 	q20_cam_last_end = ktime_get();
+ }
+ 
+@@ -1082,14 +1147,22 @@ static int q20_cam_id(int r)
+ 	return rc ? rc : v;
+ }
+ 
++/* What the last identification found (q20_cam_hold reports it). */
++static int q20_cam_found_sensor = Q20_CAM_SENSOR_NONE;
++static int q20_cam_found_id;
++
+ static int q20_cam_identify(int cam, char *out, size_t len)
+ {
+ 	int a, b, c;
+ 
++	q20_cam_found_sensor = Q20_CAM_SENSOR_NONE;
++	q20_cam_found_id = 0;
+ 	if (cam == Q20_CAM_FRONT) {
+ 		a = q20_cam_id(Q20_CAM_RD_A2030);
+ 		if (a == 0x1501) {
+ 			snprintf(out, len, "front: A2030 (0x3000 = 0x1501 at 0x36)");
++			q20_cam_found_sensor = Q20_CAM_SENSOR_A2030;
++			q20_cam_found_id = a;
+ 			return 0;
+ 		}
+ 		snprintf(out, len, "front: no A2030 (0x36 reg 0x3000: %s%x)",
+@@ -1103,8 +1176,12 @@ static int q20_cam_identify(int cam, char *out, size_t len)
+ 	q20_cam_id(Q20_CAM_RD_VCM);
+ 	if (a == 0x3087 || a == 0x0032) {
+ 		snprintf(out, len, "rear: S5K3H7 (0x0000 = 0x%04x at 0x10)", a);
++		q20_cam_found_sensor = Q20_CAM_SENSOR_S5K3H7;
++		q20_cam_found_id = a;
+ 	} else if (b == 0x88 && c == 0x30) {
+ 		snprintf(out, len, "rear: OV8835 (0x300a/0x300b = 0x88/0x30 at 0x10)");
++		q20_cam_found_sensor = Q20_CAM_SENSOR_OV8835;
++		q20_cam_found_id = (b << 8) | c;
+ 	} else {
+ 		snprintf(out, len, "rear: neither S5K3H7 nor OV8835 (0x0000: %s%x, 0x300a: %s%x, 0x300b: %s%x)",
+ 			 a < 0 ? "error -" : "0x", a < 0 ? -a : a,
+@@ -1139,6 +1216,12 @@ static int q20_cam_probe(int cam)
+ 			 q20_cam_dead ? "reboot or power off under way" : "suspend under way");
+ 		goto refused;
+ 	}
++	if (q20_cam_pw.powered) {
++		rc = -EBUSY;
++		snprintf(verdict, sizeof(verdict), "refused: the %s camera is powered for capture",
++			 q20_cam_pw.held >= 0 ? q20_cam_name[q20_cam_pw.held] : "other");
++		goto refused;
++	}
+ 	if (q20_cam_last_end.tv64 &&
+ 	    ktime_to_ms(ktime_sub(ktime_get(), q20_cam_last_end)) < Q20_CAM_GAP_MS) {
+ 		rc = -EBUSY;
+@@ -1203,6 +1286,184 @@ refused:
+ }
+ 
+ /* ======================================================================== */
++/* Holding a camera powered for capture (board-q20-camera-capture.c)        */
++/* ======================================================================== */
++
++/*
++ * The probe above with one difference: on success the camera stays powered
++ * until q20_cam_unhold().  Same checks before power (found as BB10 leaves it
++ * closed, no RPM trouble this boot, not during reboot or suspend), the same
++ * power-up table, 2 s limit for the power-up and the ID reads, and the same
++ * power-down table on any failure.  The 3 s backstop timer is not armed for
++ * a held camera: the capture driver's stall watchdog, its close, suspend and
++ * reboot handling, and the panic notifiers (the capture driver's stops the
++ * receiver first, then this file's switches pins and MCLK off) end the hold.
++ * The 1 s gap after the last power-down is waited for, not refused.
++ */
++int q20_cam_hold(int cam, int *sensor, int *id, char *why, size_t len)
++{
++	const struct q20_cam_step *up;
++	char verdict[200];
++	s64 since;
++	int n, i, rc;
++
++	if (cam < 0 || cam >= Q20_CAM_NCAMS)
++		return -EINVAL;
++	for (;;) {
++		mutex_lock(&q20_cam_lock);
++		since = q20_cam_last_end.tv64 ?
++			ktime_to_ms(ktime_sub(ktime_get(), q20_cam_last_end)) : Q20_CAM_GAP_MS;
++		if (q20_cam_pw.powered || since >= Q20_CAM_GAP_MS)
++			break;
++		mutex_unlock(&q20_cam_lock);
++		msleep(Q20_CAM_GAP_MS - since);
++	}
++	verdict[0] = 0;
++	if (q20_cam_pw.powered) {
++		rc = -EBUSY;
++		snprintf(verdict, sizeof(verdict), "refused: the %s camera is powered",
++			 q20_cam_pw.held >= 0 ? q20_cam_name[q20_cam_pw.held] : "probe's");
++		goto out;
++	}
++	if (!q20_cam_ready || q20_cam_dead || q20_cam_asleep) {
++		rc = -EBUSY;
++		snprintf(verdict, sizeof(verdict), "refused: %s", !q20_cam_ready ? "no bus" :
++			 q20_cam_dead ? "reboot or power off under way" : "suspend under way");
++		goto out;
++	}
++	if (q20_cam_rpm_dead || q20_cam_rail_left || q20_cam_rpm_no_on) {
++		rc = -EIO;
++		snprintf(verdict, sizeof(verdict), "refused: %s until the next boot",
++			 q20_cam_rpm_dead ? "the RPM did not answer cleanly" :
++			 q20_cam_rail_left ? "a rail may have stayed on" :
++			 "an earlier switch-on was rejected");
++		goto out;
++	}
++	q20_cam_snapshot(&q20_cam_now);
++	if (!q20_cam_judge(&q20_cam_now)) {
++		rc = -EBUSY;
++		snprintf(verdict, sizeof(verdict), "refused: %s", q20_cam_judged);
++		goto out;
++	}
++	if (q20_cam_now.ack_ctx) {
++		rc = -EBUSY;
++		snprintf(verdict, sizeof(verdict), "refused: an RPM answer is waiting (ACK_CTX_0 0x%08x)",
++			 q20_cam_now.ack_ctx);
++		goto out;
++	}
++
++	q20_cam_st.probes++;
++	memset(&q20_cam_last, 0, sizeof(q20_cam_last));
++	q20_cam_last.cam = cam;
++	q20_cam_last.when = ktime_get();
++	for (i = 0; i < Q20_CAM_NPINS; i++) {
++		q20_cam_pw.found_cfg[i] = q20_cam_now.cfg[i];
++		q20_cam_pw.found_io[i] = q20_cam_now.io[i];
++	}
++	q20_cam_pw.found_saved = true;
++	q20_cam_note("hold %s for capture: found %s", q20_cam_name[cam], q20_cam_judged);
++	up = cam == Q20_CAM_REAR ? q20_cam_up_rear : q20_cam_up_front;
++	n = cam == Q20_CAM_REAR ? ARRAY_SIZE(q20_cam_up_rear) : ARRAY_SIZE(q20_cam_up_front);
++	q20_cam_pw.t0 = ktime_get();
++	q20_cam_pw.powered = true;
++	rc = q20_cam_run(up, n, true);
++	if (!rc)
++		rc = q20_cam_identify(cam, verdict, sizeof(verdict));
++	else
++		snprintf(verdict, sizeof(verdict), "%s: power-up stopped (%d), no read", q20_cam_name[cam], rc);
++	q20_cam_last.rc = rc;
++	if (rc) {
++		q20_cam_power_down(cam);
++		rc = rc == -ENODEV ? -ENODEV : -EIO;
++	} else {
++		q20_cam_pw.held = cam;
++		q20_cam_note("held for capture after %lld us",
++			     ktime_to_us(ktime_sub(ktime_get(), q20_cam_pw.t0)));
++		if (sensor)
++			*sensor = q20_cam_found_sensor;
++		if (id)
++			*id = q20_cam_found_id;
++	}
++	strlcpy(q20_cam_last.verdict, verdict, sizeof(q20_cam_last.verdict));
++	q20_cam_log("hold %s: %s (%d)", q20_cam_name[cam], verdict, rc);
++	mutex_unlock(&q20_cam_lock);
++	if (why)
++		strlcpy(why, verdict, len);
++	return rc;
++out:
++	q20_cam_st.refused++;
++	mutex_unlock(&q20_cam_lock);
++	if (why)
++		strlcpy(why, verdict, len);
++	return rc;
++}
++
++/* Power-down in BB10's order (the capture driver parks the lens and stops the receiver first). */
++void q20_cam_unhold(int cam)
++{
++	mutex_lock(&q20_cam_lock);
++	if (q20_cam_pw.powered && q20_cam_pw.held == cam) {
++		q20_cam_note("release %s", q20_cam_name[cam]);
++		q20_cam_power_down(cam);
++		q20_cam_log("release %s: powered down", q20_cam_name[cam]);
++	}
++	mutex_unlock(&q20_cam_lock);
++}
++
++/*
++ * The VFE port on the multimedia fabric, for a held camera whose capture got
++ * no interrupt: un-halted (q20_cam_port_vfe's "on" words) only when status
++ * word 27 shows it halted.  The answer is checked as for the rails; a bad
++ * one stops every further RPM request until the next boot.  1: sent and
++ * acknowledged, 0: not halted (nothing sent), < 0: refused or failed.
++ */
++int q20_cam_vfe_port_unhalt(char *why, size_t len)
++{
++	u32 st;
++	int rc;
++
++	mutex_lock(&q20_cam_lock);
++	st = __raw_readl(Q20_CAM_RPM(4 * Q20_CAM_RPM_ST_MM_HALT));
++	if (!q20_cam_pw.powered || q20_cam_pw.held < 0) {
++		rc = -EINVAL;
++		snprintf(why, len, "no camera held");
++	} else if (q20_cam_port_unhalted) {
++		rc = 0;
++		snprintf(why, len, "already un-halted (status word 27 0x%08x)", st);
++	} else if (!(st & Q20_CAM_PORT_VFE)) {
++		rc = 0;
++		snprintf(why, len, "not halted (status word 27 0x%08x): nothing sent", st);
++	} else if (q20_cam_rpm_dead || q20_cam_rpm_no_on) {
++		rc = -EIO;
++		snprintf(why, len, "halted (status word 27 0x%08x), but no RPM request is allowed until the next boot", st);
++	} else {
++		q20_cam_note("VFE port halted (status word 27 0x%08x, request 88/89 as found 0x%08x 0x%08x): un-halt",
++			     st, __raw_readl(Q20_CAM_RPM_REQ(88)), __raw_readl(Q20_CAM_RPM_REQ(89)));
++		rc = q20_cam_rpm_send(&q20_cam_port_vfe, "VFE port", true, false);
++		st = __raw_readl(Q20_CAM_RPM(4 * Q20_CAM_RPM_ST_MM_HALT));
++		if (rc) {
++			q20_cam_rpm_dead = true;	/* no further RPM request after a bad answer */
++			snprintf(why, len, "un-halt request failed (%d), status word 27 0x%08x; no RPM request until the next boot",
++				 rc, st);
++			q20_cam_note("%s", why);
++		} else {
++			q20_cam_port_unhalted = true;
++			rc = 1;
++			snprintf(why, len, "un-halted: words 88/89 0x00000000 0x00000080 acknowledged, status word 27 0x%08x", st);
++			q20_cam_note("VFE port %s", why);
++		}
++	}
++	mutex_unlock(&q20_cam_lock);
++	return rc;
++}
++
++/* The sensor I2C bus (adapter 4), or NULL when q20_cam=on did not bring it up. */
++struct i2c_adapter *q20_cam_bus(void)
++{
++	return q20_cam_ready ? q20_cam_adap : NULL;
++}
++
++/* ======================================================================== */
+ /* GSBI4                                                                    */
+ /* ======================================================================== */
+ 
+@@ -1457,6 +1718,11 @@ static int q20_cam_panic_event(struct notifier_block *nb, unsigned long ev, void
+ 		q20_cam_emergency();
+ 		pr_emerg("q20: cam: panic during a probe: resets low, MCLK off, TLMM 22 low; the rails are left to the restart\n");
+ 	}
++	if (q20_cam_port_unhalted && !q20_cam_rpm_dead &&
++	    !__raw_readl(Q20_CAM_RPM_CTRL(Q20_CAM_RPM_ACK_CTX_0))) {
++		q20_cam_port_restore(true);
++		pr_emerg("q20: cam: panic: VFE port halted again: %s\n", q20_cam_port_unhalted ? "NO" : "yes");
++	}
+ 	return NOTIFY_DONE;
+ }
+ 
+@@ -1528,6 +1794,12 @@ static int q20_cam_proc_show(struct seq_file *m, void *v)
+ 	seq_printf(m, "flags: rpm_dead %d rpm_no_on %d rail_left %d dead %d asleep %d\n",
+ 		   q20_cam_rpm_dead, q20_cam_rpm_no_on, q20_cam_rail_left, q20_cam_dead,
+ 		   q20_cam_asleep);
++	seq_printf(m, "held for capture: %s\n",
++		   q20_cam_pw.held >= 0 ? q20_cam_name[q20_cam_pw.held] : "none");
++	seq_printf(m, "VFE port: status word 27 0x%08x now (at boot 0x%08x, request 88/89 at boot 0x%08x 0x%08x ack 0x%08x 0x%08x); un-halted by this file: %s\n",
++		   __raw_readl(Q20_CAM_RPM(4 * Q20_CAM_RPM_ST_MM_HALT)), q20_cam_boot.port_st,
++		   q20_cam_boot.port_req[0], q20_cam_boot.port_req[1], q20_cam_boot.port_ack[0],
++		   q20_cam_boot.port_ack[1], q20_cam_port_unhalted ? "yes" : "no");
+ 	if (q20_cam_last.cam < 0) {
+ 		seq_puts(m, "last probe: none (echo probe rear|front > /proc/q20_cam)\n");
+ 	} else {
+@@ -1627,6 +1899,9 @@ static int __init q20_cam_init(void)
+ 			q20_cam_rail_name[i], q20_cam_boot.req[i][0], q20_cam_boot.req[i][1],
+ 			q20_cam_boot.ack[i][0], q20_cam_boot.ack[i][1], q20_cam_rails[i].pmic,
+ 			q20_cam_boot.pmic_rc ? "not read " : "", q20_cam_boot.pmic[i]);
++	pr_info("q20: cam: MM fabric port halt: status word 27 0x%08x, request 88/89 0x%08x 0x%08x ack 0x%08x 0x%08x (VFE = bit 7)\n",
++		q20_cam_boot.port_st, q20_cam_boot.port_req[0], q20_cam_boot.port_req[1],
++		q20_cam_boot.port_ack[0], q20_cam_boot.port_ack[1]);
+ 	pr_info("q20: cam: found %s\n", q20_cam_judged);
+ 
+ 	q20_cam_adap = q20_cam_bus_up();
+diff --git a/arch/arm/mach-msm/board-q20-camera.h b/arch/arm/mach-msm/board-q20-camera.h
+new file mode 100644
+index 0000000..99a1f13
+--- /dev/null
++++ b/arch/arm/mach-msm/board-q20-camera.h
+@@ -0,0 +1,43 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Copyright The bb2droid Authors */
++/*
++ * BlackBerry Classic (Q20): what board-q20-camera.c (power and sensor ID)
++ * offers board-q20-camera-capture.c (CSI, VFE and V4L2).
++ */
++#ifndef __ARCH_ARM_MACH_MSM_BOARD_Q20_CAMERA_H
++#define __ARCH_ARM_MACH_MSM_BOARD_Q20_CAMERA_H
++
++#include <linux/types.h>
++
++struct i2c_adapter;
++
++enum { Q20_CAM_REAR, Q20_CAM_FRONT, Q20_CAM_NCAMS };
++
++enum {
++	Q20_CAM_SENSOR_NONE,
++	Q20_CAM_SENSOR_S5K3H7,		/* rear, 7-bit 0x10, 0x0000 = 0x3087 (or 0x0032) */
++	Q20_CAM_SENSOR_OV8835,		/* rear, 7-bit 0x10, 0x300A/0x300B = 0x88/0x30 */
++	Q20_CAM_SENSOR_A2030,		/* front, 7-bit 0x36, 0x3000 = 0x1501 */
++};
++
++/*
++ * Power @cam with BB10's sequence, read the sensor ID, leave it powered.
++ * 0, or -EBUSY (refused for now, or the other camera is powered), -EIO
++ * (refused until the next boot, or power-up failed: powered down again),
++ * -ENODEV (no known sensor answered: powered down again).  @why gets the
++ * verdict line in any case.  Sleeps (RPM requests, delays).
++ */
++int q20_cam_hold(int cam, int *sensor, int *id, char *why, size_t len);
++/* Power-down of a held camera in BB10's order.  Sleeps. */
++void q20_cam_unhold(int cam);
++/*
++ * A held camera whose capture got no interrupt: un-halt the VFE's port on the
++ * multimedia fabric (RPM ids 88/89) only if RPM status word 27 shows it
++ * halted; halted again at the power-down.  1 sent and acknowledged, 0 not
++ * halted (nothing sent), < 0 refused or failed (@why says which).  Sleeps.
++ */
++int q20_cam_vfe_port_unhalt(char *why, size_t len);
++/* I2C adapter 4 (GSBI4), or NULL. */
++struct i2c_adapter *q20_cam_bus(void);
++
++#endif

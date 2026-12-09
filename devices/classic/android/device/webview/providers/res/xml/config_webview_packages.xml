@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright The bb2droid Authors -->
+<!-- The only WebView provider: the system WebView of the image (Q20WebView), whose GPU context may
+     fall back to OpenGL ES 2.0. WebViewUpdateService reads this list once at start-up. -->
+<webviewproviders>
+    <webviewprovider description="Android WebView" packageName="com.android.webview" availableByDefault="true" />
+</webviewproviders>

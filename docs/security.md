@@ -215,6 +215,23 @@ alternative manifest for the official LineageOS base, which was never built.
 Not in any image by default. If you add them at build time, Google's services are installed as
 privileged apps, as on any Android device with them.
 
+### WebView
+
+- The system WebView is LineageOS's prebuilt Chromium with a few instructions changed
+  (`devices/classic/android/device/webview`), so that it can use the Adreno 225. It is signed with
+  the image's default key like the stock module. Security fixes for it arrive only with a new
+  image: Google Play cannot update this package, and the overlay `Q20WebViewProviders` stops
+  Android from switching to Google's WebView. Each WebView update needs the change made again
+  before it can ship.
+- WebGL, WebGL 2 and WebGPU stay off for web pages in both flavours: the changed WebView always
+  reports them as blocklisted or disabled, whatever the GPU lists and command-line switches say,
+  and Chromium's GPU service then refuses every WebGL context. Page scripts cannot send shaders or
+  GL commands to the driver. Not verified on a phone.
+- What remains is the compositor's own use of GL: every app that shows a web page drives the
+  2014-era GPU driver from its own process to composite tiles and video frames, as hwui already
+  does for the rest of the screen. Page content reaches the driver only as pixels (tiles are
+  rastered on the CPU) and as decoded video frames.
+
 ## BB10 side
 
 ### The phone stays rooted

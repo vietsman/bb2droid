@@ -120,6 +120,7 @@ is acted on by init (`devices/classic/android/device/rootdir/etc/init.classic*.r
 | `q20_tpad=on` | Optical trackpad. `debug` (not in these files) prints the first motion reports, test kernel only | Minor, test kernel only: relative movement in the kernel log |
 | `androidboot.q20.logkmsg=1` | A root service copies selected logcat lines (boot progress, runtime errors, fatal messages) into the kernel log. `dev` images only; a `standard` image ignores the switch | App crash traces end up in the kernel log and the RAM console; one more long-running root process |
 | `ignore_loglevel` | Standard kernel switch: every kernel message reaches the consoles | Nothing by itself; makes the lines above more complete |
+| `q20_charge=on` (test kernel only) | Linux starts and stops charging with BB10's register values (see "Charging") | Charging is supervised by Linux code instead of BB10's battery manager: the end of charge, the temperature rows (and their 425 mA current) and the timeout are software. The PM8922's hardware limits as BB10 left them (4.35 V, at most 1075 mA, its battery temperature comparators, its 8 h timer) still apply |
 
 For a phone in daily use, start from `default.json` with the kernel of
 `q20_android_defconfig`, and at least drop `androidboot.q20.logkmsg` and set `q20_wdt_max` to a
@@ -135,7 +136,7 @@ finite value together with `androidboot.q20.wdtguard=1`. SELinux enforcing, encr
 | `q20_wdt=takeover` | The kernel reprograms the AP watchdog and pets it from a timer. `deadman` would never pet it, so the phone returns to BB10 when it expires |
 | `q20_tft=pet` | Pets the PMIC watchdog, which would otherwise reset the phone under a minute after the handoff. Accepted: `leave`, `pet`, `off`, `none` |
 | `q20_ramcon=0x40000@0xBFF3B000` | Size and physical address of the persistent kernel log (RAM console) in preserved memory. It survives a reset and can be read from BB10. `make-atags.py` rewrites this value from `trace_object` |
-| `androidboot.q20.wdtguard=0` | `1` starts a service that reboots cleanly shortly before the `q20_wdt_max` deadline. Without a deadline it has nothing to do |
+| `androidboot.q20.wdtguard=` | Not in `development.json` (default `1`): starts a service that reboots cleanly shortly before the `q20_wdt_max` deadline. With `q20_wdt_max=0` there is no deadline and it has nothing to do |
 
 ### Storage and connectivity
 
@@ -214,16 +215,17 @@ says what the kernel reads and writes.
 
 `development.json` carries `q20_torch=on`; `default.json` does not. The word needs `CONFIG_Q20_TORCH`
 (test configuration); `make-atags.py` refuses `on` for another kernel. On the phone the torch has run
-(patches 0096-0098): the LED lit at the brightness of BB10's torch and switched on and off cleanly. With
-those patches alone it went dark after about 22 s, when the chip's timer ended the event; patch 0099,
-which re-triggers the chip only after it reports the event done and so keeps the torch on up to
-`limit_s`, has not run on a phone yet. A `dev` image switches the torch from the flashlight tile of
+(patches 0096-0099): the LED lit at the brightness of BB10's torch and switched on and off cleanly, but
+it went dark after about 22 s, when the chip's one-shot timer ended the event; the re-trigger of patch
+0099 did not restart that timer. Patch 0106 (not run on a phone yet) keeps BB10's setting, no chip
+timer, so the torch stays on until `limit_s` or an off, and switches the chip's supply (LVS4) off at a
+kernel panic. A `dev` image switches the torch from the flashlight tile of
 Quick Settings through its camera HAL (`devices/classic/android/device/camera/`).
 
 | Switch | What it does |
 |---|---|
 | `q20_torch=off` | The default: nothing is read or written |
-| `q20_torch=on` | Brings up the GSBI8 I2C bus (only when it is found as BB10 left it) and offers the torch as `/sys/class/leds/torch`: 101.6 mA, BB10's level, off by itself after `limit_s` seconds (at most 300) and by the chip within 22.5 s if the kernel stops (it is re-triggered every 10 s while lit, with a short dip). Reads only until the first switch-on. Needs `q20_batt=on` and `q20_thermal=ro` or `on`: without their readings every switch-on is refused |
+| `q20_torch=on` | Brings up the GSBI8 I2C bus (only when it is found as BB10 left it) and offers the torch as `/sys/class/leds/torch`: 101.6 mA, BB10's level, off by itself after `limit_s` seconds (at most 300), on suspend, reboot and power off, and through LVS4 at a kernel panic. A hang without a panic leaves it on until the phone resets. Reads only until the first switch-on. Needs `q20_batt=on` and `q20_thermal=ro` or `on`: without their readings every switch-on is refused |
 
 `/proc/q20_torch` (root) shows the state and the chip's registers.
 [`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "Torch through the MAX77387",
@@ -244,6 +246,13 @@ kernel. Not run on a phone yet. At boot it powers nothing; a camera is powered o
 [`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "Camera power and sensor ID probe",
 says what the kernel reads and writes.
 
+| `q20_cam=v4l2` | Everything of `on`, plus camera capture: two V4L2 capture nodes (`q20-rear`, `q20-front`) for the camera HAL and the test node `/proc/q20_cam_cap`. Needs `CONFIG_Q20_CAMERA_CAPTURE` (`make-atags.py` refuses it for another kernel). Nothing is powered at boot; the first open of the rear node powers the rear camera for about 20 ms to read which sensor is fitted |
+| `q20_cam=v4l2,pll2` | The same with BB10's clock rates, which need PLL2 (started for a stream while a camera is held, with BB10's values found at boot, and stopped after it; PLL8 alone when PLL2 is found in use). The development line's choice |
+
+Still pictures at full resolution need more contiguous memory than the default 16 MiB CMA area:
+`cma=64M` on the command line. [`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md),
+"Camera capture", says what the kernel reads and writes.
+
 ### CPU clock and screen-off polls (test kernel only)
 
 The words need `CONFIG_Q20_CPUFREQ_MUX` and `CONFIG_Q20_SCREENOFF` (test configuration);
@@ -256,9 +265,21 @@ switch and the camera power-up happen only when written to their `/proc` files.
 | `q20_cpufreq=off`, `q20_screenoff=off` | The defaults: nothing is read, written or changed |
 | `q20_cpufreq=on` | Creates `/proc/q20_cpufreq`; the cores stay at 1512 MHz. `echo 384`, `756` or `1512` to that file moves both cores to that clock by their clock multiplexers alone (no voltage change), after checking that the clock sources are as BB10 left them |
 | `q20_screenoff=on` | While the screen is off (backlight 0): the keypad, display refresh, holster, USB watch, temperature and battery polls run less often; the power key is still read every 40 ms and wakes the screen as before. `/proc/q20_screenoff` shows the state |
+| `q20_standby=mmfab` (or `panel`, `on` for both, comma separated) | Needs `q20_screenoff=on` and `CONFIG_Q20_STANDBY`. While the screen is off: `mmfab` sets the multimedia bus request of `q20_mmfab=` to 0 while the GPU sleeps and no camera is held, and restores it before the GPU wakes, before a camera powers up and when the screen comes on; `panel` sends Display Off and, when the screen comes on, one frame and Display On. The development line has `mmfab` only. A part that fails switches itself off; `echo mmfab=off > /proc/q20_standby` does it by hand, `echo panel=on` switches the panel part on for a test. The `gpu` part of the first version is gone (it hung the GPU on the phone): a value that names it is refused |
 
-[`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "Krait clock switch" and "Slower
-polls while the screen is blanked", say what the kernel reads and writes.
+[`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "Krait clock switch", "Slower
+polls while the screen is blanked" and "Standby while blanked", say what the kernel reads and
+writes.
+
+### Charging (test kernel only)
+
+| Switch | What it does |
+|---|---|
+| `q20_charge=off` | The default: Linux starts no charge. After a replug below full the phone says "Not charging" (BB10 left the charger switched off) |
+| `q20_charge=on` | Needs `q20_batt=on,rt,adc` (in place of `on,rt`), `q20_chg=leave` and `CONFIG_Q20_CHARGE`. Starts a charge with USB in, the battery at 6-53 C and the cell below 4.29 V (3.94 V above 42 C), and stops it at the end of charge, outside that range, after 8 hours or on any error (then until reboot), with BB10's register values only: 1075 mA at 18-42 C, 425 mA below and above (BB10's own rows; back to 1075 mA at every stop), and BB10's two start/stop writes. `cat /proc/q20_charge` shows the state; `echo stop > /proc/q20_charge` stops it until reboot |
+
+[`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "Charging the way BB10 does",
+lists the conditions and the writes.
 
 ### Input, sensors, power
 

@@ -30,6 +30,7 @@ struct q20_torch {
     int on;          /* the state the kernel last confirmed or read */
     int reported;    /* the state last given to the report callback */
     int read_failed; /* a read of the node failed during the last look (logged once) */
+    int held;        /* the camera with the flash unit is open: no reports (q20_torch_hold) */
     int stop;
 };
 
@@ -82,7 +83,7 @@ static void *report_thread(void *arg)
 
     pthread_mutex_lock(&torch->lock);
     while (!torch->stop) {
-        if (torch->reported != torch->on) {
+        if (!torch->held && torch->reported != torch->on) {
             int on = torch->on;
 
             torch->reported = on;
@@ -205,6 +206,16 @@ int q20_torch_is_on(struct q20_torch *torch)
     on = torch->on;
     pthread_mutex_unlock(&torch->lock);
     return on;
+}
+
+void q20_torch_hold(struct q20_torch *torch, int held)
+{
+    pthread_mutex_lock(&torch->lock);
+    torch->held = held != 0;
+    if (!torch->held)
+        torch->reported = torch->on;
+    pthread_cond_signal(&torch->wake);
+    pthread_mutex_unlock(&torch->lock);
 }
 
 void q20_torch_close(struct q20_torch *torch)

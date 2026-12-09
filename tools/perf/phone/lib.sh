@@ -43,17 +43,25 @@ int() { echo "${1%%.*}"; }
 # First line of a file, empty when it cannot be read.
 rd() { [ -r "$1" ] && head -n 1 "$1" 2>/dev/null; }
 
-# Name of a process or package, or "other". Kept: the platform's own packages, and names without
-# a dot (native daemons and kernel threads). The kernel keeps only the last 15 characters of a
-# process name, so "droid.launcher3" (com.android.launcher3) must match as well.
-pkgname() {
+# Whether a process or package name is printed by name (status 0) or as "other" (1). Kept: the
+# platform's own packages, and names without a dot (native daemons and kernel threads). The kernel
+# keeps only the last 15 characters of a process name, so "droid.launcher3"
+# (com.android.launcher3) must match as well.
+named() {
 	case $1 in
-	"") printf 'unknown' ;;
 	android | android.* | com.android.* | org.lineageos.* | com.google.android.* | org.bb2droid.* | \
-	*android* | *droid.* | *lineageos* | *.launcher3 | droid.launcher3) sp "$1" ;;
-	*.*) if [ "$PERF_NAMES" = all ]; then sp "$1"; else printf 'other'; fi ;;
-	*) sp "$1" ;;
+	*android* | *droid.* | *lineageos* | *.launcher3 | droid.launcher3) return 0 ;;
+	*.*) [ "$PERF_NAMES" = all ]; return ;;
 	esac
+	return 0
+}
+
+# Name of a process or package, or "other" (see named).
+pkgname() {
+	if [ -z "$1" ]; then printf 'unknown'
+	elif named "$1"; then sp "$1"
+	else printf 'other'
+	fi
 }
 
 # A component name (package/activity), or "other" when its package is not printed by name.

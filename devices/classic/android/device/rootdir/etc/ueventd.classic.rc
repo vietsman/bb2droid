@@ -60,6 +60,12 @@ firmware_directories /mnt/vendor/q20-firmware/
 # Input
 /dev/input/*              0660   root       input
 
+# Camera capture (test kernel with q20_cam=v4l2: "q20-rear" and "q20-front", the only V4L2
+# nodes of this kernel; the kernel creates them root 0600). The camera provider runs as cameraserver in
+# the group camera; SELinux keeps them to the camera HAL (camera/sepolicy, type q20_camera_device). Other
+# kernels have no /dev/video* and this line does nothing.
+/dev/video*               0660   system     camera
+
 # Modem and GPS: not supported yet. Kept closed.
 #/dev/smd*                0660   system     system
 #/dev/qmi*                0640   radio      radio

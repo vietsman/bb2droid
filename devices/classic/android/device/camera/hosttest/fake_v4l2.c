@@ -1,0 +1,651 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The bb2droid Authors
+
+/* A stand-in for the test kernel's capture driver, for the host tests of camera.q20. What it does: fake_v4l2.h. */
+#define _GNU_SOURCE 1
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <linux/videodev2.h>
+
+#include "fake_v4l2.h"
+
+#ifndef V4L2_PIX_FMT_SGBRG10P
+#define V4L2_PIX_FMT_SGBRG10P v4l2_fourcc('p', 'G', 'A', 'A')
+#endif
+
+#define OFFSET_STEP 0x1000000
+#define MAX_BUF 6
+#define HISTORY 16
+
+struct state {
+    struct fake_cam cam;
+    int present;
+    int owner;                 /* fd that allocated buffers, -1 none */
+    int nbuf;
+    size_t len;
+    int stride;
+    uint8_t *buf[MAX_BUF];
+    int queued[MAX_BUF + 1], nqueued;   /* FIFO of buffer indices with the driver */
+    struct {
+        int index;
+        uint32_t seq;
+        int64_t ts;
+        int error;
+    } done[MAX_BUF + 1];
+    int ndone;
+    uint32_t next_seq;         /* next frame the sensor makes */
+    int64_t t0;
+    struct {
+        uint32_t from;
+        int exp_us, gain, focus, pattern;
+    } hist[HISTORY];
+    int nhist;
+    int stalled;
+    /* The last picture made and what it was made from (making a 6 MP frame costs more than a frame time on a
+     * slow machine; the scene changes only with the settings). */
+    uint8_t *cache;
+    size_t cache_len;
+    int cache_key[8];
+};
+
+static struct state g_nodes[2];
+static int g_next_fd = 1;
+
+static const float k_patch_rgb[6][3] = {
+    {0.60f, 0.12f, 0.08f}, {0.12f, 0.50f, 0.15f}, {0.08f, 0.15f, 0.60f},
+    {0.90f, 0.90f, 0.90f}, {0.18f, 0.18f, 0.18f}, {0.03f, 0.03f, 0.03f},
+};
+
+void fake_patch(int patch, float rgb[3], float *x0, float *y0, float *x1, float *y1)
+{
+    memcpy(rgb, k_patch_rgb[patch], sizeof(float) * 3);
+    *x0 = 0.05f + patch * 0.15f;
+    *x1 = *x0 + 0.12f;
+    *y0 = 0.10f;
+    *y1 = 0.40f;
+}
+
+static int64_t now_ns(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+void fake_reset(int rear_present, int front_present, struct fake_cam **rear, struct fake_cam **front)
+{
+    int i, k;
+
+    for (i = 0; i < 2; i++) {
+        for (k = 0; k < MAX_BUF; k++)
+            free(g_nodes[i].buf[k]);
+        free(g_nodes[i].cache);
+    }
+    memset(g_nodes, 0, sizeof(g_nodes));
+    for (i = 0; i < 2; i++) {
+        struct fake_cam *c = &g_nodes[i].cam;
+        g_nodes[i].owner = -1;
+        c->index = i;
+        c->fourcc = V4L2_PIX_FMT_SGBRG10P;
+        c->illum[0] = c->illum[1] = c->illum[2] = 1.0f;
+        c->light = 1.0f;
+        c->best_focus = 400;
+        c->exp_us = 16000;
+        c->gain = 256;
+    }
+    {
+        struct fake_cam *c = &g_nodes[0].cam;
+        c->card = Q20_CARD_REAR;
+        c->nmodes = 3;
+        c->modes[0] = (struct fake_mode){1640, 926, 16651000, 16588};
+        c->modes[1] = (struct fake_mode){3280, 2464, 41657000, 41594};
+        c->modes[2] = (struct fake_mode){3280, 1852, 33326000, 33263};
+        c->gain_min = 256;
+        c->gain_max = 4096;
+        c->has_focus = 1;
+        c->focus_max = 744;
+        c->focus_def = 284;
+        c->focus = 284;
+        c->black = 64;
+        g_nodes[0].present = rear_present;
+    }
+    {
+        struct fake_cam *c = &g_nodes[1].cam;
+        c->card = Q20_CARD_FRONT;
+        c->nmodes = 1;
+        c->modes[0] = (struct fake_mode){1612, 1208, 33604000, 33604};
+        c->gain_min = 368;
+        c->gain_max = 3680;
+        c->gain = 368;
+        c->black = 42;
+        g_nodes[1].present = front_present;
+    }
+    if (rear)
+        *rear = rear_present ? &g_nodes[0].cam : NULL;
+    if (front)
+        *front = front_present ? &g_nodes[1].cam : NULL;
+}
+
+/* fd -> node: fd = 100 * (node + 1) + n */
+static struct state *node_of(int fd)
+{
+    int i = fd / 100 - 1;
+
+    if (i < 0 || i > 1 || !g_nodes[i].present)
+        return NULL;
+    return &g_nodes[i];
+}
+
+static int f_open(const char *path, int flags)
+{
+    int i;
+
+    (void)flags;
+    if (sscanf(path, "/dev/video%d", &i) != 1 || i < 0 || i > 1 || !g_nodes[i].present) {
+        errno = ENOENT;
+        return -1;
+    }
+    return 100 * (i + 1) + (g_next_fd++ % 100);
+}
+
+static void stop(struct state *s)
+{
+    s->cam.streaming = 0;
+    s->nqueued = 0;
+    s->ndone = 0;
+}
+
+static void free_bufs(struct state *s)
+{
+    int k;
+
+    for (k = 0; k < MAX_BUF; k++) {
+        free(s->buf[k]);
+        s->buf[k] = NULL;
+    }
+    s->nbuf = 0;
+    s->owner = -1;
+    s->nqueued = 0;
+    s->ndone = 0;
+}
+
+static int f_close(int fd)
+{
+    struct state *s = node_of(fd);
+
+    if (s != NULL && s->owner == fd) {
+        stop(s);
+        free_bufs(s);
+    }
+    return 0;
+}
+
+/* The settings frame seq was taken with. */
+static void settings_at(const struct state *s, uint32_t seq, int *exp_us, int *gain, int *focus, int *pattern)
+{
+    int i;
+
+    *exp_us = s->cam.exp_us;
+    *gain = s->cam.gain;
+    *focus = s->cam.focus;
+    *pattern = s->cam.pattern;
+    for (i = s->nhist - 1; i >= 0; i--) {
+        if (s->hist[i].from <= seq) {
+            *exp_us = s->hist[i].exp_us;
+            *gain = s->hist[i].gain;
+            *focus = s->hist[i].focus;
+            *pattern = s->hist[i].pattern;
+            return;
+        }
+    }
+}
+
+static void put_pixel(uint8_t *line, int x, int v)
+{
+    uint8_t *g = line + (x >> 2) * 5;
+    int k = x & 3;
+
+    g[k] = (uint8_t)(v >> 2);
+    g[4] = (uint8_t)((g[4] & ~(3 << (2 * k))) | ((v & 3) << (2 * k)));
+}
+
+/* Radiance of the scene at (u, v) for colour c, focus factor sharp (1 = sharp, 0 = blurred), pixel (x, y). */
+static float radiance(const struct fake_cam *c, float u, float v, int col, float sharp, int x, int y, int pattern)
+{
+    int p;
+
+    if (pattern) {
+        static const float bars[8][3] = {{1, 1, 1}, {1, 1, 0}, {0, 1, 1}, {0, 1, 0},
+                                         {1, 0, 1}, {1, 0, 0}, {0, 0, 1}, {0, 0, 0}};
+        return bars[(int)(u * 8.0f) & 7][col] * 0.9f;
+    }
+    for (p = 0; p < 6; p++) {
+        float x0 = 0.05f + p * 0.15f;
+        if (u >= x0 && u < x0 + 0.12f && v >= 0.10f && v < 0.40f)
+            return k_patch_rgb[p][col];
+    }
+    if (!c->flat && u >= 0.40f && u < 0.60f && v >= 0.55f && v < 0.85f) {
+        int check = ((x >> 2) + (y >> 2)) & 1;
+        return 0.30f + (check ? 0.20f : -0.20f) * sharp;
+    }
+    return 0.20f;
+}
+
+static void make_frame(struct state *s, int index, uint32_t seq)
+{
+    const struct fake_cam *c = &s->cam;
+    const struct fake_mode *m = &c->modes[c->mode];
+    int exp_us, gain, focus, pattern, x, y;
+    float scale, sharp, d;
+
+    settings_at(s, seq, &exp_us, &gain, &focus, &pattern);
+    if (c->make_ms > 0) {
+        struct timespec ts = {c->make_ms / 1000, (long)(c->make_ms % 1000) * 1000000L};
+        while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
+            ;
+    }
+    {
+        int key[8] = {c->mode, exp_us, gain, focus, pattern, (int)(c->light * 1000.0f),
+                      (int)(c->illum[0] * 100.0f) * 10000 + (int)(c->illum[1] * 100.0f) * 100 + (int)(c->illum[2] * 100.0f),
+                      c->flat * 100000 + c->best_focus};
+        if (s->cache != NULL && s->cache_len == s->len && !memcmp(key, s->cache_key, sizeof(key))) {
+            memcpy(s->buf[index], s->cache, s->len);
+            return;
+        }
+        memcpy(s->cache_key, key, sizeof(key));
+    }
+    /* 0.20 grey, white light 1.0, 10 ms at 1x: 140 above black. */
+    scale = c->light * exp_us * (gain / 256.0f) / 10000.0f * 700.0f;
+    d = c->has_focus ? fabsf((float)(focus - c->best_focus)) / 60.0f : 0.0f;
+    sharp = 1.0f / (1.0f + d * d);
+    for (y = 0; y < m->h; y++) {
+        uint8_t *line = s->buf[index] + (size_t)y * s->stride;
+        float v = (y + 0.5f) / m->h;
+        for (x = 0; x < m->w; x++) {
+            /* GBRG: G B on even lines, R G on odd lines. */
+            int col = (y & 1) ? ((x & 1) ? 1 : 0) : ((x & 1) ? 2 : 1);
+            float r = radiance(c, (x + 0.5f) / m->w, v, col, sharp, x, y, pattern) * c->illum[col] * scale;
+            int val = c->black + (int)lrintf(r);
+            put_pixel(line, x, val > 1023 ? 1023 : val);
+        }
+    }
+    if (s->cache_len != s->len) {
+        free(s->cache);
+        s->cache = malloc(s->len);
+        s->cache_len = s->cache ? s->len : 0;
+    }
+    if (s->cache != NULL)
+        memcpy(s->cache, s->buf[index], s->len);
+}
+
+/* Makes every frame whose time has come; a frame with no buffer queued is dropped. */
+static void advance(struct state *s)
+{
+    const struct fake_mode *m;
+    int64_t t;
+
+    if (!s->cam.streaming || s->stalled)
+        return;
+    m = &s->cam.modes[s->cam.mode];
+    t = now_ns();
+    while (s->t0 + (int64_t)(s->next_seq - 2) * m->frame_ns <= t) {
+        uint32_t seq = s->next_seq++;
+        if (s->nqueued > 0 && s->ndone < MAX_BUF) {
+            int index = s->queued[0];
+            memmove(s->queued, s->queued + 1, sizeof(int) * (size_t)(s->nqueued - 1));
+            s->nqueued--;
+            make_frame(s, index, seq);
+            s->done[s->ndone].index = index;
+            s->done[s->ndone].seq = seq;
+            s->done[s->ndone].ts = s->t0 + (int64_t)(seq - 2) * m->frame_ns;
+            s->done[s->ndone].error = 0;
+            if (s->cam.stall_after > 0 && s->cam.delivered + s->ndone + 1 >= s->cam.stall_after) {
+                /* The driver gives up: this buffer comes back flagged, the stream is stopped. */
+                s->done[s->ndone].error = 1;
+                s->ndone++;
+                s->stalled = 1;
+                if (!s->cam.stall_forever)
+                    s->cam.stall_after = 0;
+                return;
+            }
+            s->ndone++;
+        }
+    }
+}
+
+static void push_settings(struct state *s)
+{
+    uint32_t from = s->cam.streaming ? s->next_seq + 1 : 0;
+
+    if (!s->cam.streaming)
+        s->nhist = 0;
+    if (s->nhist == HISTORY) {
+        memmove(s->hist, s->hist + 1, sizeof(s->hist[0]) * (HISTORY - 1));
+        s->nhist--;
+    }
+    s->hist[s->nhist].from = from;
+    s->hist[s->nhist].exp_us = s->cam.exp_us;
+    s->hist[s->nhist].gain = s->cam.gain;
+    s->hist[s->nhist].focus = s->cam.focus;
+    s->hist[s->nhist].pattern = s->cam.pattern;
+    s->nhist++;
+}
+
+static int fail(int e)
+{
+    errno = e;
+    return -1;
+}
+
+static void fill_fmt(struct state *s, struct v4l2_format *f)
+{
+    const struct fake_mode *m = &s->cam.modes[s->cam.mode];
+
+    memset(&f->fmt.pix, 0, sizeof(f->fmt.pix));
+    f->fmt.pix.width = (uint32_t)m->w;
+    f->fmt.pix.height = (uint32_t)m->h;
+    f->fmt.pix.pixelformat = s->cam.fourcc;
+    f->fmt.pix.field = V4L2_FIELD_NONE;
+    f->fmt.pix.bytesperline = (uint32_t)((((m->w * 10 + 7) / 8) + 7) & ~7);
+    f->fmt.pix.sizeimage = f->fmt.pix.bytesperline * (uint32_t)m->h;
+}
+
+static int f_ioctl(int fd, unsigned long req, void *arg)
+{
+    struct state *s = node_of(fd);
+    struct fake_cam *c;
+
+    if (s == NULL)
+        return fail(EBADF);
+    c = &s->cam;
+    switch (req) {
+    case VIDIOC_QUERYCAP: {
+        struct v4l2_capability *cap = arg;
+        memset(cap, 0, sizeof(*cap));
+        snprintf((char *)cap->driver, sizeof(cap->driver), "q20_cam");
+        snprintf((char *)cap->card, sizeof(cap->card), "%s", c->card);
+        cap->capabilities = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING | V4L2_CAP_DEVICE_CAPS;
+        cap->device_caps = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING;
+        return 0;
+    }
+    case VIDIOC_ENUM_FMT: {
+        struct v4l2_fmtdesc *d = arg;
+        if (d->index != 0 || d->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
+            return fail(EINVAL);
+        d->pixelformat = c->fourcc;
+        return 0;
+    }
+    case VIDIOC_ENUM_FRAMESIZES: {
+        struct v4l2_frmsizeenum *f = arg;
+        if (f->index >= (uint32_t)c->nmodes || f->pixel_format != c->fourcc)
+            return fail(EINVAL);
+        f->type = V4L2_FRMSIZE_TYPE_DISCRETE;
+        f->discrete.width = (uint32_t)c->modes[f->index].w;
+        f->discrete.height = (uint32_t)c->modes[f->index].h;
+        return 0;
+    }
+    case VIDIOC_ENUM_FRAMEINTERVALS: {
+        struct v4l2_frmivalenum *f = arg;
+        int k;
+        if (f->index != 0)
+            return fail(EINVAL);
+        for (k = 0; k < c->nmodes; k++) {
+            if ((uint32_t)c->modes[k].w == f->width && (uint32_t)c->modes[k].h == f->height) {
+                f->type = V4L2_FRMIVAL_TYPE_DISCRETE;
+                f->discrete.numerator = (uint32_t)(c->modes[k].frame_ns / 1000);
+                f->discrete.denominator = 1000000;
+                return 0;
+            }
+        }
+        return fail(EINVAL);
+    }
+    case VIDIOC_G_FMT:
+        fill_fmt(s, arg);
+        return 0;
+    case VIDIOC_S_FMT: {
+        struct v4l2_format *f = arg;
+        long want = (long)f->fmt.pix.width * f->fmt.pix.height, best = -1;
+        int k, pick = 0;
+        if (c->streaming || s->nbuf > 0)
+            return fail(EBUSY);
+        for (k = 0; k < c->nmodes; k++) {
+            long d = labs((long)c->modes[k].w * c->modes[k].h - want);
+            if (best < 0 || d < best) {
+                best = d;
+                pick = k;
+            }
+        }
+        c->mode = pick;
+        if (c->exp_us > c->modes[pick].exp_max_us)
+            c->exp_us = c->modes[pick].exp_max_us;
+        fill_fmt(s, f);
+        return 0;
+    }
+    case VIDIOC_REQBUFS: {
+        struct v4l2_requestbuffers *r = arg;
+        struct v4l2_format f;
+        uint32_t k;
+        if (r->memory != V4L2_MEMORY_MMAP)
+            return fail(EINVAL);
+        if (s->owner >= 0 && s->owner != fd)
+            return fail(EBUSY);
+        if (c->streaming)
+            return fail(EBUSY);
+        free_bufs(s);
+        if (r->count == 0)
+            return 0;
+        if (r->count < 2)
+            r->count = 2;
+        if (r->count > MAX_BUF)
+            r->count = MAX_BUF;
+        fill_fmt(s, &f);
+        if (c->memory > 0 && (long)r->count * f.fmt.pix.sizeimage > c->memory)
+            return fail(ENOMEM);
+        s->len = f.fmt.pix.sizeimage;
+        s->stride = (int)f.fmt.pix.bytesperline;
+        for (k = 0; k < r->count; k++)
+            s->buf[k] = calloc(1, s->len);
+        s->nbuf = (int)r->count;
+        s->owner = fd;
+        return 0;
+    }
+    case VIDIOC_QUERYBUF: {
+        struct v4l2_buffer *b = arg;
+        if (b->index >= (uint32_t)s->nbuf)
+            return fail(EINVAL);
+        b->length = (uint32_t)s->len;
+        b->m.offset = b->index * OFFSET_STEP;
+        return 0;
+    }
+    case VIDIOC_QBUF: {
+        struct v4l2_buffer *b = arg;
+        int k;
+        if (b->index >= (uint32_t)s->nbuf)
+            return fail(EINVAL);
+        for (k = 0; k < s->nqueued; k++)
+            if (s->queued[k] == (int)b->index)
+                return fail(EINVAL);
+        s->queued[s->nqueued++] = (int)b->index;
+        return 0;
+    }
+    case VIDIOC_DQBUF: {
+        struct v4l2_buffer *b = arg;
+        if (!c->streaming)
+            return fail(EINVAL);
+        advance(s);
+        if (s->ndone == 0)
+            return fail(EAGAIN);
+        b->index = (uint32_t)s->done[0].index;
+        b->sequence = s->done[0].seq;
+        b->timestamp.tv_sec = (time_t)(s->done[0].ts / 1000000000LL);
+        b->timestamp.tv_usec = (suseconds_t)(s->done[0].ts % 1000000000LL / 1000);
+        b->flags = V4L2_BUF_FLAG_MAPPED | V4L2_BUF_FLAG_DONE | (s->done[0].error ? V4L2_BUF_FLAG_ERROR : 0);
+        b->bytesused = (uint32_t)s->len;
+        b->length = (uint32_t)s->len;
+        if (!s->done[0].error)
+            c->delivered++;
+        memmove(s->done, s->done + 1, sizeof(s->done[0]) * (size_t)(s->ndone - 1));
+        s->ndone--;
+        return 0;
+    }
+    case VIDIOC_STREAMON:
+        if (c->streaming)
+            return 0;
+        if (s->nqueued < 2)
+            return fail(ENOBUFS);
+        if (c->streamon_eio > 0) {
+            c->streamon_eio--;
+            return fail(EIO);
+        }
+        if (c->streamon_busy > 0) {
+            c->streamon_busy--;
+            return fail(EBUSY);
+        }
+        c->streaming = 1;
+        c->streamons++;
+        s->stalled = 0;
+        s->next_seq = 3;
+        s->t0 = now_ns();
+        s->nhist = 0;
+        s->hist[0].from = 0;
+        s->hist[0].exp_us = c->exp_us;
+        s->hist[0].gain = c->gain;
+        s->hist[0].focus = c->focus;
+        s->hist[0].pattern = c->pattern;
+        s->nhist = 1;
+        return 0;
+    case VIDIOC_STREAMOFF:
+        c->streamoffs++;
+        stop(s);
+        s->stalled = 0;
+        return 0;
+    case VIDIOC_QUERYCTRL: {
+        struct v4l2_queryctrl *q = arg;
+        uint32_t id = q->id;
+        memset(q, 0, sizeof(*q));
+        q->id = id;
+        q->step = 1;
+        if (id == V4L2_CID_EXPOSURE) {
+            q->minimum = 1;
+            q->maximum = 1000000;
+            q->default_value = 16000;
+        } else if (id == V4L2_CID_GAIN) {
+            q->minimum = c->gain_min;
+            q->maximum = c->gain_max;
+            q->default_value = c->gain_min;
+        } else if (id == V4L2_CID_FOCUS_ABSOLUTE && c->has_focus) {
+            q->minimum = 0;
+            q->maximum = c->focus_max;
+            q->default_value = c->focus_def;
+        } else if (id == Q20_CID_TEST_PATTERN) {
+            q->minimum = 0;
+            q->maximum = 1;
+        } else {
+            return fail(EINVAL);
+        }
+        return 0;
+    }
+    case VIDIOC_S_CTRL: {
+        struct v4l2_control *k = arg;
+        c->s_ctrls++;
+        if (k->id == V4L2_CID_EXPOSURE) {
+            int v = k->value < 1 ? 1 : k->value;
+            c->exp_us = v > c->modes[c->mode].exp_max_us ? c->modes[c->mode].exp_max_us : v;
+        } else if (k->id == V4L2_CID_GAIN) {
+            int v = k->value < c->gain_min ? c->gain_min : k->value > c->gain_max ? c->gain_max : k->value;
+            c->gain = v / 8 * 8;
+        } else if (k->id == V4L2_CID_FOCUS_ABSOLUTE && c->has_focus) {
+            c->focus = k->value < 0 ? 0 : k->value > c->focus_max ? c->focus_max : k->value;
+            c->focus_writes++;
+        } else if (k->id == Q20_CID_TEST_PATTERN) {
+            c->pattern = k->value != 0;
+        } else {
+            return fail(EINVAL);
+        }
+        push_settings(s);
+        return 0;
+    }
+    case VIDIOC_G_CTRL: {
+        struct v4l2_control *k = arg;
+        if (k->id == V4L2_CID_EXPOSURE)
+            k->value = c->exp_us;
+        else if (k->id == V4L2_CID_GAIN)
+            k->value = c->gain;
+        else if (k->id == V4L2_CID_FOCUS_ABSOLUTE && c->has_focus)
+            k->value = c->focus;
+        else if (k->id == Q20_CID_TEST_PATTERN)
+            k->value = c->pattern;
+        else
+            return fail(EINVAL);
+        return 0;
+    }
+    default:
+        return fail(ENOTTY);
+    }
+}
+
+static void *f_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
+{
+    struct state *s = node_of(fd);
+    long i = off / OFFSET_STEP;
+
+    (void)addr;
+    (void)prot;
+    (void)flags;
+    if (s == NULL || i < 0 || i >= s->nbuf || len > s->len) {
+        errno = EINVAL;
+        return MAP_FAILED;
+    }
+    return s->buf[i];
+}
+
+static int f_munmap(void *addr, size_t len)
+{
+    (void)addr;
+    (void)len;
+    return 0;
+}
+
+static int f_poll(struct pollfd *fds, nfds_t n, int timeout_ms)
+{
+    struct state *s = n ? node_of(fds[0].fd) : NULL;
+    int64_t end = now_ns() + (int64_t)timeout_ms * 1000000LL;
+
+    if (s == NULL)
+        return fail(EINVAL);
+    for (;;) {
+        fds[0].revents = 0;
+        if (!s->cam.streaming || (s->stalled && s->ndone == 0)) {
+            fds[0].revents = POLLERR;
+            return 1;
+        }
+        advance(s);
+        if (s->ndone > 0) {
+            fds[0].revents = POLLIN;
+            return 1;
+        }
+        if (now_ns() >= end)
+            return 0;
+        {
+            struct timespec ts = {0, 1000000};
+            nanosleep(&ts, NULL);
+        }
+    }
+}
+
+const struct q20_sys fake_sys = {
+    .open = f_open,
+    .close = f_close,
+    .ioctl = f_ioctl,
+    .mmap = f_mmap,
+    .munmap = f_munmap,
+    .poll = f_poll,
+};

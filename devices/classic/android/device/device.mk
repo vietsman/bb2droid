@@ -207,6 +207,18 @@ PRODUCT_COPY_FILES += \
 Q20_GFX ?= sw
 $(call inherit-product, $(LOCAL_PATH)/gfx-sw.mk)
 
+# WebView (both flavours)
+#   Q20WebView (webview/Android.mk): the stock system WebView, com.android.webview, changed by
+#     webview/patch-webview.py during the build: Chromium's GPU information context may fall back
+#     to OpenGL ES 2.0 (without it every WebView on the Adreno 225 draws in software and shows no
+#     video), and WebGL, WebGL 2 and WebGPU are off for web pages. Replaces the module webview of
+#     external/chromium-webview.
+#   Q20WebViewProviders (webview/providers/): overlay that makes com.android.webview the only
+#     WebView provider, so that Google's WebView, which lacks the change, is never chosen.
+PRODUCT_PACKAGES += \
+    Q20WebView \
+    Q20WebViewProviders
+
 # ---------------------------------------------------------------------------
 # Health: the AOSP default 2.1 implementation
 # ---------------------------------------------------------------------------
@@ -437,42 +449,48 @@ PRODUCT_COPY_FILES += \
     frameworks/av/media/libeffects/data/audio_effects.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_effects.xml
 
 # ---------------------------------------------------------------------------
-# Camera: the torch only
+# Camera
 # ---------------------------------------------------------------------------
 # Q20_CAMERA_HAL:
-# torch : camera.q20 (camera/), a camera HAL module that offers one back camera with a flash unit
-#         and no image capture, so that the flashlight tile of Quick Settings switches the kernel's
-#         torch (/sys/class/leds/torch, q20_torch=on of a test kernel). Loaded by the AOSP camera
-#         provider 2.4 (legacy wrapper, instance legacy/0). What it brings in:
+# camera: camera.q20 (camera/), the camera HAL module. Rear (S5K3H7 or OV8835, lens) and front (A2030)
+#         cameras through the test kernel's V4L2 capture nodes (q20_cam=v4l2), raw
+#         Bayer turned into preview, YUV and JPEG on the CPU, a small 3A; the torch
+#         (/sys/class/leds/torch, q20_torch=on) as the rear camera's flash unit and as the flashlight
+#         tile's torch. Loaded by the AOSP camera provider 2.4 (legacy wrapper, instance legacy/0).
+#         What it brings in:
 #           HAL      camera.q20 (ro.hardware.camera=q20, camera/camera.prop, added by BoardConfig.mk)
 #           Service  android.hardware.camera.provider@2.4-service (32-bit) and -impl, user cameraserver
-#           Node     camera/init.q20.camera.rc (owner of the brightness node), camera/sepolicy/ (its own
-#                    type, write access for the camera HAL alone; added by BoardConfig.mk)
+#           Nodes    camera/init.q20.camera.rc (owner of the torch's brightness node); the capture
+#                    nodes' owner is in rootdir/etc/ueventd.classic.rc; camera/sepolicy/ (types of their
+#                    own, access for the camera HAL alone; added by BoardConfig.mk)
 #           VINTF    manifest_camera.xml (ICameraProvider 2.4 legacy/0), added by BoardConfig.mk
-#           Feature  camera/q20-camera-flash.xml: android.hardware.camera.flash alone, which the tile
-#                    needs; no android.hardware.camera, since nothing takes pictures
-#         Without the node (another kernel, q20_torch=off) the HAL offers no camera and the tile stays
-#         unavailable. Camera apps see a camera that does not open. Default of the dev flavour, whose
-#         boot configuration carries q20_torch=on. Host test: camera/hosttest/.
+#           Features camera/q20-camera.xml: camera, camera.any, camera.autofocus, camera.flash,
+#                    camera.front
+#           Media    camera/media_profiles_V1_0.xml: camcorder profiles for both cameras up to 720x480
+#         Without capture nodes (another kernel) the HAL offers the torch-only camera of before (or
+#         nothing without the torch). Default of the dev flavour; its boot configuration needs
+#         q20_torch=on and, for capture, q20_cam=v4l2. Host test: camera/hosttest/.
 # none  : no camera HAL, no provider, no camera feature (the camera service runs with no camera).
-#         Default of the standard flavour, which fixes it: the release kernel has no torch.
+#         Default of the standard flavour, which fixes it: the release kernel has neither the torch nor
+#         the capture driver.
 # BoardConfig.mk computes the same default (product and board configuration must agree).
 ifeq ($(BB2DROID_FLAVOUR),dev)
-Q20_CAMERA_HAL ?= torch
+Q20_CAMERA_HAL ?= camera
 else
 Q20_CAMERA_HAL ?= none
 endif
-ifeq ($(filter torch none,$(Q20_CAMERA_HAL)),)
-$(error Q20: Q20_CAMERA_HAL must be torch or none, not '$(Q20_CAMERA_HAL)')
+ifeq ($(filter camera none,$(Q20_CAMERA_HAL)),)
+$(error Q20: Q20_CAMERA_HAL must be camera or none, not '$(Q20_CAMERA_HAL)')
 endif
-ifeq ($(Q20_CAMERA_HAL),torch)
+ifeq ($(Q20_CAMERA_HAL),camera)
 PRODUCT_PACKAGES += \
     android.hardware.camera.provider@2.4-impl \
     android.hardware.camera.provider@2.4-service \
     camera.q20
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/camera/init.q20.camera.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.q20.camera.rc \
-    $(LOCAL_PATH)/camera/q20-camera-flash.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/q20-camera-flash.xml
+    $(LOCAL_PATH)/camera/q20-camera.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/q20-camera.xml \
+    $(LOCAL_PATH)/camera/media_profiles_V1_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_profiles_V1_0.xml
 endif
 
 # ---------------------------------------------------------------------------

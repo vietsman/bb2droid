@@ -36,11 +36,14 @@ names another parent folder). Use one label per configuration, for example `base
 | `cpu` | Busy and idle time per core over a window, time per frequency and idle state when the kernel has such drivers, the busiest processes, load and temperatures | `PERF_WINDOW` (60 s), `PERF_TOP` (10), `PERF_SCREEN` (`keep`, or `off`), `PERF_Q20CLK` (off; `cpu` reads the Krait clock rates and core voltages through `/proc/q20_clk`, which programs a debug clock mux and puts it back) |
 | `ui` | Scrolling an app: the display driver's histogram of gaps between frames (`flip_hist`: frames 18 ms or more late, longest gap) and the app's `gfxinfo` | `PERF_UI_APP` (Settings), `PERF_UI_SWIPES` (10), `PERF_UI_PAUSE` (1 s) |
 | `battery` | Capacity, voltage, current (now and averaged), remaining charge, temperature, USB state; CPU and busiest processes over the window | `PERF_BATT_MODE` (`now`, `start`, `collect`, `clean`), `PERF_BATT_SECONDS` (600), `PERF_BATT_INTERVAL` (10 s), `PERF_BATT_WAIT` (180 s), `PERF_BATT_SCREEN` (`off`) |
+| `wakeups` | What wakes the CPUs: interrupts and IPIs per CPU, the scheduler's wake-ups across CPUs, timer interrupts and idle entries, armed hrtimers, context switches and run time of every thread; optionally a 2 s trace of who wakes whom. See [Wake-ups](#wake-ups) | `PERF_WAKEUPS_S` (10 s), `PERF_WAKEUPS_TRACE` (0) |
 
-Every measurement first records the settings that change what the numbers mean (graphics path,
+Every measurement records the settings that change what the numbers mean (graphics path,
 frame rate, animation scales, I/O scheduler, read-ahead, `/data` mount options, swappiness, zram
 size and algorithm, low memory killer thresholds, CPU governor, the suspend block, selected
-kernel command-line switches), so that a comparison also shows what differed.
+kernel command-line switches), so that a comparison also shows what differed. They come first,
+except in `wakeups`, which records them after its window so that their commands do not fall into
+it.
 
 ### Battery drain needs the cable out
 
@@ -56,6 +59,56 @@ The drain is reported three ways: the gauge's averaged current, its instantaneou
 the change of the remaining charge over the elapsed time; a sample taken with USB online is
 counted in `battery.usb_online_samples`.
 
+### Wake-ups
+
+Blank the screen first (power key; the script does not change it), then
+
+    tools/perf/run.sh <label> wakeups [PERF_WAKEUPS_S=10] [PERF_WAKEUPS_TRACE=1]
+
+The phone takes two snapshots `PERF_WAKEUPS_S` seconds apart of `/proc/interrupts`,
+`/proc/schedstat`, `/proc/timer_list`, `/proc/stat` and the `status` and `schedstat` of every
+thread (`/proc/<pid>/task/<tid>/`), and prints the counters as read; a file it cannot read gives a
+`note` line, and threads that start or end in the window are counted as such. `perf.py`
+computes the rates. The USB root shell needs the cable, so the window has USB connected: the USB
+controller's interrupts and the serial shell's own threads belong to the measurement, and the
+script's own shell is marked "(this measurement)" in the summary.
+
+What it writes: nothing, except with `PERF_WAKEUPS_TRACE=1`. Then, after the window, it traces
+`sched/sched_wakeup` (and `irq/irq_handler_entry`) for 2 s in the tracing folder
+(`/sys/kernel/debug/tracing`, or `/sys/kernel/tracing`): it clears the trace buffer, enables the
+two events and, when it is off, `tracing_on`; afterwards it disables the events, puts
+`tracing_on` back and clears the buffer, also when it is stopped by a signal. It leaves a tracing
+folder that is in use (an event enabled, a tracer other than `nop`) alone, and it mounts nothing:
+without a tracing folder the result says `trace status=skipped reason=no_tracing_folder`. The
+trace is reduced on the phone to counts per waker, wakee and CPU. Scratch files go to
+`/data/local/tmp/bb2droid-perf/tmp` and are removed at the end.
+
+`run.sh` prints the ranked summary after the measurement; for a saved result
+
+    python3 tools/perf/perf.py wakeups tools/perf/out/<label>/wakeups-1.txt [--top 15]
+
+(a folder prints every `wakeups` result in it). How to read it:
+
+- **interrupts**: every line of `/proc/interrupts` with a count in the window, by rate, per CPU.
+  `IPI2 Rescheduling_interrupts` on a CPU is the other CPU waking a task there; the timer line
+  (`gp_timer`) is the CPU's own timer interrupt.
+- **per CPU**: `busy%` from `/proc/stat`; `resched` = rescheduling IPIs received per second;
+  `ttwu/s` = wake-ups this CPU made; `cross/s` = `ttwu - ttwu_local`, the wake-ups it sent to the
+  other CPU (each one a rescheduling IPI there); `sched/s` = calls to the scheduler; `hrtimer` =
+  timer interrupts (`nr_events`); `idle_in` = idle entries; `nohz` = tick stops; `idle%` = time
+  idle by `/proc/timer_list`.
+- **threads**: context switches per second of each thread, top 15. A voluntary switch (`vol/s`)
+  is the thread going to sleep: something woke it again, so a high `vol/s` is a thread woken that
+  often. `invol/s` is preemption, `cpu%` its run time. `(new)` started in the window.
+- **armed hrtimers**: the timers pending in the end snapshot by callback, per CPU
+  (`hrtimer_wakeup` = a task sleeping with a timeout).
+- **trace** (with `PERF_WAKEUPS_TRACE=1`): wakers and wakees by wake-ups per second, and the share
+  that went to the other CPU (`cross%`). The waker is the task running when the wake-up was made;
+  `idle` means an interrupt on an idle CPU did it. Then the interrupts seen in the trace.
+
+`perf.py summarize` also gives `wakeups.*` metrics (rates per CPU, context switches, forks,
+threads switching, started, ended, the trace's rate and cross-CPU share) for `compare`.
+
 ## Results
 
 `perf.py summarize <folder>` (run by `run.sh` after every measurement) writes:
@@ -65,6 +118,7 @@ counted in `battery.usb_online_samples`.
 | `metrics.csv` | `metric,value,n`: one number per metric, the median over the runs (`launch.*`: over all launches) |
 | `env.csv` | the recorded settings |
 | `boot.csv`, `launch.csv`, `memory.csv`, `kills.csv`, `cpu.csv`, `cpufreq.csv`, `cpuidle.csv`, `processes.csv`, `battery.csv`, `ui.csv` | the rows behind the metrics |
+| `wakeups-irq.csv`, `wakeups-cpu.csv`, `wakeups-hrtimer.csv`, `wakeups-threads.csv`, `wakeups-trace.csv` | the `wakeups` measurement: interrupts per line and CPU (and those seen in the trace), the per-CPU rates, armed hrtimers, threads that switched, the trace's waker and wakee pairs |
 
     python3 tools/perf/perf.py compare tools/perf/out/base tools/perf/out/zram-768 [--csv diff.csv]
 
@@ -96,8 +150,11 @@ else. They never print a raw log line, the kernel version line (it names the bui
 host), serial numbers, addresses, network or account names, and only a few named kernel
 command-line switches. Process and package names are printed for the platform's own packages,
 native daemons and kernel threads; any other app appears as `other` (`PERF_NAMES=all` turns this
-off for a private run). `tools/host-run/serial-cmd.sh` filters the output as well. Read a result
-folder before you publish it.
+off for a private run). The threads of such an app are `other` too, except the common runtime
+threads every app has (`Binder:...`, `RenderThread`, `HeapTaskDaemon` and the like). A thread
+seen only in the trace is named by its command name under the rule for process names. Kernel
+addresses (in `/proc/timer_list`) are never printed. `tools/host-run/serial-cmd.sh` filters the
+output as well. Read a result folder before you publish it.
 
 ## Host test
 
@@ -106,7 +163,10 @@ folder before you publish it.
 Checks the parsers with synthetic input, then runs every measurement exactly as `run.sh --print`
 composes it under the host's `sh`, `ksh`, `dash` and `mksh` (those installed) against a fake
 `/proc` and `/sys` with stand-ins for `getprop`, `logcat`, `dmesg`, `am`, `cmd`, `dumpsys` and
-`input`, and checks that planted identifiers do not come out. It contacts no phone. The phone's
+`input`, and checks that planted identifiers do not come out. For `wakeups` the fake `/proc`
+holds two snapshots in the format of the phone's Linux 3.4 kernel and a fake tracing folder with
+a trace excerpt; the test checks the ranking, that the tracing folder is back as it was (also
+after a signal during the trace) and that no scratch file is left. It contacts no phone. The phone's
 shell is mksh with toybox, so a host run is a good but not a complete check.
 
 ## Limits

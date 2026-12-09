@@ -1,0 +1,708 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ARM: msm: Q20: start and stop charging the way BB10 does
+ (q20_charge=on)
+
+BB10 hands over after its own software end of charge: CHG_EN (0x216 bit
+7) 0 and VBATDET 4280 mV.  It restarts a charge only from software, and
+Linux has no PM8922 charger driver, so after a replug the phone said "Not
+charging" with the battery idle.
+
+q20_charge=on (CONFIG_Q20_CHARGE, test configuration only) adds a
+supervisor at the end of board-q20-batt.c, run after every poll of the
+gauge and the charger.  It writes only what BB10's QpmicChrgEnable()
+writes: start = VBATDET 0x37 (4340 mV), then CHG_EN 1; stop = CHG_EN 0,
+then VBATDET 0x34 (4280 mV).  q20k_wr() refuses anything else.
+
+- start: USB present, the cell below 4290 mV (VDD_MAX - 60) or
+  VBATDET_LOW on two polls, battery in BB10's 18-42 C row with its
+  hysteresis, battery ID of the Classic, SoC not hot, no CHGFAIL or
+  battery temperature comparator;
+- stop: USB removed, out of the row (BB10 charges at 425 mA in the other
+  rows, which would need an IBAT_MAX write: not made), the stock software
+  end of charge (10 < AvgCurrent < 125 mA at 4300 mV or more, twice),
+  CHGDONE, 480 min of one charge (until USB is removed);
+- errors (a failed read or write, a register that does not read back, a
+  limit register changing, CHG_EN changed by someone else, CHGFAIL, the
+  cell above 4360 mV, gauge or temperature lost, a bad ID, or CHG_EN set
+  for 120 s with no FASTCHG/TRKLCHG and no current going in): charging
+  off, written again every poll until it reads back, until reboot;
+- reboot, halt, power off: charging off first;
+- the limits BB10 left must read as its 18-42 C row (VDD_MAX 4350 mV,
+  IBAT_MAX 1075 mA, the SAFE limits at most 4360 mV / 1250 mA, CHARGE_DIS
+  and USB_SUSPEND 0) at boot and at every poll; they are never written;
+- /proc/q20_charge: state, reasons, counters, "echo stop" (until reboot);
+- board-q20-screenoff.c keeps the gauge poll at 10 s while charging or
+  with USB present.
+
+The hooks in board-q20-batt.c are same-line macro calls and an include in
+place of a blank line (mach/q20_charge.h), so the release kernel is
+unchanged.
+---
+ arch/arm/mach-msm/Kconfig                   |  15 +
+ arch/arm/mach-msm/board-q20-batt.c          | 535 +++++++++++++++++++++++++++-
+ arch/arm/mach-msm/board-q20-screenoff.c     |   9 +
+ arch/arm/mach-msm/include/mach/q20_charge.h |  29 ++
+ 4 files changed, 585 insertions(+), 3 deletions(-)
+ create mode 100644 arch/arm/mach-msm/include/mach/q20_charge.h
+
+diff --git a/arch/arm/mach-msm/Kconfig b/arch/arm/mach-msm/Kconfig
+index 202e752..6485063 100644
+--- a/arch/arm/mach-msm/Kconfig
++++ b/arch/arm/mach-msm/Kconfig
+@@ -1585,6 +1585,21 @@ config Q20_SCREENOFF
+ 	  visible only with the test initramfs built in.  See
+ 	  arch/arm/mach-msm/board-q20-screenoff.c.
+ 
++config Q20_CHARGE
++	bool "Q20: start and stop charging the way BB10 does (test aid)"
++	depends on INITRAMFS_SOURCE="/src/q20-initramfs-test/initramfs.list"
++	depends on MACH_BB_CLASSIC && Q20_BATT
++	help
++	  Adds the charge supervisor at the end of board-q20-batt.c.  With
++	  q20_charge=on (and q20_batt=on,rt,adc, q20_chg=leave) it starts a
++	  charge with USB present, the cell below 4290 mV and the battery at
++	  18-42 C, and stops it at the stock software end of charge, out of
++	  that row, after 480 min or on any error (then until reboot), with
++	  BB10's two writes only: PMIC 0x213 VBATDET 4340/4280 mV and 0x216
++	  bit 7 (CHG_EN).  The hardware limits BB10 left are never written.
++	  /proc/q20_charge (root): state and "echo stop".  Visible only with
++	  the test initramfs built in.
++
+ endif
+ 
+ config MSM_STACKED_MEMORY
+diff --git a/arch/arm/mach-msm/board-q20-batt.c b/arch/arm/mach-msm/board-q20-batt.c
+index 9069168..172451c 100644
+--- a/arch/arm/mach-msm/board-q20-batt.c
++++ b/arch/arm/mach-msm/board-q20-batt.c
+@@ -184,7 +184,7 @@
+ #include <mach/clk-provider.h>
+ #include <mach/q20_screenoff.h>
+ #include "clock-local.h"
+-
++#include <mach/q20_charge.h>
+ #define Q20B_SSBI_BUS_NAME	"msm_ssbi.0"	/* board-q20-tft.c */
+ 
+ /* ======================================================================== */
+@@ -2083,7 +2083,7 @@ static void q20b_poll_batt(void)
+ 	    q20a_temp_known())
+ 		q20t_update(&q20t_bat, q20t_batt_thr, q20v.temp_dc * 100, 0);
+ 
+-	q20c_step();
++	q20c_step(); q20_charge_step();
+ 
+ 	if (q20b_debug)
+ 		pr_info("q20: batt: poll %lu: soc %d%% (%s) %d mV %d mA %s temp %d.%d C online %d status %d health %d\n",
+@@ -2540,7 +2540,7 @@ static void __init q20b_batt_init(void)
+ 		}
+ 	}
+ 	q20b_view_update();
+-	q20c_check();
++	q20c_check(); q20_charge_check();
+ }
+ 
+ /*
+@@ -2624,3 +2624,532 @@ static int __init q20b_init(void)
+ 	return 0;
+ }
+ late_initcall(q20b_init);
++
++#ifdef CONFIG_Q20_CHARGE
++/* ======================================================================== */
++/* 5. Charging the way BB10 does (q20_charge=on, CONFIG_Q20_CHARGE)          */
++/* ======================================================================== */
++
++/*
++ * BB10 hands over after its own software end of charge: CHG_EN (0x216 bit
++ * 7) 0, VBATDET (0x213) 4280 mV, USB powering the phone.  It restarts a
++ * charge only from software (QpmicChrgEnable(1) when a source appears and
++ * on VBATDET_LOW), and Linux has no charger driver, so after a replug the
++ * phone does not charge.  This supervisor does what BB10 does, with BB10's
++ * values only:
++ *
++ *   start  0x213 VBATDET := 0x37 (4340 mV), then 0x216 bit 7 := 1
++ *          (QpmicChrgEnable(1): VBATDET = Vchg, then "enable charging")
++ *   stop   0x216 bit 7 := 0, then 0x213 := 0x34 (4280 mV)
++ *          (QpmicChrgEnable(0): the state BB10 hands over)
++ *
++ * q20k_wr() refuses every other register, mask or value.  Nothing else is
++ * written: not VDD_MAX, IBAT_MAX, the SAFE limits, the input current, the
++ * timers, CHARGE_DIS (0x204 bit 1) or a test register.  The hardware limits
++ * stay as BB10 left them and must read as its 18-42 C row at boot and at
++ * every poll: VDD_MAX 4350 mV, IBAT_MAX 1075 mA, VDD_SAFE <= 4360 mV,
++ * IBAT_SAFE <= 1250 mA, CHARGE_DIS 0, USB_SUSPEND 0.
++ *
++ * Start (all of): USB present (USBIN_VALID); the cell below 4290 mV
++ * (VDD_MAX - 60) or VBATDET_LOW, on two polls in a row; battery
++ * temperature in BB10's 18-42 C row (its hysteresis: left below 16 C and
++ * at 42 C, entered again from above below 40 C); battery ID of the Classic;
++ * SoC not hot; no CHGFAIL, BATTTEMP_HOT or BATTTEMP_COLD.  BB10 charges at
++ * 425 mA in its 6-18 C and 42-53 C rows; that needs an IBAT_MAX (and
++ * VDD_MAX) write, which is not made here, so those rows do not charge.
++ *
++ * Stop (and start again when the conditions hold): USB removed, out of the
++ * row, SoC hot, BATTTEMP_HOT/COLD, the stock software end of charge (10 mA
++ * < AvgCurrent < 125 mA with the cell at or above 4300 mV, twice in a row:
++ * BB10's QpmicEndOfChargeHandler; the PM8922's own is off), CHGDONE, the
++ * safety timeout (480 min of one charge, BB10's TCHG; until USB is
++ * removed).
++ *
++ * Fail-safe: a failed or refused read or write, a register that does not
++ * read back, the limits changing, CHG_EN found set by someone else, CHGFAIL,
++ * the cell above 4360 mV, the gauge or the battery temperature lost, a bad
++ * battery ID, or CHG_EN set for 120 s with neither FASTCHG nor TRKLCHG nor
++ * current going in: charging is switched off (written again at every poll
++ * until it reads back) and stays off until reboot.  So does "echo stop >
++ * /proc/q20_charge".  Reboot, halt and power off switch it off first (the
++ * state BB10 hands over).
++ *
++ * Needs q20_batt=on,rt,adc and q20_chg=leave.  A wake lock is held while
++ * active; while charging or with USB present the gauge poll keeps its
++ * normal interval with the screen blanked (board-q20-screenoff.c).
++ */
++
++#define Q20K_CNTRL3		0x216
++#define Q20K_CHG_EN		BIT(7)
++#define Q20K_USB_SUSPEND	BIT(2)
++#define Q20K_VBATDET		0x213
++#define Q20K_VBATDET_MASK	0x7F
++#define Q20K_VBATDET_4280	0x34	/* (4280 - 3240) / 20 */
++#define Q20K_VBATDET_4340	0x37	/* (4340 - 3240) / 20 */
++#define Q20K_START_MV		4290	/* VDD_MAX - 60 */
++#define Q20K_EOC_MV		4300	/* VDD_MAX - 50 */
++#define Q20K_HV_MV		4360	/* VDD_SAFE */
++#define Q20K_BAND		2	/* q20c_bands[2]: 18-42 C, 1075 mA, 4350 mV */
++#define Q20K_TIMEOUT_MIN	480	/* BB10's TCHG */
++#define Q20K_NOCHARGE_S		120
++#define Q20K_LOG_S		60
++
++static bool q20k_on;
++
++static int __init q20k_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20k_on = true;
++	else if (p && !strcmp(p, "off"))
++		q20k_on = false;
++	else
++		pr_warn("q20: charge: q20_charge=%s ignored: off or on\n", p ? p : "");
++	return 0;
++}
++early_param("q20_charge", q20k_setup);
++
++static struct {
++	bool active;		/* accepted at boot */
++	bool charging;		/* CHG_EN set (or taken over) by this file */
++	bool failed;		/* until reboot */
++	bool manual;		/* echo stop: until reboot */
++	bool timeout;		/* until USB is removed */
++	bool fast;		/* the gauge poll at its normal interval */
++	int band, start_count, eoc_count;
++	unsigned long started, last_log, stopped_at;
++	u8 lim[6];		/* 0x204 0x205 0x210 0x216 0x220 0x221 at boot */
++	char why[112];		/* last start or stop */
++	char fail_why[112];
++	unsigned long polls, starts, stops, eocs, writes, write_errors, refused, fails, timeouts;
++#ifdef CONFIG_HAS_WAKELOCK
++	struct wake_lock wake;
++#endif
++} q20k = { .band = -1 };
++
++/* The only charger writes of this block: read, change the field, write, read back. */
++static noinline int q20k_wr(u16 reg, u8 mask, u8 val)
++{
++	u8 old = 0, now = 0, v;
++	int rc;
++
++	if (!((reg == Q20K_CNTRL3 && mask == Q20K_CHG_EN && (val == Q20K_CHG_EN || val == 0)) ||
++	      (reg == Q20K_VBATDET && mask == Q20K_VBATDET_MASK &&
++	       (val == Q20K_VBATDET_4280 || val == Q20K_VBATDET_4340)))) {
++		q20k.refused++;
++		q20b_pm_refused++;
++		pr_err("q20: charge: write 0x%03x mask 0x%02x value 0x%02x refused\n", reg, mask, val);
++		return -EPERM;
++	}
++	if (!q20b_ssbi)
++		return -ENODEV;
++	rc = q20b_pm_rd(reg, &old);
++	if (rc)
++		goto out;
++	if ((old & mask) == val)
++		return 0;
++	v = (old & ~mask) | val;
++	rc = msm_ssbi_write(q20b_ssbi, reg, &v, 1);
++	q20k.writes++;
++	if (rc)
++		q20b_ssbi_errors++;
++	if (!rc)
++		rc = q20b_pm_rd(reg, &now);
++	if (!rc && (now & mask) != val)
++		rc = -EIO;
++	pr_info("q20: charge: PMIC 0x%03x 0x%02x -> 0x%02x, reads 0x%02x (%d)\n", reg, old, v, now, rc);
++out:
++	if (rc)
++		q20k.write_errors++;
++	return rc;
++}
++
++static void q20k_status(char *buf, size_t len)
++{
++	struct q20g_regs *r = &q20g.r;
++
++	snprintf(buf, len, "cell %d mV, Current %d mA, AvgCurrent %d mA, battery %d.%d C, usbin_valid %d vbatdet_low %d fastchg %d trklchg %d chgdone %d chgfail %d",
++		 q20g_mv(r->vcell), q20g_ua(r->cur) / 1000, q20g_ua(r->avgcur) / 1000,
++		 q20a.acc_dc / 10, q20b_iabs(q20a.acc_dc % 10),
++		 Q20P_USBIN_VALID(&q20p), Q20P_VBATDET_LOW(&q20p), Q20P_FASTCHG(&q20p),
++		 Q20P_TRKLCHG(&q20p), Q20P_CHGDONE(&q20p), Q20P_CHGFAIL(&q20p));
++}
++
++/* Charging off: CHG_EN 0, then VBATDET 4280 mV.  Returns 0 once CHG_EN reads 0. */
++static int q20k_stop(const char *why)
++{
++	char st[192];
++	int rc = q20k_wr(Q20K_CNTRL3, Q20K_CHG_EN, 0);
++	int rc2 = q20k_wr(Q20K_VBATDET, Q20K_VBATDET_MASK, Q20K_VBATDET_4280);
++
++	q20k_status(st, sizeof(st));
++	if (!rc) {
++		if (q20k.charging) {
++			q20k.stops++;
++			q20k.stopped_at = jiffies;
++			pr_info("q20: charge: stopped after %u s: %s; %s%s\n",
++				jiffies_to_msecs(jiffies - q20k.started) / 1000, why, st,
++				rc2 ? "; VBATDET not set back to 4280 mV" : "");
++		}
++		q20k.charging = false;
++	} else {
++		/* an error like any other: off until reboot, the stop tried again at every poll */
++		if (!q20k.failed) {
++			q20k.failed = true;
++			q20k.fails++;
++			snprintf(q20k.fail_why, sizeof(q20k.fail_why), "stop not confirmed (%d)", rc);
++		}
++		pr_err("q20: charge: STOP NOT CONFIRMED (%d): %s; tried again at the next poll\n", rc, why);
++	}
++	strlcpy(q20k.why, why, sizeof(q20k.why));
++	q20k.start_count = 0;
++	return rc;
++}
++
++static __printf(1, 2) void q20k_fail(const char *fmt, ...)
++{
++	va_list ap;
++
++	va_start(ap, fmt);
++	vsnprintf(q20k.fail_why, sizeof(q20k.fail_why), fmt, ap);
++	va_end(ap);
++	if (!q20k.failed) {
++		q20k.failed = true;
++		q20k.fails++;
++		pr_err("q20: charge: FAILED: %s: charging off until reboot\n", q20k.fail_why);
++	}
++	q20k_stop(q20k.fail_why);
++}
++
++static void q20k_start(const char *why)
++{
++	char st[192];
++	int rc = q20k_wr(Q20K_VBATDET, Q20K_VBATDET_MASK, Q20K_VBATDET_4340);
++
++	if (!rc)
++		rc = q20k_wr(Q20K_CNTRL3, Q20K_CHG_EN, Q20K_CHG_EN);
++	if (rc) {
++		q20k_fail("start writes failed (%d)", rc);
++		return;
++	}
++	q20k.charging = true;
++	q20k.started = q20k.last_log = jiffies;
++	q20k.eoc_count = 0;
++	q20k.starts++;
++	strlcpy(q20k.why, why, sizeof(q20k.why));
++	q20k_status(st, sizeof(st));
++	pr_info("q20: charge: started (CHG_EN 1, VBATDET 4340 mV): %s; %s\n", why, st);
++}
++
++/* The registers whose values this block relies on, as read by this poll. */
++static const u16 q20k_lim_regs[6] = { 0x204, 0x205, 0x210, 0x216, 0x220, 0x221 };
++
++static const char *q20k_limits_bad(void)
++{
++	if (q20p_vdd_mv(Q20P_R(0x220)) != 4350)
++		return "VDD_MAX is not 4350 mV";
++	if (q20p_ibat_ma(Q20P_R(0x205)) != 1075)
++		return "IBAT_MAX is not 1075 mA";
++	if (q20p_v7_mv(Q20P_R(0x221)) > 4360)
++		return "VDD_SAFE above 4360 mV";
++	if (q20p_ibat_ma(Q20P_R(0x210)) > 1250)
++		return "IBAT_SAFE above 1250 mA";
++	if (Q20P_R(0x204) & Q20C_DIS)
++		return "CHARGE_DIS (0x204 bit 1) set";
++	if (Q20P_R(Q20K_CNTRL3) & Q20K_USB_SUSPEND)
++		return "USB_SUSPEND (0x216 bit 2) set";
++	return NULL;
++}
++
++void q20_charge_step(void)
++{
++	struct q20g_regs *r = &q20g.r;
++	const char *stop = NULL, *bad;
++	bool usb, en, low;
++	int vcell, avg_ma, t, b, i;
++	char st[192];
++
++	if (!q20k.active)
++		return;
++	q20k.polls++;
++	if (!q20p.regs_ok) {
++		q20k_fail("charger registers not read");
++		goto out;
++	}
++	en = !!(Q20P_R(Q20K_CNTRL3) & Q20K_CHG_EN);
++	if (q20k.failed || q20k.manual) {
++		if (en || q20k.charging)
++			q20k_stop(q20k.failed ? q20k.fail_why : "stopped by hand");
++		goto out;
++	}
++	if (en && !q20k.charging) {
++		q20k_fail("CHG_EN set, not by this file");
++		goto out;
++	}
++	if (!en && q20k.charging) {
++		q20k_fail("CHG_EN reads 0 while charging, not cleared by this file");
++		goto out;
++	}
++	for (i = 0; i < ARRAY_SIZE(q20k_lim_regs); i++) {
++		u8 mask = q20k_lim_regs[i] == Q20K_CNTRL3 ? (u8)~Q20K_CHG_EN : 0xFF;
++
++		if ((Q20P_R(q20k_lim_regs[i]) & mask) != (q20k.lim[i] & mask)) {
++			q20k_fail("PMIC 0x%03x changed: 0x%02x at boot, 0x%02x now",
++				  q20k_lim_regs[i], q20k.lim[i], Q20P_R(q20k_lim_regs[i]));
++			goto out;
++		}
++	}
++	bad = q20k_limits_bad();
++	if (bad) {
++		q20k_fail("%s", bad);
++		goto out;
++	}
++	if (!q20p.rt_ok) {
++		q20k_fail("charger status bits not read");
++		goto out;
++	}
++	if (!q20g.ok) {
++		q20k_fail("gauge not answering");
++		goto out;
++	}
++	if (!q20a_temp_known()) {
++		q20k_fail("battery temperature unknown");
++		goto out;
++	}
++	if (!q20a_id_classic()) {
++		q20k_fail("battery ID outside 127.5-172.5 kOhm");
++		goto out;
++	}
++	if (Q20P_CHGFAIL(&q20p)) {
++		q20k_fail("CHGFAIL set");
++		goto out;
++	}
++	vcell = q20g_mv(r->vcell);
++	avg_ma = q20g_ua(r->avgcur) / 1000;
++	t = q20a.acc_dc;
++	if (vcell > Q20K_HV_MV) {
++		q20k_fail("cell at %d mV, above 4360 mV", vcell);
++		goto out;
++	}
++
++	b = q20c_band_for(t, q20k.band);
++	if (b != q20k.band) {
++		pr_info("q20: charge: battery %d.%d C: BB10's row %d (%d mA / %d mV)%s\n",
++			t / 10, q20b_iabs(t % 10), b, q20c_bands[b].ma, q20c_bands[b].mv,
++			b == Q20K_BAND ? ": charging allowed" : ": no charging here (only the 18-42 C row)");
++		q20k.band = b;
++	}
++	usb = Q20P_USBIN_VALID(&q20p);
++	if (!usb)
++		q20k.timeout = false;
++	if (!usb)
++		stop = "USB removed";
++	else if (b != Q20K_BAND)
++		stop = "battery outside BB10's 18-42 C row";
++	else if (q20t_level >= Q20T_LVL_HOT)
++		stop = "SoC hot";
++	else if (Q20P_BATTTEMP_HOT(&q20p) || Q20P_BATTTEMP_COLD(&q20p))
++		stop = "the charger's battery temperature comparator (BATTTEMP_HOT/COLD)";
++	else if (q20k.timeout)
++		stop = "safety timeout (480 min), until USB is removed";
++
++	if (q20k.charging) {
++		unsigned int s = jiffies_to_msecs(jiffies - q20k.started) / 1000;
++
++		if (stop) {
++			q20k_stop(stop);
++			goto out;
++		}
++		if (s >= Q20K_TIMEOUT_MIN * 60) {
++			q20k.timeout = true;
++			q20k.timeouts++;
++			q20k_stop("safety timeout: 480 min (BB10's TCHG)");
++			goto out;
++		}
++		if (Q20P_CHGDONE(&q20p)) {
++			q20k.eocs++;
++			q20k_stop("CHGDONE (the PM8922's end of charge)");
++			goto out;
++		}
++		if (vcell >= Q20K_EOC_MV && avg_ma > 10 && avg_ma < 125) {
++			if (++q20k.eoc_count >= 2) {
++				q20k.eocs++;
++				q20k_stop("end of charge (10 mA < AvgCurrent < 125 mA at 4300 mV or more, twice)");
++				goto out;
++			}
++		} else {
++			q20k.eoc_count = 0;
++		}
++		if (s >= Q20K_NOCHARGE_S && !Q20P_FASTCHG(&q20p) && !Q20P_TRKLCHG(&q20p) && avg_ma <= 0) {
++			q20k_fail("CHG_EN set for %u s but FASTCHG 0, TRKLCHG 0 and AvgCurrent %d mA", s, avg_ma);
++			goto out;
++		}
++		if (time_after_eq(jiffies, q20k.last_log + Q20K_LOG_S * HZ)) {
++			q20k.last_log = jiffies;
++			q20k_status(st, sizeof(st));
++			pr_info("q20: charge: charging %u s: %s\n", s, st);
++		}
++		goto out;
++	}
++	/* not charging: start once the cell is low enough on two polls in a row */
++	low = vcell < Q20K_START_MV || Q20P_VBATDET_LOW(&q20p);
++	if (stop || !low) {
++		q20k.start_count = 0;
++		goto out;
++	}
++	if (++q20k.start_count >= 2)
++		q20k_start(vcell < Q20K_START_MV ? "USB present, cell below 4290 mV, 18-42 C" :
++			   "USB present, VBATDET_LOW, 18-42 C");
++out:
++	/* charging, or USB present: the poll keeps 10 s with the screen blanked */
++	ACCESS_ONCE(q20k.fast) = q20k.charging || (q20p.rt_ok && Q20P_USBIN_VALID(&q20p));
++}
++
++bool q20_charge_fast_poll(void)
++{
++	return ACCESS_ONCE(q20k.fast);
++}
++
++/*
++ * Reboot, halt, power off: charging off, the state BB10 hands over.  The
++ * battery poll itself may be the caller (q20b_shutdown() with q20b_lock
++ * held), so the lock is only tried; the writes are safe without it (SSBI has
++ * its own), and "manual" keeps a concurrent poll from starting again.
++ */
++static int q20k_reboot(struct notifier_block *nb, unsigned long ev, void *p)
++{
++	const char *why = ev == SYS_POWER_OFF ? "power off" : ev == SYS_HALT ? "halt" : "reboot";
++	bool locked = mutex_trylock(&q20b_lock);
++
++	if (q20k.active) {
++		ACCESS_ONCE(q20k.manual) = true;
++		smp_mb();
++		q20k_stop(why);
++	}
++	if (locked)
++		mutex_unlock(&q20b_lock);
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block q20k_reboot_nb = {
++	.notifier_call = q20k_reboot,
++	.priority = INT_MAX - 1,
++};
++
++static int q20k_proc_show(struct seq_file *m, void *v)
++{
++	char st[192];
++	int i;
++
++	mutex_lock(&q20b_lock);
++	seq_printf(m, "q20_charge: %s%s\n",
++		   !q20k.active ? "inactive" : q20k.failed ? "FAILED (off until reboot)" :
++		   q20k.manual ? "stopped by hand (off until reboot)" :
++		   q20k.charging ? "charging" : "not charging",
++		   q20k.timeout ? ", safety timeout until USB is removed" : "");
++	if (q20k.charging)
++		seq_printf(m, "charging for %u s (timeout at %d min)\n",
++			   jiffies_to_msecs(jiffies - q20k.started) / 1000, Q20K_TIMEOUT_MIN);
++	seq_printf(m, "last start/stop: %s\n", q20k.why[0] ? q20k.why : "-");
++	seq_printf(m, "failure: %s\n", q20k.fail_why[0] ? q20k.fail_why : "-");
++	q20k_status(st, sizeof(st));
++	seq_printf(m, "now: %s; row %d; chg_en %d vbatdet %d mV\n", st, q20k.band,
++		   !!(Q20P_R(Q20K_CNTRL3) & Q20K_CHG_EN), q20p_v7_mv(Q20P_R(Q20K_VBATDET)));
++	seq_puts(m, "limits at boot (never written here):");
++	for (i = 0; i < ARRAY_SIZE(q20k_lim_regs); i++)
++		seq_printf(m, " %03x=%02x", q20k_lim_regs[i], q20k.lim[i]);
++	seq_puts(m, "\n");
++	seq_printf(m, "writes: 0x216 bit 7 (1 start, 0 stop), 0x213 0x37 (4340 mV, start) / 0x34 (4280 mV, stop); nothing else\n");
++	seq_printf(m, "counters: polls %lu starts %lu stops %lu eocs %lu timeouts %lu fails %lu writes %lu write_errors %lu refused %lu\n",
++		   q20k.polls, q20k.starts, q20k.stops, q20k.eocs, q20k.timeouts, q20k.fails,
++		   q20k.writes, q20k.write_errors, q20k.refused);
++	mutex_unlock(&q20b_lock);
++	return 0;
++}
++
++static int q20k_proc_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, q20k_proc_show, NULL);
++}
++
++static ssize_t q20k_proc_write(struct file *file, const char __user *ubuf,
++			       size_t count, loff_t *ppos)
++{
++	char buf[16], *s;
++	size_t n = min(count, sizeof(buf) - 1);
++
++	if (copy_from_user(buf, ubuf, n))
++		return -EFAULT;
++	buf[n] = 0;
++	s = strim(buf);
++	if (strcmp(s, "stop"))
++		return -EINVAL;
++	mutex_lock(&q20b_lock);
++	if (q20k.active && !q20k.manual) {
++		q20k.manual = true;
++		pr_info("q20: charge: stopped by hand (echo stop): off until reboot\n");
++		q20k_stop("stopped by hand");
++	}
++	mutex_unlock(&q20b_lock);
++	return count;
++}
++
++static const struct file_operations q20k_proc_fops = {
++	.open = q20k_proc_open,
++	.read = seq_read,
++	.write = q20k_proc_write,
++	.llseek = seq_lseek,
++	.release = single_release,
++};
++
++void __init q20_charge_check(void)
++{
++	const char *bad;
++	int i;
++
++	if (!q20k_on) {
++		pr_info("q20: charge: off (q20_charge=on: start and stop charging as BB10 does)\n");
++		return;
++	}
++	if (!q20b_on || !q20b_rt || !q20b_adc) {
++		pr_err("q20: charge: q20_charge=on needs q20_batt=on,rt,adc: stays off\n");
++		return;
++	}
++	if (q20c_mode != Q20C_LEAVE) {
++		pr_err("q20: charge: q20_charge=on needs q20_chg=leave (q20_chg=%s): stays off\n",
++		       q20c_names[q20c_mode]);
++		return;
++	}
++	if (!q20p.regs_ok || !q20p.rt_ok) {
++		pr_err("q20: charge: charger registers or status bits not read: stays off\n");
++		return;
++	}
++	for (i = 0; i < ARRAY_SIZE(q20k_lim_regs); i++)
++		q20k.lim[i] = Q20P_R(q20k_lim_regs[i]);
++	pr_info("q20: charge: as found: CHG_CNTRL 0x%02x IBAT_MAX %d mA IBAT_SAFE %d mA CHG_CNTRL_3 0x%02x (chg_en %d) VBATDET %d mV VDD_MAX %d mV VDD_SAFE %d mV iusb %d mA tchg %d min\n",
++		Q20P_R(0x204), q20p_ibat_ma(Q20P_R(0x205)), q20p_ibat_ma(Q20P_R(0x210)),
++		Q20P_R(Q20K_CNTRL3), !!(Q20P_R(Q20K_CNTRL3) & Q20K_CHG_EN),
++		q20p_v7_mv(Q20P_R(Q20K_VBATDET)), q20p_vdd_mv(Q20P_R(0x220)),
++		q20p_v7_mv(Q20P_R(0x221)), q20p_iusb(Q20P_R(0x005)), q20p_tchg_min(Q20P_R(0x21B)));
++	bad = q20k_limits_bad();
++	if (bad) {
++		pr_err("q20: charge: %s (not BB10's 18-42 C row as it hands over): stays off\n", bad);
++		return;
++	}
++	q20k.active = true;
++	if (Q20P_R(Q20K_CNTRL3) & Q20K_CHG_EN) {
++		/* BB10 was charging at the handoff: from now on this file supervises it */
++		q20k.charging = true;
++		q20k.started = q20k.last_log = jiffies;
++		strlcpy(q20k.why, "charging as found at the handoff, taken over", sizeof(q20k.why));
++		pr_info("q20: charge: CHG_EN set as found: taken over as a charge started now\n");
++	}
++#ifdef CONFIG_HAS_WAKELOCK
++	wake_lock_init(&q20k.wake, WAKE_LOCK_SUSPEND, "q20_charge");
++	wake_lock(&q20k.wake);
++#endif
++	register_reboot_notifier(&q20k_reboot_nb);
++	if (!proc_create("q20_charge", S_IRUSR | S_IWUSR, NULL, &q20k_proc_fops))
++		pr_err("q20: charge: no /proc/q20_charge\n");
++	pr_info("q20: charge: on: starts below 4290 mV (or VBATDET_LOW) with USB at 18-42 C, stops at the end of charge, out of the row, at 480 min, on any error until reboot; writes only 0x216 bit 7 and 0x213 0x37/0x34\n");
++}
++#endif
+diff --git a/arch/arm/mach-msm/board-q20-screenoff.c b/arch/arm/mach-msm/board-q20-screenoff.c
+index d1c1f56..0b36762 100644
+--- a/arch/arm/mach-msm/board-q20-screenoff.c
++++ b/arch/arm/mach-msm/board-q20-screenoff.c
+@@ -55,6 +55,10 @@
+  * watchdog (240 s) pets, touch and trackpad, the sensors (Android drives
+  * them), the torch, the vibrator, audio.
+  *
++ * Exception: with q20_charge=on (CONFIG_Q20_CHARGE) the gauge poll keeps
++ * its 10 s while charging or with USB present (the end of charge and the
++ * charger's state must be seen in time).
++ *
+  * Back to normal at once when the backlight leaves 0, with echo unblank, and
+  * for 5 s after a key or side key event while blanked.  A work already
+  * waiting on its blanked interval runs once more after it (at most 2 s for
+@@ -81,6 +85,7 @@
+ 
+ #include <asm/mach-types.h>
+ #include <mach/q20_screenoff.h>
++#include <mach/q20_charge.h>
+ 
+ #define Q20_SO_KEY_HOLD_MS	5000
+ #define Q20_SO_MATRIX_EVERY	5	/* blanked: the key matrix every 5th keypad poll */
+@@ -144,6 +149,10 @@ static unsigned int q20_so_pick(enum q20_so_poll p, unsigned int normal)
+ 	if (p >= Q20_SO_NPOLLS)
+ 		return normal;
+ 	slow = q20_so_slow();
++#ifdef CONFIG_Q20_CHARGE
++	if (p == Q20_SO_BATT && slow && q20_charge_fast_poll())
++		slow = false;
++#endif
+ 	if (slow)
+ 		q20_so_calls_off[p]++;
+ 	else
+diff --git a/arch/arm/mach-msm/include/mach/q20_charge.h b/arch/arm/mach-msm/include/mach/q20_charge.h
+new file mode 100644
+index 0000000..92ec462
+--- /dev/null
++++ b/arch/arm/mach-msm/include/mach/q20_charge.h
+@@ -0,0 +1,29 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Copyright The bb2droid Authors */
++/*
++ * BlackBerry Classic (Q20): the hooks of the charge supervisor (q20_charge=,
++ * the end of board-q20-batt.c, CONFIG_Q20_CHARGE, test configuration only)
++ * in board-q20-batt.c and board-q20-screenoff.c.
++ *
++ * Without the option every hook is a macro and this header declares
++ * nothing, so the release kernel stays byte for byte the same (see
++ * mach/q20_screenoff.h for why not even an inline function).
++ */
++#ifndef __ARCH_ARM_MACH_MSM_Q20_CHARGE_H
++#define __ARCH_ARM_MACH_MSM_Q20_CHARGE_H
++
++#ifdef CONFIG_Q20_CHARGE
++#include <linux/types.h>
++
++/* board-q20-batt.c: after every poll of the gauge and the charger (q20b_lock held). */
++void q20_charge_step(void);
++/* board-q20-batt.c: once at boot, after the registers were read (q20b_lock held). */
++void q20_charge_check(void);
++/* board-q20-screenoff.c: keep the gauge poll at its normal interval while charging. */
++bool q20_charge_fast_poll(void);
++#else
++#define q20_charge_step()	((void)0)
++#define q20_charge_check()	((void)0)
++#endif
++
++#endif

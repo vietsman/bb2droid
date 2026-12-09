@@ -349,10 +349,32 @@ static void case_read_fails_while_on(void) {
     q20_torch_close(g_torch);
 }
 
+/* The camera with the flash unit is open: the LED is its flash, switched without reports (the camera service shows
+ * the torch as not available meanwhile); at the close the state is taken as known, without a report either. */
+static void case_held_by_the_camera(void) {
+    open_torch();
+    CHECK(set(1) == 0, "switch-on (the tile)");
+    CHECK(wait_reports(1, 1000) == 1 && r_value[0] == 1, "report on");
+    q20_torch_hold(g_torch, 1);
+    CHECK(set(0) == 0, "the opening camera switches it off");
+    CHECK(set(1) == 0 && set(0) == 0, "the camera fires its flash");
+    CHECK(wait_reports(2, 500) == 1, "no report while held");
+    CHECK(set(1) == 0, "flash on");
+    kernel_switches_off();
+    CHECK(wait_reports(2, Q20_TORCH_WATCH_MS + 1500) == 1, "the kernel's own switch-off is not reported while held");
+    CHECK(!q20_torch_is_on(g_torch), "but the state follows it");
+    q20_torch_hold(g_torch, 0);
+    CHECK(wait_reports(2, 500) == 1, "no report at the release");
+    CHECK(set(1) == 0 && wait_reports(2, 1000) == 2 && r_value[1] == 1, "reports again after the release");
+    check_reports_clean();
+    q20_torch_close(g_torch);
+}
+
 static const struct {
     const char *name;
     void (*run)(void);
 } k_cases[] = {
+    {"held_by_the_camera", case_held_by_the_camera},
     {"no_node", case_no_node},
     {"found_on", case_found_on},
     {"on_off", case_on_off},

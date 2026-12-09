@@ -241,6 +241,96 @@ class UiTest(unittest.TestCase):
         self.assertIn(('flip_gap_ms', '18-21', '40'), rows)
 
 
+WK_SNAPS = 'PERF snap phase=start t0=100.00 t1=100.20\nPERF snap phase=end t0=105.00 t1=105.20\n'
+
+
+class WakeupsTest(unittest.TestCase):
+    def test_irq_columns(self):
+        """CPU 1 goes offline in the window: it drops out of the device lines (and their delta) but
+        keeps its IPI column; a 32-bit counter that wrapped is corrected; Err is only a note."""
+        text = WK_SNAPS + (
+            'PERF irqcpus phase=start cpus=0,1\nPERF irqcpus phase=end cpus=0\n'
+            'PERF irq phase=start id=18 counts=100,200 chip=GIC name=gp_timer\n'
+            'PERF irq phase=end id=18 counts=150 chip=GIC name=gp_timer\n'
+            'PERF irq phase=start id=IPI2 counts=4294967000,10 name=Rescheduling_interrupts\n'
+            'PERF irq phase=end id=IPI2 counts=704,20 name=Rescheduling_interrupts\n'
+            'PERF irq phase=start id=Err counts=0 name=\nPERF irq phase=end id=Err counts=3 name=\n'
+            'PERF irq phase=end id=400 counts=7 chip=msmgpio name=registered_in_the_window\n')
+        a = perf.wakeups_analyse(recs(text))
+        self.assertEqual((a['window'], a['thread_window']), (5, 5))
+        rows = {r['id']: r for r in a['irqs']}
+        self.assertEqual(rows['18']['per_cpu'], {0: 50})
+        self.assertEqual(rows['IPI2']['per_cpu'], {0: 1000, 1: 10})
+        self.assertEqual(rows['IPI2']['ipi'], 'resched')
+        self.assertEqual(rows['400']['per_cpu'], {0: 7})
+        self.assertEqual([r['id'] for r in a['irqs']], ['IPI2', '18', '400'])
+        self.assertIn('interrupt errors (Err) 3', a['notes'])
+        self.assertEqual(a['cpu'][0]['resched_ipi_per_s'], 200)
+        self.assertEqual(a['cpu'][0]['irq_per_s'], 211.4)
+        self.assertEqual(a['cpu'][1]['irq_per_s'], 2)
+
+    def test_counters(self):
+        text = WK_SNAPS + (
+            'PERF schedver phase=start version=16\n'
+            'PERF sched phase=start cpu=0 values=0,0,100,40,90,30,1000000000,500000000,80\n'
+            'PERF sched phase=end cpu=0 values=0,0,600,240,590,130,1500000000,1000000000,380\n'
+            'PERF timer phase=start cpu=0 nr_events=10 idle_calls=20 idle_sleeps=5 idle_sleeptime=0 nr_hangs=0\n'
+            'PERF timer phase=end cpu=0 nr_events=510 idle_calls=1020 idle_sleeps=305 idle_sleeptime=4000000000 '
+            'nr_hangs=1\n'
+            'PERF procstat phase=start ctxt=1000 processes=50 softirq=100,0,40,0,0,0,0,0,20,0,40\n'
+            'PERF procstat phase=end ctxt=6000 processes=55 softirq=600,0,240,0,0,0,0,0,120,0,240\n'
+            'PERF hrtimer phase=end cpu=0 callback=hrtimer_wakeup n=2\n'
+            'PERF hrtimer phase=end cpu=1 callback=hrtimer_wakeup n=3\n'
+            'PERF hrtimer phase=end cpu=1 callback=tick_sched_timer n=1\n'
+            'PERF note text=missing file=/proc/timer_list\n'
+            'PERF trace status=skipped reason=off\n')
+        a = perf.wakeups_analyse(recs(text))
+        c = a['cpu'][0]
+        self.assertEqual((c['ttwu_per_s'], c['ttwu_local_per_s'], c['cross_per_s']), (100, 20, 80))
+        self.assertEqual((c['switches_per_s'], c['goidle_per_s'], c['run_pct'], c['wait_ms_per_s']), (100, 40, 10, 100))
+        self.assertEqual((c['hrtimer_irq_per_s'], c['idle_entries_per_s'], c['tick_stops_per_s'], c['idle_pct'],
+                          c['timer_hangs']), (100, 200, 60, 80, 1))
+        self.assertEqual((a['system']['ctxt_per_s'], a['system']['forks_per_s']), (1000, 1))
+        self.assertEqual((a['softirq']['TIMER'], a['softirq']['SCHED'], a['softirq']['RCU']), (40, 20, 40))
+        self.assertEqual([(e['callback'], e['n'], e['per_cpu']) for e in a['hrtimers']],
+                         [('hrtimer_wakeup', 5, {'0': 2, '1': 3}), ('tick_sched_timer', 1, {'1': 1})])
+        self.assertIn('schedstat version 16: its CPU lines were read as version 15', a['notes'])
+        self.assertIn('missing /proc/timer_list', a['notes'])
+        report = '\n'.join(perf.wakeups_report(a))
+        self.assertIn('trace: skipped (off)', report)
+        self.assertIn('missing /proc/timer_list', report)
+
+    def test_threads_and_trace(self):
+        text = WK_SNAPS + (
+            'PERF self pid=77\n'
+            'PERF thread pid=10 tid=11 proc=a name=x vol=50 nvol=0 run0=1000000000 run1=1050000000 new=0\n'
+            'PERF thread pid=20 tid=20 proc=b name=y vol=10 nvol=90 run0= run1=20000000 new=1\n'
+            'PERF thread pid=77 tid=77 proc=sh name=sh vol=2 nvol=0 run0=5 run1=6 new=0\n'
+            'PERF threads before=3 after=3 new=1 gone=1 switching=3\n'
+            'PERF trace status=ok where=debugfs seconds=2 irq_event=0 overrun=0 pairs=3 rest=4\n'
+            'PERF wake n=6 cpu=001 waker_tid=0 waker=idle waker_proc=idle target_cpu=001 wakee_tid=11 wakee=x '
+            'wakee_proc=a\n'
+            'PERF wake n=10 cpu=000 waker_tid=11 waker=x waker_proc=a target_cpu=001 wakee_tid=20 wakee=y '
+            'wakee_proc=b\n'
+            'PERF wake n=6 cpu=000 waker_tid=11 waker=x waker_proc=a target_cpu=000 wakee_tid=20 wakee=y '
+            'wakee_proc=b\n')
+        a = perf.wakeups_analyse(recs(text))
+        self.assertEqual([(t['name'], t['per_s'], t['cpu_pct'], t['new'], t['self']) for t in a['threads']],
+                         [('y', 20, 0.4, True, False), ('x', 10, 1, False, False), ('sh', 0.4, 0, False, True)])
+        self.assertEqual([(w['name'], w['n'], w['per_s'], w['cross_pct']) for w in a['wakers']],
+                         [('x', 16, 8, 62.5), ('idle', 6, 3, 0)])
+        self.assertEqual([(w['name'], w['n']) for w in a['wakees']], [('y', 16), ('x', 6)])
+        self.assertEqual(a['trace_wakeups'], 26)
+        _, m = perf.wakeups_file(recs(text))
+        self.assertEqual(m['wakeups.trace_wakeups_per_s'], 13)
+        self.assertEqual(m['wakeups.trace_cross_cpu_pct'], 45.5)
+        self.assertEqual(m['wakeups.thread_switches_per_s'], 30.4)
+        report = '\n'.join(perf.wakeups_report(a))
+        self.assertIn('y (new)', report)
+        self.assertIn('sh (this measurement)', report)
+        self.assertLess(report.index('wakers'), report.index('wakees'))
+
+
 CHOOSER_LOG = """\
 2026-12-07 01:20:05 ==== boot-chooser boot begin pid=1234 boot=Dec_07_01:17:02_2026
 2026-12-07 01:20:05 config: default=android auto=1 boot_dialog=1 countdown=10 skip_key=bid_minus armed=1
@@ -457,10 +547,17 @@ esac
 ''',
     'input': 'echo "$*" >> "$FAKE_STATE/input.log"\n',
     'wm': ':\n',
-    # Sleeps take no time; a measurement may leave a hook that changes the fake phone instead.
-    'sleep': '[ -x "$FAKE_STATE/on_sleep" ] && "$FAKE_STATE/on_sleep"\nexit 0\n',
+    # Sleeps take no time; a measurement may leave a hook that changes the fake phone instead. The
+    # hook learns the measurement's shell from SLEEP_CALLER.
+    'sleep': 'SLEEP_CALLER=$PPID\nexport SLEEP_CALLER\n[ -x "$FAKE_STATE/on_sleep" ] && "$FAKE_STATE/on_sleep"\n'
+             'exit 0\n',
     'pidof': 'echo 321\n',
 }
+
+
+def read(path):
+    with open(path) as handle:
+        return handle.read()
 
 
 def write(path, text, mode=0o644):
@@ -529,6 +626,225 @@ def fake_phone(root):
     os.makedirs(os.path.join(root, 'data', 'local', 'tmp'), exist_ok=True)
 
 
+# The wakeups measurement: two snapshots, 10 s apart, of /proc as Linux 3.4 prints it on this
+# phone (two CPUs), and a tracing folder with a trace excerpt. In the window system_server's
+# Binder:900_3 and surfaceflinger's RenderEngine wake each other across the CPUs, logd's writer
+# and a kworker are busy, a private app ("other") has a busy runtime thread and a busy own thread;
+# PowerManagerSer and the process 5100 end, Thread-12 and the process 5000 (logcat) start.
+
+WK_IRQS = (  # number, controller, handler, start counts, increase in the window
+    (18, 'GIC', 'gp_timer', (3051220, 2954821), (2000, 1900)),
+    (20, 'GIC', 'debug_timer', (0, 0), (0, 0)),
+    (32, 'GIC', 'msm_dmov', (1234, 0), (2, 0)),
+    (134, 'GIC', 'msm_otg, msm_hsusb', (100500, 0), (300, 0)),
+    (291, 'msmgpio', 'q20_keypad', (50000, 0), (250, 0)),
+    (300, 'msmgpio', 'q20_holster', (7000, 0), (20, 0)),
+)
+WK_IPIS = (  # name, start counts, increase
+    ('CPU start interrupts', (0, 1), (0, 0)),
+    ('Timer broadcast interrupts', (0, 0), (0, 0)),
+    ('Rescheduling interrupts', (4500000, 4600000), (4500, 4550)),
+    ('Function call interrupts', (2000, 3000), (10, 5)),
+    ('Single function call interrupts', (300, 200), (1, 0)),
+    ('CPU stop interrupts', (0, 0), (0, 0)),
+    ('CPU backtrace', (0, 0), (0, 0)),
+)
+# per CPU: schedstat (yld, sched_count, goidle, ttwu, ttwu_local, run ns, wait ns, slices), domain
+# wake_remote; and its increase
+WK_SCHED = (
+    ((0, 9000000, 3000000, 5000000, 2000000, 1234567890123, 98765432100, 8000000), 400000,
+     (0, 10000, 4000, 9000, 4500, 1250000000, 200000000, 8000), 4500),
+    ((0, 8000000, 2800000, 4800000, 2100000, 1134567890123, 88765432100, 7000000), 410000,
+     (0, 9500, 3900, 9200, 4700, 1300000000, 210000000, 7900), 4500),
+)
+# per CPU: nr_events, idle_calls, idle_sleeps, idle_sleeptime ns, and their increase
+WK_TICK = (((900000, 2500000, 800000, 100000000000), (2000, 5000, 1500, 8750000000)),
+           ((850000, 2400000, 790000, 99000000000), (1900, 4900, 1480, 8700000000)))
+WK_HRTIMERS = {
+    'start': (('tick_sched_timer', 'hrtimer_wakeup', 'hrtimer_wakeup', 'hrtimer_wakeup', 'sched_rt_period_timer'),
+              ('tick_sched_timer', 'hrtimer_wakeup', 'hrtimer_wakeup', 'it_real_fn')),
+    'end': (('tick_sched_timer', 'hrtimer_wakeup', 'hrtimer_wakeup', 'hrtimer_wakeup', 'hrtimer_wakeup',
+             'watchdog_timer_fn', '<bf012345>'),
+            ('tick_sched_timer', 'hrtimer_wakeup', 'hrtimer_wakeup')),
+}
+# pid, tid, name, start (voluntary, involuntary, run ns) or None, end the same or None
+WK_THREADS = (
+    (1, 1, 'init', (1000, 50, 5000000000), (1001, 50, 5001000000)),
+    (200, 200, 'kworker/0:1', (500000, 10, 90000000000), (501000, 10, 90020000000)),
+    (210, 210, 'ksoftirqd/0', (40000, 0, 2000000000), (40300, 0, 2003000000)),
+    (300, 300, 'surfaceflinger', (90000, 900, 80000000000), (90010, 900, 80000500000)),
+    (300, 320, 'RenderEngine', (70000, 3000, 60000000000), (70600, 3020, 60040000000)),
+    (640, 640, 'logd', (5000, 10, 1000000000), (5000, 10, 1000000000)),
+    (640, 650, 'logd.writer', (300000, 400, 30000000000), (301200, 400, 30060000000)),
+    (900, 900, 'system_server', (80000, 2000, 400000000000), (80005, 2000, 400001000000)),
+    (900, 950, 'Binder:900_3', (123456, 789, 50000000000), (127356, 889, 50080000000)),
+    (900, 960, 'android.bg', (20000, 100, 9000000000), (20050, 100, 9002000000)),
+    (900, 975, 'PowerManagerSer', (3000, 10, 1000000000), None),
+    (900, 980, 'Thread-12', None, (40, 0, 3000000)),
+    (4500, 4500, 'm.example.privateapp', (60000, 600, 70000000000), (60200, 600, 70010000000)),
+    (4500, 4510, 'HeapTaskDaemon', (10000, 30, 8000000000), (10700, 30, 8030000000)),
+    (4500, 4520, 'SecretSyncThrea', (5000, 5, 4000000000), (5800, 5, 4050000000)),
+    (5000, 5000, 'logcat', None, (60, 2, 40000000)),
+    (5100, 5100, 'sh', (12, 1, 2000000), None),
+)
+WK_TRACE = """\
+# tracer: nop
+#
+# entries-in-buffer/entries-written: 26/26   #P:2
+#
+#                              _-----=> irqs-off
+#                             / _----=> need-resched
+#                            | / _---=> hardirq/softirq
+#                            || / _--=> preempt-depth
+#                            ||| /     delay
+#           TASK-PID   CPU#  ||||    TIMESTAMP  FUNCTION
+#              | |       |   ||||       |         |
+""" + ''.join(
+    '          <idle>-0     [000] d.h2   131.%06d: irq_handler_entry: irq=18 name=gp_timer handler=msm_timer_interrupt\n'
+    '          <idle>-0     [000] d.h4   131.%06d: sched_wakeup: comm=Binder:900_3 pid=950 prio=120 success=1 '
+    'target_cpu=000\n' % (i * 1000, i * 1000 + 20) for i in range(4)) + ''.join(
+    '    Binder:900_3-950   [000] d..3   131.%06d: sched_wakeup: comm=RenderEngine pid=320 prio=112 success=1 '
+    'target_cpu=001\n' % (i * 1000 + 300) for i in range(6)) + ''.join(
+    '  HeapTaskDaemon-4510  [001] d..3   132.%06d: sched_wakeup: comm=m.example.privateapp pid=4500 prio=120 '
+    'success=1 target_cpu=000\n' % (i * 1000) for i in range(3)) + ''.join(
+    '     kworker/1:2-777   [001] d..3   132.%06d: sched_wakeup: comm=Signal Catcher pid=4600 prio=120 success=1 '
+    'target_cpu=001\n' % (i * 1000 + 500) for i in range(2)) + (
+    '     logd.writer-650   [000] d..3   132.900000: sched_wakeup: comm=m.example.privateapp pid=4999 prio=120 '
+    'success=1 target_cpu=001\n') + ''.join(
+    '          <idle>-0     [000] d.h2   132.%06d: irq_handler_entry: irq=291 name=q20_keypad handler=gpio_keys\n'
+    % (i * 7000) for i in range(2))
+
+
+def wk_interrupts(phase):
+    later = phase == 'end'
+    out = ['           CPU0       CPU1       ']
+    for number, chip, action, start, grow in WK_IRQS:
+        counts = [s + (g if later else 0) for s, g in zip(start, grow)]
+        out.append('%3d: ' % number + ''.join('%10u ' % c for c in counts) + ' %8s' % chip + '  ' + action)
+    for i, (name, start, grow) in enumerate(WK_IPIS):
+        counts = [s + (g if later else 0) for s, g in zip(start, grow)]
+        out.append('IPI%u: ' % i + ''.join('%10u ' % c for c in counts) + ' ' + name)
+    out.append('Err: %10u' % 0)
+    return '\n'.join(out) + '\n'
+
+
+def wk_schedstat(phase):
+    out = ['version 15', 'timestamp %d' % (4294940000 + (1000 if phase == 'end' else 0))]
+    for cpu, (values, remote, grow, grow_remote) in enumerate(WK_SCHED):
+        if phase == 'end':
+            values = [v + g for v, g in zip(values, grow)]
+            remote += grow_remote
+        out.append('cpu%d %d 0 %d %d %d %d %d %d %d' % ((cpu,) + tuple(values)))
+        out.append('domain0 00000003 ' + ' '.join(['0'] * 33) + ' %d 7 0' % remote)
+    return '\n'.join(out) + '\n'
+
+
+def wk_stat(phase):
+    k = 1 if phase == 'end' else 0
+    return ('cpu  %d 0 %d %d 0 0 %d 0 0 0\n' % (5000 + 120 * k, 3000 + 130 * k, 90000 + 1750 * k, 100 + k) +
+            'cpu0 %d 0 %d %d 0 0 %d 0 0 0\n' % (2500 + 60 * k, 1500 + 65 * k, 45000 + 875 * k, 50 + k) +
+            'cpu1 %d 0 %d %d 0 0 0 0 0 0\n' % (2500 + 60 * k, 1500 + 65 * k, 45000 + 875 * k) +
+            'intr %d 0 0 %d\n' % (10000000 + 20000 * k, 3051220 + 2000 * k) +
+            'ctxt %d\nbtime 1765000000\nprocesses %d\nprocs_running 1\nprocs_blocked 0\n'
+            % (9876543 + 20000 * k, 12345 + 5 * k) +
+            'softirq %d 0 %d 10 20 30 0 40 %d 50 %d\n'
+            % (500000 + 3000 * k, 200000 + 1000 * k, 150000 + 500 * k, 149850 + 1500 * k))
+
+
+def wk_timer_list(phase):
+    now = 130500000000 if phase == 'end' else 120500000000
+    out = ['Timer List Version: v0.6', 'HRTIMER_MAX_CLOCK_BASES: 3', 'now at %d nsecs' % now]
+    for cpu, (start, grow) in enumerate(WK_TICK):
+        values = [s + (g if phase == 'end' else 0) for s, g in zip(start, grow)]
+        out += ['', 'cpu: %d' % cpu]
+        for base, clock in enumerate(('ktime_get', 'ktime_get_real', 'ktime_get_boottime')):
+            out += [' clock %d:' % base, '  .base:       c0d1e%03x' % base, '  .index:      %d' % base,
+                    '  .resolution: 1 nsecs', '  .get_time:   %s' % clock, '  .offset:     0 nsecs', 'active timers:']
+            if base == 0:
+                for i, callback in enumerate(WK_HRTIMERS[phase][cpu]):
+                    out += [' #%d: <c0d2%04x>, %s, S:01' % (i, i, callback),
+                            ' # expires at %d-%d nsecs [in 1000000 to 1000000 nsecs]' % (now + 1000000, now + 1000000)]
+        for key, value in (('expires_next', '%d nsecs' % (now + 1000000)), ('hres_active', '1'),
+                           ('nr_events', values[0]), ('nr_retries', '3'), ('nr_hangs', '0'),
+                           ('max_hang_time', '0 nsecs'), ('nohz_mode', '2'), ('idle_tick', '%d nsecs' % now),
+                           ('tick_stopped', '1'), ('idle_jiffies', '4294940000'), ('idle_calls', values[1]),
+                           ('idle_sleeps', values[2]), ('idle_entrytime', '%d nsecs' % now),
+                           ('idle_waketime', '%d nsecs' % now), ('idle_exittime', '%d nsecs' % now),
+                           ('idle_sleeptime', '%d nsecs' % values[3]), ('iowait_sleeptime', '5000000 nsecs'),
+                           ('last_jiffies', '4294940000'), ('next_jiffies', '4294940001'),
+                           ('idle_expires', '%d nsecs' % now)):
+            out.append('  .%-15s: %s' % (key, value))
+        out.append('jiffies: 4294940000')
+    out += ['', '', 'Tick Device: mode:     1', 'Broadcast device', 'Clock Event Device: <NULL>',
+            'tick_broadcast_mask: 00000000', 'tick_broadcast_oneshot_mask: 00000000', '']
+    for cpu in range(2):
+        out += ['', 'Tick Device: mode:     1', 'Per CPU device: %d' % cpu, 'Clock Event Device: gp_timer',
+                ' max_delta_ns:   134217727', ' min_delta_ns:   1000', ' mult:           140737',
+                ' shift:          32', ' mode:           3', ' next_event:     %d nsecs' % now,
+                ' set_next_event: msm_timer_set_next_event', ' set_mode:       msm_timer_set_mode',
+                ' event_handler:  hrtimer_interrupt', ' retries:        0']
+    return '\n'.join(out) + '\n'
+
+
+def wk_proc(root, phase):
+    """The /proc files of one snapshot under root (threads of the other snapshot are not touched)."""
+    for name, text in (('interrupts', wk_interrupts(phase)), ('schedstat', wk_schedstat(phase)),
+                       ('stat', wk_stat(phase)), ('timer_list', wk_timer_list(phase)),
+                       ('uptime', '%s 200.00\n' % ('130.50' if phase == 'end' else '120.50'))):
+        write(os.path.join(root, 'proc', name), text)
+    for pid, tid, name, start, end in WK_THREADS:
+        values = end if phase == 'end' else start
+        task = os.path.join(root, 'proc', str(pid), 'task', str(tid))
+        if values is None:
+            shutil.rmtree(task, ignore_errors=True)
+            continue
+        vol, nvol, run = values
+        write(os.path.join(task, 'status'),
+              'Name:\t%s\nState:\tS (sleeping)\nTgid:\t%d\nPid:\t%d\nPPid:\t1\nTracerPid:\t0\n'
+              'Uid:\t1000\t1000\t1000\t1000\nThreads:\t3\nCpus_allowed:\t3\nCpus_allowed_list:\t0-1\n'
+              'voluntary_ctxt_switches:\t%d\nnonvoluntary_ctxt_switches:\t%d\n' % (name, pid, tid, vol, nvol))
+        write(os.path.join(task, 'schedstat'), '%d %d %d\n' % (run, run // 50, vol + nvol))
+
+
+def fake_wakeups(root, state, trace=True, kill=False, busy=False):
+    """The start snapshot under root; the sleep hook turns it into the end snapshot (the window),
+    then (the trace's 2 s) fills the trace when the events and tracing_on were enabled."""
+    wk_proc(root, 'start')
+    wk_proc(os.path.join(state, 'end'), 'end')
+    if trace:
+        tr = os.path.join(root, 'sys', 'kernel', 'debug', 'tracing')
+        for name, text in (('trace', 'stale line from before\n'), ('tracing_on', '0\n'),
+                           ('set_event', 'sched:sched_switch\n' if busy else ''), ('current_tracer', 'nop\n'),
+                           ('events/sched/sched_wakeup/enable', '0\n'),
+                           ('events/irq/irq_handler_entry/enable', '0\n'),
+                           ('per_cpu/cpu0/stats', 'entries: 20\noverrun: 0\ncommit overrun: 0\n'),
+                           ('per_cpu/cpu1/stats', 'entries: 6\noverrun: 2\ncommit overrun: 0\n')):
+            write(os.path.join(tr, name), text)
+        write(os.path.join(state, 'trace.txt'), WK_TRACE)
+    write(os.path.join(state, 'on_sleep'), '#!/bin/sh\n'
+          's=$FAKE_STATE\n'
+          't=$PERF_ROOT/sys/kernel/debug/tracing\n'
+          'if [ ! -e "$s/window.done" ]; then\n'
+          '\tcp -R "$s/end/." "$PERF_ROOT/"\n'
+          '\trm -rf "$PERF_ROOT/proc/900/task/975" "$PERF_ROOT/proc/5100"\n'
+          '\t: > "$s/window.done"\n'
+          'else\n'
+          '\techo "$(cat "$t/events/sched/sched_wakeup/enable") $(cat "$t/events/irq/irq_handler_entry/enable")'
+          ' $(cat "$t/tracing_on") $(wc -c < "$t/trace" | tr -d " ")" > "$s/trace.seen"\n'
+          '\tif [ "$(cat "$t/events/sched/sched_wakeup/enable")" = 1 ] && [ "$(cat "$t/tracing_on")" = 1 ] && \\\n'
+          '\t\t[ ! -s "$t/trace" ]; then cp "$s/trace.txt" "$t/trace"; fi\n'
+          '\t%s\n'
+          'fi\n' % ('kill -TERM "$SLEEP_CALLER"' if kill else ':'), 0o755)
+
+
+def tracing_state(root):
+    """The fake tracing folder after a run: (sched_wakeup enable, irq_handler_entry enable,
+    tracing_on, trace contents)."""
+    tr = os.path.join(root, 'sys', 'kernel', 'debug', 'tracing')
+    return tuple(read(os.path.join(tr, name)) for name in (
+        'events/sched/sched_wakeup/enable', 'events/irq/irq_handler_entry/enable', 'tracing_on', 'trace'))
+
+
 def shells():
     wanted = os.environ.get('PERF_TEST_SHELLS', 'sh ksh dash mksh').split()
     return [s for s in wanted if shutil.which(s)]
@@ -544,11 +860,15 @@ class PhoneScriptTest(unittest.TestCase):
         for name, body in STUBS.items():
             write(os.path.join(self.bin, name), '#!/bin/sh\n' + body, 0o755)
 
-    def run_measurement(self, shell, measurement, settings=(), wait_for=None):
-        root = os.path.join(self.base, shell, measurement)
+    def run_measurement(self, shell, measurement, settings=(), wait_for=None, fake=None, rc=0, tag=''):
+        """fake: arguments of fake_wakeups; rc: the exit status expected; tag: a variant's folder.
+        The fake phone's folder is left in self.root."""
+        root = self.root = os.path.join(self.base, shell, measurement + tag)
         state = os.path.join(root, 'state')
         fake_phone(root)
         os.makedirs(state, exist_ok=True)
+        if measurement == 'wakeups':
+            fake_wakeups(root, state, **(fake or {}))
         if measurement == 'cpu':
             # during the window: surfaceflinger and the app use CPU time, so does cpu0
             write(os.path.join(state, 'on_sleep'), '#!/bin/sh\n'
@@ -564,7 +884,7 @@ class PhoneScriptTest(unittest.TestCase):
         env = dict(os.environ, PERF_ROOT=root, FAKE_STATE=state, PERF_SLEEP=os.path.join(self.bin, 'sleep'),
                    PATH=self.bin + os.pathsep + os.environ['PATH'])
         done = subprocess.run([shell, script], capture_output=True, text=True, env=env, timeout=120)
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode, rc, done.stderr)
         output = done.stdout
         if wait_for:
             # the battery sampler runs detached; then collect what it wrote
@@ -644,6 +964,84 @@ class PhoneScriptTest(unittest.TestCase):
                 self.assertEqual(m['battery.samples'], 4)
                 self.assertEqual(m['battery.drain_avg_ma'], 310.0)
                 self.assertEqual(m['battery.usb_online_samples'], 0)
+            with self.subTest(shell=shell, measurement='wakeups'):
+                self.check_wakeups(shell)
+
+    def scratch_left(self):
+        folder = os.path.join(self.root, 'data', 'local', 'tmp', 'bb2droid-perf', 'tmp')
+        return sorted(n for n in os.listdir(folder) if n.startswith('wk.')) if os.path.isdir(folder) else []
+
+    def check_wakeups(self, shell):
+        out, m = self.run_measurement(shell, 'wakeups', ['PERF_WAKEUPS_TRACE=1'])
+        # the trace was on during its 2 s (the stale buffer cleared first), and everything is back
+        seen = read(os.path.join(self.root, 'state', 'trace.seen')).split()
+        self.assertEqual(seen, ['1', '1', '1', '0'])
+        self.assertEqual(tracing_state(self.root), ('0\n', '0\n', '0\n', ''))
+        self.assertEqual(self.scratch_left(), [])
+        for private in ('privateapp', 'SecretSyncThrea', 'c0d2', 'bf012345'):
+            self.assertNotIn(private, out)
+        self.assertEqual(m['wakeups.window_s'], 10)
+        self.assertEqual(m['wakeups.ipi_resched_per_s'], 905)
+        self.assertEqual(m['wakeups.cpu0_cross_wakeups_per_s'], 450)
+        self.assertEqual(m['wakeups.cpu1_run_pct'], 13)
+        self.assertEqual(m['wakeups.cpu0_idle_pct'], 87.5)
+        self.assertEqual(m['wakeups.ctxt_per_s'], 2000)
+        self.assertEqual((m['wakeups.threads_new'], m['wakeups.threads_gone']), (2, 2))
+        self.assertEqual(m['wakeups.trace_cross_cpu_pct'], 62.5)
+        a = perf.wakeups_analyse(recs(out))
+        self.assertEqual([(r['id'], r['per_s']) for r in a['irqs'][:4]],
+                         [('IPI2', 905), ('18', 390), ('134', 30), ('291', 25)])
+        self.assertEqual([(t['tid'], t['proc'], t['name'], t['per_s']) for t in a['threads'][:6]],
+                         [('950', 'system_server', 'Binder:900_3', 400), ('650', 'logd', 'logd.writer', 120),
+                          ('200', 'kworker/0:1', 'kworker/0:1', 100), ('4520', 'other', 'other', 80),
+                          ('4510', 'other', 'HeapTaskDaemon', 70), ('320', 'surfaceflinger', 'RenderEngine', 62)])
+        self.assertEqual(sorted(t['name'] for t in a['threads'] if t['new']), ['Thread-12', 'logcat'])
+        self.assertEqual(a['threads'][0]['cpu_pct'], 0.8)
+        self.assertEqual([(e['callback'], e['n']) for e in a['hrtimers'][:2]],
+                         [('hrtimer_wakeup', 6), ('tick_sched_timer', 2)])
+        self.assertEqual([(w['name'], w['n'], w['cross_pct']) for w in a['wakers']],
+                         [('Binder:900_3', 6, 100), ('idle', 4, 0), ('HeapTaskDaemon', 3, 100),
+                          ('kworker/1:2', 2, 0), ('logd.writer', 1, 100)])
+        self.assertEqual([(w['proc'], w['name']) for w in a['wakees'][:5]],
+                         [('surfaceflinger', 'RenderEngine'), ('system_server', 'Binder:900_3'), ('other', 'other'),
+                          ('unknown', 'Signal_Catcher'), ('unknown', 'other')])
+        self.assertEqual([(r['irq'], r['per_s']) for r in a['trace_irqs']], [('18', 2), ('291', 1)])
+        self.assertEqual(a['clockevt'], {'broadcast': 'none', '0': 'gp_timer', '1': 'gp_timer'})
+        report = perf.wakeups_report(a, 'wakeups-1.txt')
+        self.assertIn('Rescheduling_interrupts', report[3])
+        self.assertTrue(report[-1].startswith('  ') and 'q20_keypad' in report[-1], report[-1])
+        for name in ('wakeups-irq.csv', 'wakeups-cpu.csv', 'wakeups-hrtimer.csv', 'wakeups-threads.csv',
+                     'wakeups-trace.csv'):
+            self.assertTrue(os.path.exists(os.path.join(self.root, 'result', name)), name)
+
+    def test_wakeups_trace_cases(self):
+        """The trace stopped by a signal, a tracing folder in use, none, and the trace off."""
+        found = shells()
+        self.assertTrue(found, 'no shell to run the phone scripts')
+        for shell in found:
+            with self.subTest(shell=shell, case='signal'):
+                out, _ = self.run_measurement(shell, 'wakeups', ['PERF_WAKEUPS_TRACE=1'], fake={'kill': True}, rc=1,
+                                              tag='-signal')
+                self.assertEqual(read(os.path.join(self.root, 'state', 'trace.seen')).split(),
+                                 ['1', '1', '1', '0'])
+                self.assertEqual(tracing_state(self.root), ('0\n', '0\n', '0\n', ''))
+                self.assertEqual(self.scratch_left(), [])
+                self.assertNotIn('PERF trace ', out)
+        shell = found[0]
+        for case, fake, settings, line in (
+                ('busy', {'busy': True}, ['PERF_WAKEUPS_TRACE=1'],
+                 'PERF trace status=skipped reason=tracing_in_use where=debugfs'),
+                ('none', {'trace': False}, ['PERF_WAKEUPS_TRACE=1'], 'PERF trace status=skipped reason=no_tracing_folder'),
+                ('off', {}, [], 'PERF trace status=skipped reason=off')):
+            with self.subTest(shell=shell, case=case):
+                out, m = self.run_measurement(shell, 'wakeups', settings, fake=fake, tag='-' + case)
+                self.assertEqual([l for l in out.splitlines() if l.startswith('PERF trace ')], [line])
+                if case != 'none':
+                    # untouched: the stale buffer is still there
+                    self.assertEqual(tracing_state(self.root), ('0\n', '0\n', '0\n', 'stale line from before\n'))
+                self.assertEqual(self.scratch_left(), [])
+                self.assertEqual(m['wakeups.ipi_resched_per_s'], 905)
+                self.assertNotIn('wakeups.trace_wakeups_per_s', m)
 
 
 class RunShTest(unittest.TestCase):
@@ -664,6 +1062,10 @@ class RunShTest(unittest.TestCase):
         self.assertIn(': "${PERF_RUNS:=3}"', done.stdout)
         self.assertIn(': "${PERF_APPS:=com.android.settings home}"', done.stdout)
         self.assertIn('perf_env launch', done.stdout)
+        done = self.run_sh('--print', 'wakeups', 'PERF_WAKEUPS_S=30', 'PERF_WAKEUPS_TRACE=1')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(': "${PERF_WAKEUPS_S:=30}"', done.stdout)
+        self.assertIn('wk_capture start', done.stdout)
 
 
 class StaticTest(unittest.TestCase):

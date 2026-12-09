@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The bb2droid Authors
 #
-# BlackBerry Classic (Q20): labels for the torch-only camera HAL. BoardConfig.mk adds this directory to
-# BOARD_VENDOR_SEPOLICY_DIRS only with Q20_CAMERA_HAL=torch. The policy of a build without it does not change.
+# BlackBerry Classic (Q20): labels for the camera HAL camera.q20. BoardConfig.mk adds this directory to
+# BOARD_VENDOR_SEPOLICY_DIRS only with Q20_CAMERA_HAL=camera. The policy of a build without it does not change.
 #
 # Already labelled by other policy (not repeated):
 #   /vendor/bin/hw/android.hardware.camera.provider@2.4-service  hal_camera_default_exec  system/sepolicy vendor/file_contexts
@@ -14,3 +14,10 @@
 # (system/core/init devices.cpp). Only brightness: limit_s stays sysfs, root's alone. Not yet confirmed with
 # ls -lZ on the phone.
 /sys/devices/platform/q20-torch/leds/torch/brightness   u:object_r:q20_sysfs_torch:s0
+
+# Capture nodes of the test kernel (q20_cam=v4l2): "q20-rear" and "q20-front", the only V4L2 devices
+# of this kernel. AOSP labels /dev/video[0-9]* video_device, which other policy hands to other domains; a type of
+# its own keeps the sensors to the camera HAL. The lens (DRV201) is a control of the rear node: no node of its own.
+# The expression differs from AOSP's "/dev/video[0-9]*" on purpose: checkfc refuses the same expression with two
+# labels. Both are equally specific, and the vendor line comes later, so it is the one that applies.
+/dev/video[0-9]+                                        u:object_r:q20_camera_device:s0

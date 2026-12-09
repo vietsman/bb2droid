@@ -273,20 +273,29 @@ TEST_AIDS = [
     ('SND_SOC_Q20_CLASSIC', 'n', 'y', 'the speaker card of CONFIG_Q20_AUDIO_PLAY'),
     ('Q20_IDLE', 'n', 'y', 'WFI in the idle loop after the SPM check (q20_idle=, board-q20-idle.c, patch 0092): survey reads SAW2 of both cores and '
                            'the L2 and TLMM GPIO 104; wfi lowers the hlt counter only when the SPMs are off or in clock gating. Not run on a phone yet'),
-    ('Q20_TORCH', 'n', 'y', 'the torch (q20_torch=, board-q20-torch.c, patches 0097-0099): with q20_torch=on, LED class device "torch" for the '
-                            'MAX77387 at 0x4A on GSBI8, written with BB10\'s values only (101.6 mA) plus its one-shot torch timer (0x0E = 0x7C, 22.5 s, '
-                            're-triggered every 10 s after STATUS2 DONE while lit); LVS4 read over SSBI. The re-trigger of patch 0099 is not run on a phone yet'),
+    ('Q20_TORCH', 'n', 'y', 'the torch (q20_torch=, board-q20-torch.c, patches 0097-0099, 0106): with q20_torch=on, LED class device "torch" for the '
+                            'MAX77387 at 0x4A on GSBI8, written with BB10\'s values only (101.6 mA; 0x0E = 0x80, no chip timer), off by the software '
+                            'limit, the checks, suspend, reboot and power off; LVS4 read over SSBI and switched off at a panic. Patch 0106 is not run on a phone yet'),
     ('Q20_GSBI8_I2C', 'n', 'y', 'the GSBI8 I2C bus (board-q20-gsbi8.c, patch 0096), selected by Q20_TORCH: registered only for the torch, after its '
                                 'pins, clock and GSBI8_CTRL were found as BB10 left them. The NFC controller on that bus gets no driver'),
     ('Q20_CAMERA_PROBE', 'n', 'y', 'the camera power and sensor ID probe (q20_cam=, board-q20-camera.c, patch 0100): with q20_cam=on, GSBI4 as I2C '
                                    'adapter 4 and /proc/q20_cam; "echo probe rear|front" powers one camera as BB10 does (TLMM 22, 25, 1, 4, 5, '
                                    'CAMCLK0/1, RPM requests for L16 and L12 with BB10\'s words), reads the sensor ID and powers down. Not run on a phone yet'),
+    ('Q20_CAMERA_CAPTURE', 'n', 'y', 'camera capture (q20_cam=v4l2, board-q20-camera-capture.c, patches 0111-0113): two V4L2 capture nodes '
+                                     '(q20-rear, q20-front) with raw 10-bit Bayer frames through CSIPHY, CSID, ISPIF RDI0 and the VFE; sensor writes '
+                                     'only from BB10\'s tables and runtime ranges; /proc/q20_cam_cap grabs single frames. Not run on a phone yet'),
+    ('MEDIA_SUPPORT', 'n', 'y', 'the V4L2 core and videobuf2 for the camera capture nodes (patch 0113); nothing else of drivers/media'),
     ('Q20_CPUFREQ_MUX', 'n', 'y', 'the Krait clock switch (q20_cpufreq=, board-q20-cpufreq.c, patch 0102): with q20_cpufreq=on, "echo 384|756|1512" '
                                   'to /proc/q20_cpufreq moves every core between PLL8, HFPLL/2 and the HFPLL with its L2CPMR mux fields alone '
                                   '(no voltage, PLL, RPM or SPM write). Not run on a phone yet'),
     ('Q20_SCREENOFF', 'n', 'y', 'slower polls while the backlight is at 0 (q20_screenoff=, board-q20-screenoff.c, patch 0103): keypad 40 ms with '
                                 'the matrix every 200 ms, no display refresh frame, holster 500 ms, USB watch and TSENS 10 s, gauge 60 s; '
                                 'the watchdog pets unchanged. Not run on a phone yet'),
+    ('Q20_CHARGE', 'n', 'y', 'the charge supervisor (q20_charge=, end of board-q20-batt.c, patches 0107, 0110): with q20_charge=on, starts '
+                             'and stops a charge as BB10 does (PMIC 0x205 IBAT_MAX 425/1075 mA, 0x213 4340/4280 mV, 0x216 bit 7 only), '
+                             'BB10\'s 6-53 C rows, software end of charge, 480 min timeout, off until reboot on any error. Not run on a phone yet'),
+    ('Q20_STANDBY', 'n', 'y', 'standby while blanked (q20_standby=, board-q20-standby.c, patches 0108, 0115): panel Display Off, MM fabric '
+                              'request 0 while the GPU sleeps and no camera is held; each part switchable. This form not run on a phone yet'),
     ('BCMDHD_FW_PATH', '"/mnt/vendor/q20-firmware/bcmdhd_sta.bin"', '"/vendor/etc/wifi/bcmdhd_sta.bin"',
      'default Wi-Fi firmware path, the same as WIFI_DRIVER_FW_PATH_STA in the device tree: the tmpfs that '
      '"q20-boot.sh firmware-import" fills with the checked files from the card. The test configuration keeps the '

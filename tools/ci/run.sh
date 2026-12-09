@@ -115,8 +115,9 @@ host-tests)
     step "android host tests" android/hosttest/run.sh
     step "sensors HAL host test" devices/classic/android/device/sensors/hosttest/run.sh
     step "audio HAL configuration host test" sh devices/classic/android/device/audio/hosttest/run.sh
-    step "camera HAL (torch) host test" sh devices/classic/android/device/camera/hosttest/run.sh
+    step "camera HAL host test" sh devices/classic/android/device/camera/hosttest/run.sh
     step "device performance properties host test" python3 -I devices/classic/android/device/perf/hosttest/test_perf_props.py
+    step "WebView change host test" python3 -I devices/classic/android/device/webview/hosttest/test_patch_webview.py
     step "perf host test" python3 -I tools/perf/hosttest/test_perf.py
     step "serial watcher host test" python3 -I tools/serial/hosttest/test_watch.py
     step "installer host test" installer/hosttest/run.sh

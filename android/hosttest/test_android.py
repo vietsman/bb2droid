@@ -200,10 +200,10 @@ class Definition(unittest.TestCase):
             flavour.switches(data, 'standard', {'Q20_AUDIO_HAL': 'caf'})
         # Nor a torch: a standard image carries no camera HAL.
         with self.assertRaises(flavour.Refused):
-            flavour.switches(data, 'standard', {'Q20_CAMERA_HAL': 'torch'})
+            flavour.switches(data, 'standard', {'Q20_CAMERA_HAL': 'camera'})
         self.assertEqual(flavour.switches(data, 'dev', {'Q20_FIRMWARE_IN_IMAGE': 'true'}), {})
         self.assertEqual(flavour.switches(data, 'dev', {'Q20_AUDIO_HAL': 'caf'}), {})
-        self.assertEqual(flavour.switches(data, 'dev', {'Q20_CAMERA_HAL': 'torch'}), {})
+        self.assertEqual(flavour.switches(data, 'dev', {'Q20_CAMERA_HAL': 'camera'}), {})
         with self.assertRaises(flavour.Refused):
             flavour.switches(data, 'beta', {})
 
@@ -216,7 +216,7 @@ class Definition(unittest.TestCase):
         status, output = run([FLAVOUR_PY, 'switches', 'standard'], {'Q20_AUDIO_HAL': 'caf'})
         self.assertEqual(status, 3, output)
         self.assertIn('Q20_AUDIO_HAL', output)
-        status, output = run([FLAVOUR_PY, 'switches', 'standard'], {'Q20_CAMERA_HAL': 'torch'})
+        status, output = run([FLAVOUR_PY, 'switches', 'standard'], {'Q20_CAMERA_HAL': 'camera'})
         self.assertEqual(status, 3, output)
         self.assertIn('Q20_CAMERA_HAL', output)
         self.assertEqual(run([FLAVOUR_PY, 'get', 'dev', 'ramdisk']), (0, 'debug\n'))
@@ -527,9 +527,9 @@ class Implementation(unittest.TestCase):
         self.assertIn('ifeq ($(BB2DROID_FLAVOUR),dev)\nQ20_AUDIO_HAL ?= caf\nelse\nQ20_AUDIO_HAL ?= stub\nendif\n', text)
         self.assertEqual(data['flavours']['standard']['fixed_switches']['Q20_AUDIO_HAL'], 'stub')
         self.assertNotIn('Q20_AUDIO_HAL', data['flavours']['dev']['fixed_switches'])
-        # The torch-only camera HAL: dev by default, none for standard, which the definition fixes (the release
-        # kernel has no torch); device.mk and BoardConfig.mk compute the same default.
-        camera = 'ifeq ($(BB2DROID_FLAVOUR),dev)\nQ20_CAMERA_HAL ?= torch\nelse\nQ20_CAMERA_HAL ?= none\nendif\n'
+        # The camera HAL: dev by default, none for standard, which the definition fixes (the release kernel has
+        # neither the torch nor the capture driver); device.mk and BoardConfig.mk compute the same default.
+        camera = 'ifeq ($(BB2DROID_FLAVOUR),dev)\nQ20_CAMERA_HAL ?= camera\nelse\nQ20_CAMERA_HAL ?= none\nendif\n'
         self.assertIn(camera, text)
         with open(os.path.join(DEVICE, 'BoardConfig.mk'), encoding='utf-8') as source:
             self.assertIn(camera, source.read())

@@ -49,6 +49,9 @@
 // simulated modem.
 
 #ifdef QMI_QUERY_HOST
+// clock_gettime, CLOCK_MONOTONIC, nanosleep and O_CLOEXEC are POSIX.1-2008. Under -std=c11
+// glibc declares them only when asked; macOS declares them at this level too.
+#define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/mman.h>

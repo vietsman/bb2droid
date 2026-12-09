@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drivers: dma-contiguous: unlock cma_mutex once per allocation
+
+dma_alloc_from_contiguous() takes and releases cma_mutex around
+alloc_contig_range() inside its loop, and then releases it once more
+after the loop.  Every allocation therefore unlocks a mutex it does not
+hold.  On ARM without mutex debugging that unlock goes to the slow path,
+which can hand the mutex to a waiter while another task holds it, so two
+allocations may run alloc_contig_range() at the same time.
+
+Nothing allocated from CMA on this phone until the camera capture
+driver (patches 0111-0113), which takes its frame buffers from the
+default CMA area; the audio code and every other dma_alloc_coherent()
+user on a CMA device go through the same function.  Drop the extra
+unlock.
+---
+ drivers/base/dma-contiguous.c | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/drivers/base/dma-contiguous.c b/drivers/base/dma-contiguous.c
+index 58d68b9..b50784c 100644
+--- a/drivers/base/dma-contiguous.c
++++ b/drivers/base/dma-contiguous.c
+@@ -666,7 +666,6 @@ unsigned long dma_alloc_from_contiguous(struct device *dev, size_t count,
+ 		start = pageno + mask + 1;
+ 	}
+ 
+-	mutex_unlock(&cma_mutex);
+ 	pr_debug("%s(): returned %lx\n", __func__, pfn);
+ 	return pfn;
+ }

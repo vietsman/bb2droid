@@ -65,6 +65,15 @@ int q20_torch_set(struct q20_torch *torch, int on);
 /* 1 when the torch is on as far as this unit knows, else 0. */
 int q20_torch_is_on(struct q20_torch *torch);
 
+/*
+ * While the camera that owns the flash unit is open, the LED is that camera's flash and the camera service
+ * shows the torch as "not available" by itself. held = 1: changes are no longer reported (switching, the
+ * kernel's own switch-off); the state is still watched. held = 0: the state at that moment is taken as known
+ * to the framework without a report (the camera service sets "available, off" when the camera closes; the
+ * caller darkens the LED first).
+ */
+void q20_torch_hold(struct q20_torch *torch, int held);
+
 /* Stops the report thread and frees the handle (the host test; the module keeps its handle for good). */
 void q20_torch_close(struct q20_torch *torch);
 

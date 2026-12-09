@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The bb2droid Authors
-// BlackBerry Classic (Q20) — camera.q20: a camera HAL module for the torch only (Quick Settings flashlight tile).
-// /vendor/lib/hw/camera.q20.so; android.hardware.camera.provider@2.4-impl opens it with hw_get_module("camera")
-// (ro.hardware.camera=q20, camera.prop). What it offers and why: top of camera.c; the torch: torch.h.
+// BlackBerry Classic (Q20) — camera.q20: the camera HAL module (rear and front capture through the test kernel's
+// V4L2 nodes, software image pipeline, JPEG, small 3A; the torch as the rear camera's flash unit and the flashlight
+// tile's torch). /vendor/lib/hw/camera.q20.so; android.hardware.camera.provider@2.4-impl opens it with
+// hw_get_module("camera") (ro.hardware.camera=q20, camera.prop). What it offers and why: top of camera.c; the parts:
+// hal3.c (camera3 device), metadata.c, engine.h (capture), isp.h (pipeline), aaa.h (3A), jpeg.h, v4l2.h, torch.h.
 // Log tag camera.q20 (logcat -s camera.q20). Host test: hosttest/run.sh.
 package {
     default_applicable_licenses: ["Android-Apache-2.0"],
@@ -13,9 +15,17 @@ cc_library_shared {
     vendor: true,
     relative_install_path: "hw",
     srcs: [
+        "aaa.c",
         "camera.c",
+        "engine.c",
+        "hal3.c",
+        "isp.c",
+        "jpeg.c",
+        "metadata.c",
+        "streams.c",
         "torch.c",
         "torch_node.c",
+        "v4l2.c",
     ],
     // C11: hardware/camera_common.h and system/camera_metadata.h both declare the typedef camera_metadata_t,
     // which C99 refuses (-Wtypedef-redefinition).
@@ -23,10 +33,15 @@ cc_library_shared {
     header_libs: ["libhardware_headers"],
     shared_libs: [
         "libcamera_metadata",
+        "libcutils",
+        "libhardware",
+        "libjpeg",
         "liblog",
     ],
     cflags: [
         "-DLOG_TAG=\"camera.q20\"",
+        // The pixel loops are the CPU cost of every preview frame.
+        "-O3",
         "-Wall",
         "-Werror",
         "-Wextra",

@@ -17,6 +17,10 @@ the camera clock rate. Nothing in the handoff or in Android depends on it.
 | `camera-finder-diff.py` | Host side, Python 3 standard library. Lists what follows the torch, what follows each viewfinder, sets the two cameras side by side, flags noise, and names the candidates for the torch control |
 | `hosttest/run.sh` | Host test of both with a fake reader |
 | `hosttest/fake-physmem-read.py` | Fake `physmem-read` for the host test. Never copied to a phone |
+| `raw2png.py` | Host side, Python 3 standard library. Turns a raw frame of the Linux camera capture (`/proc/q20_cam_frame` or a V4L2 buffer: MIPI RAW10 packed) into a PNG with a 2x2 or bilinear demosaic, grey-world white balance and gamma; `--all-orders` writes one PNG per Bayer order (to read the order off the colour bars), `--stats` prints the phase means the driver prints, `--packing plain16|qcom10` decodes other layouts |
+| `mipi-phase.py` | Host side, Python 3 standard library. Reads a QCOM-packed 100 % colour-bar frame (the `path pix` grab) and tells whether CSI bytes were lost before the CSID unpacked RAW10: per line the runs of 4-pixel groups by byte phase, then the most common phase step and the byte ratio it implies (night5g: +3 every 5 groups, 2 of every 27 bytes lost) |
+| `pull-frame.sh` | Host side. Copies `/proc/q20_cam_frame` from the Android root shell over the serial watcher (`tools/host-run`) in base64 pieces and checks its md5. Reads only |
+| `hosttest/test_raw2png.py` | Host test of `raw2png.py` and of the frame layout numbers of the camera HAL contract (strides, sizes, fourccs, frame intervals) |
 
 ## What it will not do
 

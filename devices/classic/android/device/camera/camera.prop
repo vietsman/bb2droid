@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The bb2droid Authors
 #
-# BlackBerry Classic (Q20): the torch-only camera HAL. With Q20_CAMERA_HAL=torch, BoardConfig.mk adds this file to
+# BlackBerry Classic (Q20): the camera HAL camera.q20. With Q20_CAMERA_HAL=camera, BoardConfig.mk adds this file to
 # TARGET_VENDOR_PROP (→ /vendor/build.prop), as it does sensors.prop.
 #
 # hw_get_module("camera") looks at ro.hardware.camera first (hardware/libhardware/hardware.c). Without it the search

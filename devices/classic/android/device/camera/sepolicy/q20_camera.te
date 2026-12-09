@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The bb2droid Authors
 #
-# BlackBerry Classic (Q20): policy for the torch-only camera HAL. BoardConfig.mk adds it only with Q20_CAMERA_HAL=torch.
+# BlackBerry Classic (Q20): policy for the camera HAL camera.q20. BoardConfig.mk adds it only with Q20_CAMERA_HAL=camera.
 # The phone runs permissive for now. This file lists, ahead of time, the rules an enforcing policy will need (not yet
 # confirmed against avc denials on the phone).
 
@@ -9,14 +9,22 @@
 # torch. With the AOSP type sysfs_leds the lights HAL (hal_light, which may write sysfs_leds) could switch it too.
 type q20_sysfs_torch, sysfs_type, fs_type;
 
+# The capture nodes (/dev/video*), likewise: only the camera HAL may open them. dev_type lets ueventd label them.
+type q20_camera_device, dev_type;
+
 # --- Camera HAL (android.hardware.camera.provider@2.4-service with camera.q20, hal_camera_default) -------------
 # The domain, its executable label, binder and hwservice rules come from system/sepolicy (vendor/hal_camera_default.te,
-# public/hal_camera.te); the qcom legacy policy adds sysfs:file read and vndbinder. Missing: the node and the way to it.
+# public/hal_camera.te: /dev search, ION, buffers from the allocator); the qcom legacy policy adds sysfs:file read and
+# vndbinder. Missing: the nodes and the way to them.
 #   /sys/class/leds (sysfs_leds) and its link "torch" (sysfs_leds), then /sys/devices/platform/q20-torch/leds/torch
 #   (sysfs: every domain may search sysfs directories and read sysfs links, public/domain.te).
 allow hal_camera_default sysfs_leds:dir search;
 allow hal_camera_default sysfs_leds:lnk_file read;
 allow hal_camera_default q20_sysfs_torch:file rw_file_perms;
+#   The capture nodes: open, ioctl (format, buffers, stream, controls), mmap of the frame buffers, poll.
+allow hal_camera_default q20_camera_device:chr_file rw_file_perms;
+#   persist.vendor.camera.q20.* (vendor_default_prop): the tuning values camera.c reads at start.
+get_prop(hal_camera_default, vendor_default_prop)
 
 # --- init (vendor_init): the chown/chmod of init.q20.camera.rc -------------------------------------------------
 # Already allowed: q20_sysfs_torch is an fs_type and a sysfs_type, so vendor_init may setattr it

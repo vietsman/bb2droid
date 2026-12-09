@@ -84,6 +84,7 @@ data) has been tried.
 | Backlight | working | device | Through the lights HAL |
 | GPU rendering (Adreno 225) | working | device | With the proprietary user-space driver, which is not in this repository, and microcode built into the kernel (observed with the test kernel). The kernels no longer build in `a225p5_pm4.fw`, which the Classic's chip id does not select; such a kernel has not run on a phone yet. Per-process GPU page tables are on. GPU clock 192 MHz |
 | Software rendering | working | device | The fallback without the driver. Slow |
+| WebView on the GPU (browser, web pages in apps, video) | untested | host test | The stock WebView (Chromium 158) refuses an OpenGL ES 2.0 context for its GPU information, so every WebView draws in software and video stays black while its sound plays (seen on the phone). The image's WebView is changed to allow ES 2.0 and is the only WebView provider, so Google's WebView cannot replace it (`devices/classic/android/device/webview`). WebGL, WebGL 2 and WebGPU are off for web pages. Not yet run on a phone. Each WebView update needs the change made again |
 | Display and GPU IOMMU | not working | device | Switched off; the GPU uses its own MMU |
 | Display interrupt masks | partly | not verified | Written without a lock on SMP. Found by review; no failure observed |
 
@@ -155,8 +156,8 @@ data) has been tried.
 | Microphone | untested | not verified | `dev` images: the CAF audio HAL records from the handset microphone, mono at 48 kHz, with a fixed gain (+10 dB digital); not yet run on a phone. The kernel side (patches 0094/0095) has recorded speech and taps on a phone. No second microphone, no echo or noise processing of its own (apps bring theirs) |
 | Earpiece | not working | | No paths in the audio HAL yet |
 | Headset jack and detection | not working | | |
-| Torch (flashlight tile) | untested | not verified | `dev` images with a test kernel booted with `q20_torch=on` (in `development.json`): the flashlight tile of Quick Settings switches the torch through a torch-only camera HAL; not yet run on a phone. The kernel side has lit the torch on a phone at BB10's level; it switches it off by itself after at most 300 s. `standard` images: no torch |
-| Camera | not working | | No image capture. `dev` images list one back camera that cannot be opened (it carries the torch); camera apps show an error |
+| Torch (flashlight tile) | untested | not verified | `dev` images with a test kernel booted with `q20_torch=on` (in `development.json`): the flashlight tile of Quick Settings switches the torch through the camera HAL (it is also the rear camera's flash); not yet run on a phone. The kernel side has lit the torch on a phone at BB10's level; it switches it off by itself after at most 300 s. `standard` images: no torch |
+| Camera | untested | not verified | `dev` images with a test kernel booted with `q20_cam=v4l2`: rear (8 MP, autofocus, the torch as flash) and front (2 MP) cameras through the kernel's raw capture nodes; preview, YUV and JPEG are made on the CPU (no camera ISP), with a small auto exposure, white balance and contrast autofocus. Photos are at most 3280x1852 (16:9) or 2464x1848 (4:3); preview up to 1280x960, video up to 720x480. Not yet run on a phone; the kernel side had not captured a frame on a phone either. Without the capture nodes, `dev` images list the torch's camera only, which cannot be opened. `standard` images: no camera |
 
 ## Android system
 

@@ -6,7 +6,8 @@
 # refuses a command line whose switches the kernel has no code for. The kernels are made-up
 # folders (a zImage that only looks like one to patch-crumb-addr.py and make-atags.py, a
 # build-info.txt and a kernel.config); the boot configurations are the real
-# devices/classic/boot/default.json and development.json. Needs bb10/payload/out/payload.bin
+# devices/classic/boot/default.json (with a stand-in of the release kernel) and development.json
+# (with a stand-in of the test kernel, whose words the release kernel refuses). Needs bb10/payload/out/payload.bin
 # (bb10/payload/build.sh) and python3; no phone, no Docker.
 #
 #   bb10/loader/hosttest/bundle-test.sh       (run.sh calls it)
@@ -25,6 +26,12 @@ mkdir -p "$work"
 # The options of q20_android_defconfig that the boot configurations ask for (the Classic's drivers).
 release_options="Q20_USB Q20_STAY_AWAKE Q20_TFT_WDT Q20_WIFI Q20_TZ_WDT Q20_SD Q20_FB Q20_INPUT Q20_SMP Q20_GPU
 MSM_KGSL KGSL_PER_PROCESS_PAGE_TABLE Q20_CLK_MEASURE Q20_USB_WATCH Q20_BATT Q20_VIB Q20_SENSORS Q20_BT"
+# q20_android_test_defconfig: the release options and the test aids that the words of development.json switch on
+# (q20_touch=debug, androidboot.q20.data=ram, q20_audio=, q20_audio_amp=, q20_idle=, q20_torch=, q20_cam=v4l2,
+# q20_cpufreq=, q20_screenoff=, q20_charge=, q20_standby=). It builds in the test initramfs.
+test_options="$release_options Q20_INPUT_LOG Q20_TMPFS_USER_XATTR Q20_AUDIO_PROBE Q20_AUDIO_PLAY Q20_IDLE Q20_TORCH
+Q20_CAMERA_PROBE Q20_CAMERA_CAPTURE Q20_CPUFREQ_MUX Q20_SCREENOFF Q20_CHARGE Q20_STANDBY"
+test_initramfs=/src/q20-initramfs-test/initramfs.list
 # What q20_android_defconfig had before it got the drivers: the watchdogs, USB and Wi-Fi only.
 minimal_options="Q20_USB Q20_STAY_AWAKE Q20_TFT_WDT Q20_WIFI Q20_TZ_WDT"
 
@@ -83,6 +90,11 @@ t() {
 # shellcheck disable=SC2086 # the option lists are split on purpose
 kernel "$work/release" $release_options
 # shellcheck disable=SC2086
+kernel "$work/test" $test_options
+sed -i.orig "s|^CONFIG_INITRAMFS_SOURCE=\"\"\$|CONFIG_INITRAMFS_SOURCE=\"$test_initramfs\"|" "$work/test/kernel.config"
+grep -qx "CONFIG_INITRAMFS_SOURCE=\"$test_initramfs\"" "$work/test/kernel.config" ||
+    { echo "bundle-test: the stand-in test kernel has no test initramfs" >&2; exit 1; }
+# shellcheck disable=SC2086
 kernel "$work/minimal" $minimal_options
 # shellcheck disable=SC2086
 kernel "$work/no-sd" $release_options
@@ -97,10 +109,19 @@ grep -q 'q20_park=0xbff7b000' "$work/bundle/atags.txt" && grep -q 'q20_sd=rw' "$
     { fail=$((fail + 1)); echo "FAIL the command line of default.json and q20_park= are not in the ATAG list"; }
 t "the BUNDLE cmdline line shows the whole q20_park= word" 0 '^BUNDLE cmdline q20_park=0xbff7b000$' - \
     BB2DROID_BUNDLE_KERNEL="$work/release"
-t "development.json named explicitly" 0 '^BUNDLE OK ' - \
-    BB2DROID_BUNDLE_KERNEL="$work/release" BB2DROID_BUNDLE_CONFIG="$boot/development.json"
+t "development.json named explicitly, test kernel" 0 '^BUNDLE OK ' 'BUNDLE FAIL' \
+    BB2DROID_BUNDLE_KERNEL="$work/test" BB2DROID_BUNDLE_CONFIG="$boot/development.json"
 grep -q 'androidboot.q20.usb=acm' "$work/bundle/atags.txt" && pass=$((pass + 1)) ||
     { fail=$((fail + 1)); echo "FAIL development.json: androidboot.q20.usb=acm is not in the ATAG list"; }
+rm -f "$work/bundle/boot.bundle"
+# development.json carries words of the test configuration: the release kernel has no code for them.
+t "development.json with the release kernel is refused (test words)" 1 \
+    'q20_charge=on: the kernel has no CONFIG_Q20_CHARGE' '^BUNDLE OK' \
+    BB2DROID_BUNDLE_KERNEL="$work/release" BB2DROID_BUNDLE_CONFIG="$boot/development.json"
+grep -Eq 'q20_standby=[a-z,]+: the kernel has no CONFIG_Q20_STANDBY' "$out" && [[ ! -e $work/bundle/boot.bundle ]] &&
+    pass=$((pass + 1)) ||
+    { fail=$((fail + 1)); echo "FAIL the release kernel's refusal of development.json does not name q20_standby, or a bundle was written"; }
+t "default.json with the test kernel" 0 '^BUNDLE OK ' 'BUNDLE FAIL' BB2DROID_BUNDLE_KERNEL="$work/test"
 rm -f "$work/bundle/boot.bundle"
 t "kernel without the drivers (watchdogs, USB, Wi-Fi only) is refused" 1 \
     'q20_sd=rw: the kernel has no CONFIG_Q20_SD' '^BUNDLE OK' BB2DROID_BUNDLE_KERNEL="$work/minimal"

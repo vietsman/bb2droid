@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The bb2droid Authors
 #
-# Host test of bb10-camera-finder.sh and camera-finder-diff.py. Does not contact a phone.
+# Host test of bb10-camera-finder.sh, camera-finder-diff.py and raw2png.py. Does not contact a phone.
 #
 #   sh tools/camera-probe/hosttest/run.sh
 #
@@ -422,6 +422,11 @@ python3 -I "$DF" "$R" --json "$W/no-such-dir/x.json" > /dev/null 2> "$W/nojson.e
 rc=$?
 check "diff: an unwritable JSON file is a message" "[ $rc = 1 ] && has '$W/nojson.err' 'cannot write'"
 check "diff: no traceback anywhere" "! cat '$W'/*.err '$W'/diff*.txt | grep -q Traceback"
+
+# 4. raw2png.py (camera capture frames) and the frame layout of the camera HAL contract
+python3 -I "$(dirname "$0")/test_raw2png.py" > "$W/raw2png-test.txt" 2>&1
+rc=$?
+check "raw2png: host test (layout, packing, demosaic, CLI)" "[ $rc = 0 ] && grep -q '^OK' '$W/raw2png-test.txt'"
 
 echo "HOSTTEST pass=$passes fail=$fails"
 [ "$fails" = 0 ]

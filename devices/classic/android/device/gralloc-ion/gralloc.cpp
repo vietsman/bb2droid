@@ -27,7 +27,8 @@
  * observe: handle layout and flags, aligned width and height, stride padding
  * from libadreno_utils, a metadata fd, cache maintenance on unlock. It differs
  * in what the Q20 kernel offers: one ION heap (system, id 30), no IOMMU, no
- * MDP overlays, no YUV formats yet. Page flipping only for buffers from
+ * MDP overlays, YUV formats only for buffers that no GPU, composer or encoder
+ * touches (see "YUV buffers" below). Page flipping only for buffers from
  * q20fb's scan-out heaps (see "Scan-out buffers" below); framebuffer.cpp
  * copies every other buffer to q20fb.
  */
@@ -52,6 +53,7 @@
 
 #include "gralloc_priv.h"
 #include "q20_ion.h"
+#include "q20_yuv.h"
 
 #define Q20_ALIGN(x, a) (((x) + ((a) - 1)) & ~((a) - 1))
 #define Q20_METADATA_SIZE 4096
@@ -238,6 +240,31 @@ static ssize_t q20_size(int width, int height, int format, int* alignedw, int* a
 }
 
 /*****************************************************************************/
+/* YUV buffers                                                               */
+
+/*
+ * The camera HAL (camera.q20) writes YUV_420_888 outputs with the CPU, and the
+ * apps that read them (ImageReader, the camera service's preview callbacks)
+ * read them with the CPU. Those buffers are allocated here, in three layouts:
+ *   YCbCr_420_888, YCrCb_420_SP (NV21)  Y plane w x h, stride w; then V and U
+ *       interleaved, (h + 1) / 2 lines of stride w. NV21 needs exactly this:
+ *       the old camera API copies w * h * 3 / 2 bytes of preview callback.
+ *   YV12  Android's definition: Y stride ALIGN(w, 16), chroma stride
+ *       ALIGN(y stride / 2, 16), V plane before U.
+ * Any GPU, composer, framebuffer or video-encoder usage is refused for them
+ * (-EINVAL, as before): the Adreno 225 driver has not been shown to import
+ * YUV buffers of this gralloc, so video and display paths stay as they were.
+ * lock_ycbcr() gives the plane layout; the mapper passes it on.
+ */
+static_assert(Q20_FMT_YCBCR_420_888 == HAL_PIXEL_FORMAT_YCbCr_420_888, "q20_yuv.h format values");
+static_assert(Q20_FMT_NV21 == HAL_PIXEL_FORMAT_YCrCb_420_SP, "q20_yuv.h format values");
+static_assert(Q20_FMT_YV12 == HAL_PIXEL_FORMAT_YV12, "q20_yuv.h format values");
+
+#define Q20_YUV_REFUSED_USAGE (GRALLOC_USAGE_HW_TEXTURE | GRALLOC_USAGE_HW_RENDER | \
+                               GRALLOC_USAGE_HW_COMPOSER | GRALLOC_USAGE_HW_FB | \
+                               GRALLOC_USAGE_HW_VIDEO_ENCODER)
+
+/*****************************************************************************/
 /* Scan-out buffers                                                          */
 
 /*
@@ -285,7 +312,18 @@ static int gralloc_alloc(alloc_device_t* /*dev*/, int w, int h, int format, int 
         grallocFormat = HAL_PIXEL_FORMAT_RGBA_8888;
 
     int alignedw = 0, alignedh = 0;
-    ssize_t want = q20_size(w, h, grallocFormat, &alignedw, &alignedh);
+    ssize_t want;
+    if (q20_yuv_format(grallocFormat)) {
+        if (usage & Q20_YUV_REFUSED_USAGE) {
+            ALOGE("alloc %dx%d format 0x%x usage 0x%x: YUV buffers only for the CPU "
+                  "(no GPU, composer or encoder use)", w, h, format, usage);
+            return -EINVAL;
+        }
+        want = (ssize_t)q20_yuv_size(w, h, grallocFormat, &alignedw);
+        alignedh = h;
+    } else {
+        want = q20_size(w, h, grallocFormat, &alignedw, &alignedh);
+    }
     if (want <= 0) {
         ALOGE("alloc %dx%d format 0x%x usage 0x%x: format not supported by gralloc.q20ion",
               w, h, format, usage);
@@ -463,6 +501,29 @@ static int gralloc_unlock(gralloc_module_t const* /*module*/, buffer_handle_t ha
     return 0;
 }
 
+static int gralloc_lock_ycbcr(gralloc_module_t const* module, buffer_handle_t handle, int usage,
+                              int l, int t, int w, int h, struct android_ycbcr* ycbcr)
+{
+    if (private_handle_t::validate(handle) < 0 || !ycbcr)
+        return -EINVAL;
+    const private_handle_t* hnd = reinterpret_cast<private_handle_t const*>(handle);
+    struct q20_yuv_planes planes;
+    if (q20_yuv_layout(hnd->format, hnd->width, hnd->height, &planes) < 0)
+        return -EINVAL;
+    void* vaddr = nullptr;
+    int err = gralloc_lock(module, handle, usage, l, t, w, h, &vaddr);
+    if (err) return err;
+    uint8_t* base = static_cast<uint8_t*>(vaddr);
+    memset(ycbcr, 0, sizeof(*ycbcr));
+    ycbcr->y = base + planes.y;
+    ycbcr->cb = base + planes.cb;
+    ycbcr->cr = base + planes.cr;
+    ycbcr->ystride = planes.ystride;
+    ycbcr->cstride = planes.cstride;
+    ycbcr->chroma_step = planes.step;
+    return 0;
+}
+
 static int gralloc_perform(struct gralloc_module_t const* /*module*/, int operation, ...)
 {
     int res = -EINVAL;
@@ -550,6 +611,7 @@ struct private_module_t HAL_MODULE_INFO_SYM = {
         .lock = gralloc_lock,
         .unlock = gralloc_unlock,
         .perform = gralloc_perform,
+        .lock_ycbcr = gralloc_lock_ycbcr,
     },
     .fbFd = -1,
     .fbBase = 0,

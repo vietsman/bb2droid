@@ -9,6 +9,8 @@
                                           on BB10): DIR/chooser-steps.csv, DIR/chooser-metrics.csv
     perf.py compare DIR_A DIR_B [--csv F] the metrics of two result folders side by side, and the
                                           settings (env.csv) that differ
+    perf.py wakeups FILE|DIR [--top N]    the ranked summary of a wakeups result (every one in DIR):
+                                          interrupts, per-CPU wake-ups, threads, hrtimers, trace
 
 A result folder holds one configuration ("before", "after-zram-768", ...): run each measurement
 there as often as you like; repeated runs are pooled (launch) or reduced to their median (the
@@ -495,6 +497,432 @@ def ui_file(records):
 
 
 # ------------------------------------------------------------------------------------------------
+# Wake-ups
+
+# The CPU lines of /proc/schedstat version 15 (Linux 3.4), after "cpuN".
+SCHEDSTAT_FIELDS = ('yld_count', 'sched_switch', 'sched_count', 'sched_goidle', 'ttwu_count', 'ttwu_local',
+                    'rq_cpu_time', 'run_delay', 'pcount')
+# The "softirq" line of /proc/stat: the total, then one count per kind (Linux 3.4 order).
+SOFTIRQ_KINDS = ('total', 'HI', 'TIMER', 'NET_TX', 'NET_RX', 'BLOCK', 'BLOCK_IOPOLL', 'TASKLET', 'SCHED',
+                 'HRTIMER', 'RCU')
+WAKEUPS_CPU_COLUMNS = ('busy_pct', 'irq_per_s', 'resched_ipi_per_s', 'ttwu_per_s', 'ttwu_local_per_s',
+                       'cross_per_s', 'wake_remote_per_s', 'switches_per_s', 'goidle_per_s', 'run_pct',
+                       'wait_ms_per_s', 'slices_per_s', 'hrtimer_irq_per_s', 'idle_entries_per_s',
+                       'tick_stops_per_s', 'idle_pct', 'timer_retries', 'timer_hangs')
+
+
+def counter_delta(end, start):
+    """end - start of a kernel counter; a 32-bit counter that wrapped once is corrected. None when
+    either is missing or the counter went back."""
+    if end is None or start is None:
+        return None
+    delta = end - start
+    if delta < 0 and end < 2 ** 32 and start < 2 ** 32:
+        delta += 2 ** 32
+    return delta if delta >= 0 else None
+
+
+def int_list(text):
+    """'1,2,x' -> [1, 2, None]."""
+    return [int(part) if part.isdigit() else None for part in text.split(',')] if text else []
+
+
+def as_int(value):
+    return int(value) if value is not None and value.isdigit() else None
+
+
+def rate(value, seconds):
+    return round(value / seconds, 1) if value is not None and seconds else None
+
+
+def pct(part, whole):
+    return round(100 * part / whole, 1) if part is not None and whole else None
+
+
+def ipi_kind(irq_id, name):
+    """The kind of an IPI line of /proc/interrupts, or None for a device interrupt."""
+    if not irq_id.startswith('IPI'):
+        return None
+    low = name.lower()
+    for word, kind in (('rescheduling', 'resched'), ('function_call', 'call'), ('timer_broadcast', 'broadcast')):
+        if word in low:
+            return kind
+    return 'other'
+
+
+def wakeups_analyse(records):
+    """The records of one wakeups result -> a dict of deltas, rates and rankings:
+    window, thread_window (s), cpus, irqs (sorted by rate), cpu {n: {column: value}}, system,
+    softirq, hrtimers, clockevt, threads (sorted by switches), thread_counts, trace, wakes, wakers,
+    wakees, trace_irqs, notes."""
+    snaps, irqcpus, irqs, sched, schedver, schedom, procstat, timers = {}, {}, {}, {}, {}, {}, {}, {}
+    hrtimer_counts = {'start': {}, 'end': {}}
+    a = {'notes': [], 'self': None, 'trace': {}, 'thread_counts': {}, 'clockevt': {}}
+    thread_records, wake_records, trace_irq_records = [], [], []
+    for kind, f in records:
+        phase = f.get('phase')
+        if kind == 'snap':
+            snaps[phase] = (num(f.get('t0')), num(f.get('t1')))
+        elif kind == 'irqcpus':
+            irqcpus[phase] = [int(c) for c in f.get('cpus', '').split(',') if c.isdigit()]
+        elif kind == 'irq':
+            irqs.setdefault(phase, {})[f.get('id', '')] = (int_list(f.get('counts')), f.get('chip', ''),
+                                                           f.get('name', ''))
+        elif kind == 'schedver':
+            schedver[phase] = f.get('version')
+        elif kind == 'sched':
+            sched.setdefault(phase, {})[as_int(f.get('cpu'))] = int_list(f.get('values'))
+        elif kind == 'schedom':
+            key = (as_int(f.get('cpu')), f.get('domain'))
+            schedom.setdefault(phase, {})[key] = num(f.get('wake_remote'))
+        elif kind == 'procstat':
+            procstat[phase] = f
+        elif kind == 'timer':
+            timers.setdefault(phase, {})[as_int(f.get('cpu'))] = {k: num(v) for k, v in f.items()}
+        elif kind == 'hrtimer' and phase in hrtimer_counts:
+            key = (f.get('cpu'), f.get('callback'))
+            hrtimer_counts[phase][key] = hrtimer_counts[phase].get(key, 0) + int(num(f.get('n')) or 0)
+        elif kind == 'clockevt':
+            a['clockevt'][f.get('cpu')] = f.get('device')
+        elif kind == 'thread':
+            thread_records.append(f)
+        elif kind == 'threads':
+            a['thread_counts'] = {k: int(num(v) or 0) for k, v in f.items()}
+        elif kind == 'wake':
+            wake_records.append(f)
+        elif kind == 'traceirq':
+            trace_irq_records.append(f)
+        elif kind == 'trace':
+            a['trace'] = f
+        elif kind == 'self':
+            a['self'] = f.get('pid')
+        elif kind == 'note':
+            a['notes'].append(' '.join(v for v in (f.get('text'), f.get('file')) if v))
+
+    window = thread_window = None
+    if 'start' in snaps and 'end' in snaps:
+        (s0, s1), (e0, e1) = snaps['start'], snaps['end']
+        if s0 is not None and e0 is not None and e0 > s0:
+            window = round(e0 - s0, 2)
+        if s1 is not None and e1 is not None and e1 > s1:
+            thread_window = round(e1 - s1, 2)
+    a['window'] = window
+    a['thread_window'] = thread_window or window
+
+    # /proc/interrupts: column j is the header's j-th CPU; an IPI line has a column for every
+    # present CPU, so a column past the header (an offline CPU) is CPU j.
+    def by_cpu(phase):
+        header = irqcpus.get(phase, [])
+        return {irq_id: ({(header[j] if j < len(header) else j): c for j, c in enumerate(counts) if c is not None},
+                         chip, name)
+                for irq_id, (counts, chip, name) in irqs.get(phase, {}).items()}
+
+    start_irqs, end_irqs = by_cpu('start'), by_cpu('end')
+    cpus = set()
+    a['irqs'] = []
+    for irq_id, (end, chip, name) in end_irqs.items():
+        begin = start_irqs.get(irq_id)
+        per_cpu = {}
+        for cpu, value in end.items():
+            if begin is not None and cpu not in begin[0]:
+                continue
+            delta = counter_delta(value, begin[0][cpu] if begin is not None else 0)
+            if delta is not None:
+                per_cpu[cpu] = delta
+        total = sum(per_cpu.values())
+        if irq_id == 'Err':
+            if total:
+                a['notes'].append('interrupt errors (Err) %d' % total)
+            continue
+        cpus.update(per_cpu)
+        a['irqs'].append({'id': irq_id, 'chip': chip, 'name': name, 'per_cpu': per_cpu, 'total': total,
+                          'per_s': rate(total, window), 'ipi': ipi_kind(irq_id, name)})
+    a['irqs'].sort(key=lambda r: (-r['total'], r['id']))
+
+    per = {}
+
+    def put(cpu, column, value):
+        if cpu is not None and value is not None:
+            per.setdefault(cpu, {})[column] = value
+
+    for row in a['irqs']:
+        for cpu, delta in row['per_cpu'].items():
+            per.setdefault(cpu, {}).setdefault('_irq', 0)
+            per[cpu]['_irq'] += delta
+            if row['ipi'] == 'resched':
+                put(cpu, 'resched_ipi_per_s', rate(delta, window))
+    for cpu, values in per.items():
+        values['irq_per_s'] = rate(values.pop('_irq', 0), window)
+
+    version = schedver.get('end') or schedver.get('start')
+    if version and version != '15':
+        a['notes'].append('schedstat version %s: its CPU lines were read as version 15' % version)
+    for cpu, end in sched.get('end', {}).items():
+        begin = sched.get('start', {}).get(cpu)
+        if not begin:
+            continue
+        d = {field: counter_delta(end[i], begin[i])
+             for i, field in enumerate(SCHEDSTAT_FIELDS) if i < len(end) and i < len(begin)}
+        cpus.add(cpu)
+        put(cpu, 'ttwu_per_s', rate(d.get('ttwu_count'), window))
+        put(cpu, 'ttwu_local_per_s', rate(d.get('ttwu_local'), window))
+        if d.get('ttwu_count') is not None and d.get('ttwu_local') is not None:
+            put(cpu, 'cross_per_s', rate(d['ttwu_count'] - d['ttwu_local'], window))
+        put(cpu, 'switches_per_s', rate(d.get('sched_count'), window))
+        put(cpu, 'goidle_per_s', rate(d.get('sched_goidle'), window))
+        put(cpu, 'run_pct', pct(d.get('rq_cpu_time'), window * 1e9 if window else None))
+        if d.get('run_delay') is not None:
+            put(cpu, 'wait_ms_per_s', rate(d['run_delay'] / 1e6, window))
+        put(cpu, 'slices_per_s', rate(d.get('pcount'), window))
+    remote = {}
+    for key, value in schedom.get('end', {}).items():
+        delta = counter_delta(value, schedom.get('start', {}).get(key))
+        if delta is not None:
+            remote[key[0]] = remote.get(key[0], 0) + delta
+    for cpu, delta in remote.items():
+        put(cpu, 'wake_remote_per_s', rate(delta, window))
+
+    for cpu, end in timers.get('end', {}).items():
+        begin = timers.get('start', {}).get(cpu)
+        if begin is None:
+            continue
+        cpus.add(cpu)
+
+        def tdelta(key):
+            return counter_delta(end.get(key), begin.get(key))
+
+        put(cpu, 'hrtimer_irq_per_s', rate(tdelta('nr_events'), window))
+        put(cpu, 'idle_entries_per_s', rate(tdelta('idle_calls'), window))
+        put(cpu, 'tick_stops_per_s', rate(tdelta('idle_sleeps'), window))
+        put(cpu, 'idle_pct', pct(tdelta('idle_sleeptime'), window * 1e9 if window else None))
+        put(cpu, 'timer_retries', tdelta('nr_retries'))
+        put(cpu, 'timer_hangs', tdelta('nr_hangs'))
+
+    cpu_rows = cpu_file(records, 'wakeups_cpu')[0]
+    for name, busy, _idle, _iowait in cpu_rows:
+        if name != 'cpu' and name[3:].isdigit():
+            put(int(name[3:]), 'busy_pct', busy)
+            cpus.add(int(name[3:]))
+    a['busy_all_pct'] = next((busy for name, busy, _i, _w in cpu_rows if name == 'cpu'), None)
+    a['cpus'] = sorted(c for c in cpus if c is not None)
+    a['cpu'] = {cpu: per.get(cpu, {}) for cpu in a['cpus']}
+
+    a['system'], a['softirq'] = {}, {}
+    p0, p1 = procstat.get('start'), procstat.get('end')
+    if p0 and p1:
+        for key, name in (('ctxt', 'ctxt_per_s'), ('processes', 'forks_per_s'), ('intr', 'intr_per_s')):
+            a['system'][name] = rate(counter_delta(num(p1.get(key)), num(p0.get(key))), window)
+        s0, s1 = int_list(p0.get('softirq')), int_list(p1.get('softirq'))
+        for i, kind in enumerate(SOFTIRQ_KINDS):
+            if i < len(s0) and i < len(s1):
+                a['softirq'][kind] = rate(counter_delta(s1[i], s0[i]), window)
+
+    a['hrtimer_rows'] = [(phase, cpu, callback, n) for phase in ('start', 'end')
+                         for (cpu, callback), n in sorted(hrtimer_counts[phase].items())]
+    callbacks = {}
+    phase = 'end' if hrtimer_counts['end'] else 'start'
+    for (cpu, callback), n in hrtimer_counts[phase].items():
+        entry = callbacks.setdefault(callback, {'callback': callback, 'n': 0, 'per_cpu': {}})
+        entry['n'] += n
+        entry['per_cpu'][cpu] = entry['per_cpu'].get(cpu, 0) + n
+    a['hrtimers'] = sorted(callbacks.values(), key=lambda e: (-e['n'], e['callback']))
+    a['hrtimer_phase'] = phase
+
+    tw = a['thread_window']
+    a['threads'] = []
+    for f in thread_records:
+        vol, nvol = int(num(f.get('vol')) or 0), int(num(f.get('nvol')) or 0)
+        new = f.get('new') == '1'
+        r0, r1 = num(f.get('run0')), num(f.get('run1'))
+        run = counter_delta(r1, r0 if not new else 0) if r1 is not None and (new or r0 is not None) else None
+        a['threads'].append({
+            'pid': f.get('pid'), 'tid': f.get('tid'), 'proc': f.get('proc', ''), 'name': f.get('name', ''),
+            'vol': vol, 'nvol': nvol, 'switches': vol + nvol, 'per_s': rate(vol + nvol, tw),
+            'vol_per_s': rate(vol, tw), 'nvol_per_s': rate(nvol, tw),
+            'cpu_pct': pct(run, tw * 1e9 if tw else None), 'new': new, 'self': f.get('pid') == a['self']})
+    a['threads'].sort(key=lambda t: (-t['switches'], as_int(t['tid']) or 0))
+    a['thread_switches_per_s'] = rate(sum(t['switches'] for t in a['threads']), tw) if a['threads'] else None
+
+    seconds = num(a['trace'].get('seconds'))
+    a['wakes'] = []
+    for f in wake_records:
+        cpu_from, cpu_to = as_int(f.get('cpu')), as_int(f.get('target_cpu'))
+        a['wakes'].append({
+            'n': int(num(f.get('n')) or 0), 'cpu': cpu_from, 'target_cpu': cpu_to,
+            'cross': cpu_from is not None and cpu_to is not None and cpu_from != cpu_to,
+            'waker_tid': f.get('waker_tid'), 'waker': f.get('waker', ''), 'waker_proc': f.get('waker_proc', ''),
+            'wakee_tid': f.get('wakee_tid'), 'wakee': f.get('wakee', ''), 'wakee_proc': f.get('wakee_proc', '')})
+    a['wakes'].sort(key=lambda w: (-w['n'], as_int(w['waker_tid']) or 0, as_int(w['wakee_tid']) or 0))
+    a['trace_wakeups'] = sum(w['n'] for w in a['wakes']) + int(num(a['trace'].get('rest')) or 0)
+    a['trace_cross'] = sum(w['n'] for w in a['wakes'] if w['cross'])
+    a['trace_seconds'] = seconds
+
+    def ranked(side):
+        groups = {}
+        for w in a['wakes']:
+            key = (w[side + '_tid'], w[side], w[side + '_proc'])
+            entry = groups.setdefault(key, [0, 0])
+            entry[0] += w['n']
+            entry[1] += w['n'] if w['cross'] else 0
+        rows = [{'tid': tid, 'name': name, 'proc': proc, 'n': n, 'cross': cross, 'per_s': rate(n, seconds),
+                 'cross_pct': pct(cross, n)} for (tid, name, proc), (n, cross) in groups.items()]
+        return sorted(rows, key=lambda r: (-r['n'], as_int(r['tid']) or 0))
+
+    a['wakers'], a['wakees'] = ranked('waker'), ranked('wakee')
+    a['trace_irqs'] = sorted(({'n': int(num(f.get('n')) or 0), 'cpu': as_int(f.get('cpu')), 'irq': f.get('irq'),
+                               'name': f.get('name', ''), 'per_s': rate(num(f.get('n')), seconds)}
+                              for f in trace_irq_records), key=lambda r: (-r['n'], r['cpu'] or 0, r['irq']))
+    return a
+
+
+def wakeups_file(records, name='', a=None):
+    """-> ({csv name: rows}, metrics)."""
+    a = a or wakeups_analyse(records)
+    window = a['window']
+    tables = {'irq': [], 'cpu': [], 'hrtimer': [], 'threads': [], 'trace': []}
+    for row in a['irqs']:
+        for cpu, delta in sorted(row['per_cpu'].items()):
+            tables['irq'].append((name, 'proc', row['id'], row['chip'], row['name'], cpu, delta, rate(delta, window)))
+        tables['irq'].append((name, 'proc', row['id'], row['chip'], row['name'], 'all', row['total'], row['per_s']))
+    for row in a['trace_irqs']:
+        tables['irq'].append((name, 'trace', row['irq'], '', row['name'], row['cpu'], row['n'], row['per_s']))
+    for cpu in a['cpus']:
+        values = a['cpu'][cpu]
+        tables['cpu'].append((name, cpu) + tuple('' if values.get(c) is None else values[c]
+                                                 for c in WAKEUPS_CPU_COLUMNS))
+    tables['hrtimer'] = [(name,) + row for row in a['hrtimer_rows']]
+    for t in a['threads']:
+        tables['threads'].append((name, t['pid'], t['tid'], t['proc'], t['name'], t['vol'], t['nvol'], t['per_s'],
+                                  '' if t['cpu_pct'] is None else t['cpu_pct'], int(t['new'])))
+    for w in a['wakes']:
+        tables['trace'].append((name, w['n'], rate(w['n'], a['trace_seconds']), w['cpu'], w['target_cpu'],
+                                int(w['cross']), w['waker_tid'], w['waker'], w['waker_proc'], w['wakee_tid'],
+                                w['wakee'], w['wakee_proc']))
+
+    m = {'wakeups.window_s': window}
+    if a['irqs']:
+        m['wakeups.irq_per_s'] = rate(sum(r['total'] for r in a['irqs']), window)
+        for kind in ('resched', 'call'):
+            m['wakeups.ipi_%s_per_s' % kind] = rate(sum(r['total'] for r in a['irqs'] if r['ipi'] == kind), window)
+    for cpu in a['cpus']:
+        values = a['cpu'][cpu]
+        for column, metric in (('irq_per_s', 'irq_per_s'), ('resched_ipi_per_s', 'ipi_resched_per_s'),
+                               ('ttwu_per_s', 'ttwu_per_s'), ('cross_per_s', 'cross_wakeups_per_s'),
+                               ('switches_per_s', 'switches_per_s'), ('run_pct', 'run_pct'),
+                               ('hrtimer_irq_per_s', 'hrtimer_irq_per_s'), ('idle_entries_per_s', 'idle_entries_per_s'),
+                               ('tick_stops_per_s', 'tick_stops_per_s'), ('idle_pct', 'idle_pct'),
+                               ('busy_pct', 'busy_pct')):
+            m['wakeups.cpu%d_%s' % (cpu, metric)] = values.get(column)
+    m['wakeups.busy_pct'] = a['busy_all_pct']
+    m['wakeups.ctxt_per_s'] = a['system'].get('ctxt_per_s')
+    m['wakeups.forks_per_s'] = a['system'].get('forks_per_s')
+    counts = a['thread_counts']
+    if counts:
+        m['wakeups.threads_switching'] = counts.get('switching')
+        m['wakeups.threads_new'] = counts.get('new')
+        m['wakeups.threads_gone'] = counts.get('gone')
+        m['wakeups.thread_switches_per_s'] = a['thread_switches_per_s']
+    if a['trace'].get('status') == 'ok':
+        m['wakeups.trace_wakeups_per_s'] = rate(a['trace_wakeups'], a['trace_seconds'])
+        m['wakeups.trace_cross_cpu_pct'] = pct(a['trace_cross'], sum(w['n'] for w in a['wakes']))
+        m['wakeups.trace_irqs_per_s'] = rate(sum(r['n'] for r in a['trace_irqs']), a['trace_seconds'])
+    return tables, {k: v for k, v in m.items() if v is not None}
+
+
+def wakeups_report(a, title='', top=15):
+    """The ranked summary of one wakeups result, as lines of text."""
+    def f(value, width=8):
+        return ('%*s' % (width, '-')) if value is None else ('%*s' % (width, fmt(value)))
+
+    cpus = a['cpus']
+    lines = ['== %s: window %s s (threads %s s), CPUs %s' % (
+        title or 'wakeups', fmt(a['window']) if a['window'] else '?',
+        fmt(a['thread_window']) if a['thread_window'] else '?', ','.join(str(c) for c in cpus) or '?')]
+    irqs = [row for row in a['irqs'] if row['total']]
+    if irqs:
+        lines.append('interrupts, top %d by rate (/proc/interrupts; an IPI counts on the CPU that received it):'
+                     % min(top, len(irqs)))
+        lines.append('   per_s' + ''.join(f('cpu%d' % c) for c in cpus) + '  irq     name')
+        for row in irqs[:top]:
+            label = (row['chip'] + ' ' if row['chip'] else '') + row['name']
+            lines.append(f(row['per_s']) + ''.join(f(rate(row['per_cpu'].get(c), a['window'])) for c in cpus)
+                         + '  %-7s %s' % (row['id'], label))
+    if cpus:
+        cols = (('busy_pct', 'busy%'), ('irq_per_s', 'irq/s'), ('resched_ipi_per_s', 'resched'),
+                ('ttwu_per_s', 'ttwu/s'), ('cross_per_s', 'cross/s'), ('switches_per_s', 'sched/s'),
+                ('hrtimer_irq_per_s', 'hrtimer'), ('idle_entries_per_s', 'idle_in'), ('tick_stops_per_s', 'nohz'),
+                ('idle_pct', 'idle%'))
+        lines.append('per CPU (resched: rescheduling IPIs received/s; cross: wake-ups sent to the other CPU/s,'
+                     ' ttwu - ttwu_local; hrtimer: timer interrupts/s; idle_in: idle entries/s; nohz: tick'
+                     ' stops/s):')
+        lines.append('  cpu' + ''.join(f(label) for _, label in cols))
+        for cpu in cpus:
+            lines.append('  %3d' % cpu + ''.join(f(a['cpu'][cpu].get(c)) for c, _ in cols))
+    system = a['system']
+    if system:
+        soft = ', '.join('%s %s' % (k, fmt(v)) for k, v in sorted(a['softirq'].items(), key=lambda kv: -(kv[1] or 0))
+                         if k != 'total' and v)
+        lines.append('system: context switches %s/s, forks %s/s, softirqs %s/s (%s)' % (
+            fmt(system.get('ctxt_per_s')), fmt(system.get('forks_per_s')), fmt(a['softirq'].get('total')),
+            soft or 'none'))
+    if a['threads'] or a['thread_counts']:
+        counts = a['thread_counts']
+        lines.append('threads, top %d by context switches (%s switched; %s started, %s ended in the window;'
+                     ' vol: it slept and was woken, invol: preempted):' % (
+                         min(top, len(a['threads'])), counts.get('switching', len(a['threads'])),
+                         counts.get('new', '?'), counts.get('gone', '?')))
+        lines.append('   per_s   vol/s invol/s    cpu%     pid     tid  process          thread')
+        for t in a['threads'][:top]:
+            mark = ' (new)' if t['new'] else ''
+            mark += ' (this measurement)' if t['self'] else ''
+            lines.append(f(t['per_s']) + f(t['vol_per_s']) + f(t['nvol_per_s']) + f(t['cpu_pct'])
+                         + ' %7s %7s  %-16s %s%s' % (t['pid'], t['tid'], t['proc'], t['name'], mark))
+    if a['hrtimers']:
+        lines.append('armed hrtimers by callback (/proc/timer_list, %s snapshot):' % a['hrtimer_phase'])
+        lines.append('       n' + ''.join(f('cpu%d' % c) for c in cpus) + '  callback')
+        for e in a['hrtimers'][:top]:
+            lines.append(f(e['n']) + ''.join(f(e['per_cpu'].get(str(c), 0)) for c in cpus) + '  ' + e['callback'])
+    trace = a['trace']
+    if trace.get('status') == 'ok':
+        lines.append('trace, %s s of sched_wakeup: %d wake-ups, %s %% to another CPU%s:' % (
+            fmt(a['trace_seconds']), a['trace_wakeups'], fmt(pct(a['trace_cross'], sum(w['n'] for w in a['wakes']))),
+            '; %s events lost' % trace.get('overrun') if trace.get('overrun') not in (None, '0') else ''))
+        for side, rows in (('wakers (the task running when the wake-up was made; idle = an interrupt on an'
+                            ' idle CPU)', a['wakers']), ('wakees', a['wakees'])):
+            lines.append('  %s, top %d:' % (side, min(top, len(rows))))
+            lines.append('     per_s  cross%     tid  process          thread')
+            for r in rows[:top]:
+                lines.append('  ' + f(r['per_s']) + f(r['cross_pct']) + ' %7s  %-16s %s' % (r['tid'], r['proc'],
+                                                                                         r['name']))
+        if a['trace_irqs']:
+            lines.append('  interrupts in the trace, top %d:' % min(top, len(a['trace_irqs'])))
+            lines.append('     per_s  cpu    irq  name')
+            for r in a['trace_irqs'][:top]:
+                lines.append('  ' + f(r['per_s']) + ' %4s %6s  %s' % (r['cpu'], r['irq'], r['name']))
+    elif trace:
+        lines.append('trace: %s (%s)' % (trace.get('status', '?'), trace.get('reason', '')))
+    if a['notes']:
+        lines.append('notes: ' + '; '.join(a['notes']))
+    return lines
+
+
+def wakeups(path, top=15):
+    """Print the ranked summary of a wakeups result file, or of every one in a folder."""
+    if not os.path.exists(path):
+        raise SystemExit('perf.py: %s does not exist' % path)
+    paths = sorted(glob.glob(os.path.join(path, '*.txt'))) if os.path.isdir(path) else [path]
+    found = 0
+    for p in paths:
+        records = read_records(p)
+        if kind_of(records, p) != 'wakeups':
+            continue
+        found += 1
+        print('\n'.join(wakeups_report(wakeups_analyse(records), os.path.basename(p), top)))
+    if not found:
+        raise SystemExit('perf.py: no wakeups result in %s' % path)
+
+
+# ------------------------------------------------------------------------------------------------
 # summarize
 
 
@@ -532,6 +960,7 @@ def summarize(folder, quiet=False):
 
     boot_rows, launch_all, mem_rows, kill_rows = [], [], [], []
     cpu_rows, freq_rows, idle_rows, proc_rows, batt_rows, ui_rows = [], [], [], [], [], []
+    wake_tables = {'irq': [], 'cpu': [], 'hrtimer': [], 'threads': [], 'trace': []}
     for kind, items in sorted(per_kind.items()):
         for name, records in items:
             if kind == 'boot':
@@ -567,6 +996,11 @@ def summarize(folder, quiet=False):
                 rows, values = ui_file(records)
                 ui_rows += [(name,) + r for r in rows]
                 add(values)
+            elif kind == 'wakeups':
+                tables, values = wakeups_file(records, name)
+                for table, rows in tables.items():
+                    wake_tables[table] += rows
+                add(values)
     if launch_all:
         values, ns = launch_metrics([r[1:] for r in launch_all])
         for key, value in values.items():
@@ -592,6 +1026,13 @@ def summarize(folder, quiet=False):
         ('battery.csv', ('file', 't_s', 'capacity_pct', 'voltage_mv', 'current_ma', 'current_avg_ma',
                          'charge_mah', 'status', 'usb_online', 'temp_c'), batt_rows),
         ('ui.csv', ('file', 'table', 'key', 'value'), ui_rows),
+        ('wakeups-irq.csv', ('file', 'source', 'irq', 'chip', 'name', 'cpu', 'count', 'per_s'), wake_tables['irq']),
+        ('wakeups-cpu.csv', ('file', 'cpu') + WAKEUPS_CPU_COLUMNS, wake_tables['cpu']),
+        ('wakeups-hrtimer.csv', ('file', 'phase', 'cpu', 'callback', 'n'), wake_tables['hrtimer']),
+        ('wakeups-threads.csv', ('file', 'pid', 'tid', 'process', 'thread', 'voluntary', 'involuntary', 'per_s',
+                                 'cpu_pct', 'new'), wake_tables['threads']),
+        ('wakeups-trace.csv', ('file', 'n', 'per_s', 'cpu', 'target_cpu', 'cross', 'waker_tid', 'waker',
+                               'waker_process', 'wakee_tid', 'wakee', 'wakee_process'), wake_tables['trace']),
     )
     for filename, header, rows in tables:
         path = os.path.join(folder, filename)
@@ -913,6 +1354,11 @@ def main(argv):
     elif len(argv) >= 3 and argv[0] == 'compare':
         out = argv[argv.index('--csv') + 1] if '--csv' in argv else None
         compare(argv[1], argv[2], out)
+    elif len(argv) >= 2 and argv[0] == 'wakeups':
+        top = argv[argv.index('--top') + 1] if '--top' in argv else '15'
+        if not top.isdigit():
+            raise SystemExit('perf.py: --top takes a number')
+        wakeups(argv[1], int(top))
     else:
         sys.stderr.write(__doc__)
         return 2

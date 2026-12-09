@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright The bb2droid Authors -->
+<!-- Priority 2: above LineageOS's framework-res__auto_generated_rro_product (1) and the device
+     overlay's framework-res__auto_generated_rro_vendor (0); see Android.bp. Static: always on,
+     cannot be turned off from OverlayManager. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.bb2droid.overlay.webviewproviders">
+    <application android:hasCode="false" />
+    <overlay
+        android:targetPackage="android"
+        android:isStatic="true"
+        android:priority="2" />
+</manifest>

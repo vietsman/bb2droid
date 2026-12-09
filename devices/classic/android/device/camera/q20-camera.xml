@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-License-Identifier: Apache-2.0
+  Copyright The bb2droid Authors
+
+  BlackBerry Classic (Q20): the camera features of camera.q20 (Q20_CAMERA_HAL=camera). Installed as
+  /vendor/etc/permissions/q20-camera.xml.
+    android.hardware.camera, .any, .autofocus  the rear camera (8 MP, lens driven by the DRV201)
+    android.hardware.camera.flash              its flash unit, the torch LED; also what the flashlight tile of
+                                               Quick Settings needs (SystemUI FlashlightControllerImpl)
+    android.hardware.camera.front              the front camera (2 MP, fixed focus)
+  The kernel decides at boot whether the cameras exist (q20_cam=v4l2 on a test kernel). A boot
+  without them keeps the features: apps then find fewer cameras than declared (CameraX waits a few seconds at
+  start, the AOSP Camera2 app cannot open one); the torch still works.
+  Not declared: camera.level.full, camera.capability.* (the cameras are LEGACY level), camera.external.
+-->
+<permissions>
+    <feature name="android.hardware.camera" />
+    <feature name="android.hardware.camera.any" />
+    <feature name="android.hardware.camera.autofocus" />
+    <feature name="android.hardware.camera.flash" />
+    <feature name="android.hardware.camera.front" />
+</permissions>

@@ -1,0 +1,794 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ARM: msm: Q20: panel display off and MM fabric at rest while
+ blanked (q20_standby=)
+
+Screen-off stage (a) only slowed the polls.  q20_standby= (CONFIG_Q20_STANDBY,
+test configuration only) acts on the same blank signal of
+board-q20-screenoff.c, with one switch per part
+(q20_standby=on or any of panel,mmfab):
+
+- panel: Display Off (28h, 20 ms) on a blank; one frame and then the
+  existing dispon step (29h) on an unblank, the order of the reinit
+  chain, under the display lock (end of board-q20-display.c).  No Sleep
+  In or Out: with 10h on the blank and 11h, 29h and a frame on the
+  unblank, a first phone test showed full-screen noise at every wake,
+  and BB10 never wakes the panel from Sleep In without a reset and its
+  full initialisation.
+- mmfab: the multimedia fabric request of q20_mmfab= (patch 0041) to
+  0 kHz while blanked and back to the last value, through the same
+  function as "echo mmfab" (end of board-q20-clkmeas.c), but only while
+  the GPU sleeps.  kgsl has no msm_bus table on this board, so that
+  request is the GPU's only vote for the fabric it reads and writes
+  across, and Android draws while the backlight is still at 0.  The GPU
+  core clock gets prepare and unprepare ops (board-q20-gpu.c) that tell
+  standby when kgsl wakes the GPU from sleep or slumber and when it goes
+  there.  A wake while the fabric rests brings it back before
+  clk_prepare() returns; the fabric rests a second after the GPU sleeps
+  if still blanked.
+
+The same phone test also switched the GFX3D core clock branch off while
+kgsl had the clock disabled, and rested the fabric under a running GPU.
+After about eight quick blank/unblank cycles the GPU hung (kgsl fault
+tolerance, "Device start failed", a BUG).  The branch gating is left
+out.
+
+The work runs on its own high-priority workqueue; the last request wins.
+Order: blank panel, fabric; unblank fabric, panel.  Each part is timed
+(the unblank's cost on the way to the first picture is logged).  A part
+that fails is undone where it can be and switched off until reboot; the
+others go on.  /proc/q20_standby: state, times, counters; blank,
+unblank, <part>=off and <part>=on.
+
+In the files built into the release, the parts sit at the end inside
+#ifdef CONFIG_Q20_STANDBY; board-q20-gpu.c gets an include in place of a
+blank line and a macro on the line of its .get_rate entry, which is
+empty without the option.  The release kernel is unchanged.
+---
+ arch/arm/mach-msm/Kconfig                      |  15 +
+ arch/arm/mach-msm/Makefile                     |   1 +
+ arch/arm/mach-msm/board-q20-clkmeas.c          |  31 ++
+ arch/arm/mach-msm/board-q20-display.c          |  42 +++
+ arch/arm/mach-msm/board-q20-gpu.c              |   4 +-
+ arch/arm/mach-msm/board-q20-screenoff.c        |  17 +-
+ arch/arm/mach-msm/board-q20-standby.c          | 476 +++++++++++++++++++++++++
+ arch/arm/mach-msm/include/mach/q20_screenoff.h |   2 +
+ arch/arm/mach-msm/include/mach/q20_standby.h   |  40 +++
+ 9 files changed, 624 insertions(+), 4 deletions(-)
+ create mode 100644 arch/arm/mach-msm/board-q20-standby.c
+ create mode 100644 arch/arm/mach-msm/include/mach/q20_standby.h
+
+diff --git a/arch/arm/mach-msm/Kconfig b/arch/arm/mach-msm/Kconfig
+index 6485063..5a98d77 100644
+--- a/arch/arm/mach-msm/Kconfig
++++ b/arch/arm/mach-msm/Kconfig
+@@ -1600,6 +1600,21 @@ config Q20_CHARGE
+ 	  /proc/q20_charge (root): state and "echo stop".  Visible only with
+ 	  the test initramfs built in.
+ 
++config Q20_STANDBY
++	bool "Q20: panel display off and multimedia fabric at rest while blanked (test aid)"
++	depends on INITRAMFS_SOURCE="/src/q20-initramfs-test/initramfs.list"
++	depends on MACH_BB_CLASSIC && Q20_SCREENOFF && Q20_FB && Q20_CLK_MEASURE
++	help
++	  Builds board-q20-standby.c and the parts of it at the end of
++	  board-q20-display.c and board-q20-clkmeas.c.  With q20_standby=on
++	  (or panel or mmfab) and q20_screenoff=on, while the backlight is at
++	  0: the panel's Display Off (28h; back with a frame and 29h) and the
++	  multimedia fabric request of q20_mmfab= at 0 kHz while the GPU
++	  sleeps (back to its value before the GPU wakes, and on the
++	  unblank).  A part that fails is undone and switched off until
++	  reboot.  /proc/q20_standby (root).  Visible only with the test
++	  initramfs built in.
++
+ endif
+ 
+ config MSM_STACKED_MEMORY
+diff --git a/arch/arm/mach-msm/Makefile b/arch/arm/mach-msm/Makefile
+index 3b10ea0..0f22ea9 100644
+--- a/arch/arm/mach-msm/Makefile
++++ b/arch/arm/mach-msm/Makefile
+@@ -363,6 +363,7 @@ obj-$(CONFIG_Q20_TORCH) += board-q20-torch.o
+ obj-$(CONFIG_Q20_CAMERA_PROBE) += board-q20-camera.o
+ obj-$(CONFIG_Q20_CPUFREQ_MUX) += board-q20-cpufreq.o
+ obj-$(CONFIG_Q20_SCREENOFF) += board-q20-screenoff.o
++obj-$(CONFIG_Q20_STANDBY) += board-q20-standby.o
+ 
+ CFLAGS_msm_vibrator.o += -Idrivers/staging/android
+ CFLAGS_board-9615.o += -Idrivers/usb/gadget
+diff --git a/arch/arm/mach-msm/board-q20-clkmeas.c b/arch/arm/mach-msm/board-q20-clkmeas.c
+index 69d6c0d..478e8cd 100644
+--- a/arch/arm/mach-msm/board-q20-clkmeas.c
++++ b/arch/arm/mach-msm/board-q20-clkmeas.c
+@@ -1106,3 +1106,34 @@ static int __init q20_clk_init(void)
+ 	return 0;
+ }
+ late_initcall(q20_clk_init);
++
++#ifdef CONFIG_Q20_STANDBY
++#include <mach/q20_standby.h>
++
++/*
++ * q20_standby=...,mmfab (board-q20-standby.c): the request of q20_mmfab=
++ * (patch 0041) with another value, the same way as "echo mmfab <kHz>":
++ * 0 kHz while the screen is blanked, the value asked for before on the
++ * unblank.  After a request that went wrong no further one is made
++ * (rpm_dead), as before.
++ */
++int q20_clk_sb_mmfab(u32 khz)
++{
++	return q20_rpm_mmfab(khz);
++}
++
++/* The last value asked for (0: none yet); -EPERM without q20_mmfab=, -EIO after a failure. */
++int q20_clk_sb_mmfab_last(u32 *khz)
++{
++	int rc = 0;
++
++	if (!q20clk.rpm_rw)
++		return -EPERM;
++	mutex_lock(&q20clk.lock);
++	if (q20clk.rpm_dead)
++		rc = -EIO;
++	*khz = q20clk.rpm_last_khz;
++	mutex_unlock(&q20clk.lock);
++	return rc;
++}
++#endif
+diff --git a/arch/arm/mach-msm/board-q20-display.c b/arch/arm/mach-msm/board-q20-display.c
+index c448b3d..4cda3f8 100644
+--- a/arch/arm/mach-msm/board-q20-display.c
++++ b/arch/arm/mach-msm/board-q20-display.c
+@@ -3159,3 +3159,45 @@ static int __init q20_fb_init(void)
+ 	return 0;
+ }
+ late_initcall(q20_fb_init);
++
++#ifdef CONFIG_Q20_STANDBY
++#include <mach/q20_standby.h>
++
++/*
++ * q20_standby=...,panel (board-q20-standby.c): Display Off (28h, then 20 ms)
++ * while the screen is blanked; on the unblank one frame of what the frame
++ * buffer holds and then the "dispon" step (29h, 50 ms), the order of the
++ * reinit chain (frame before dispon), so the panel shows nothing older than
++ * that frame.  No Sleep In/Out: after 10h on the blank and 11h (125 ms),
++ * 29h and a frame on the unblank the phone showed full-screen noise at
++ * every wake; BB10's own off ends with the reset line low and the bias off,
++ * so it never wakes the panel from Sleep In without a reset and the full
++ * initialisation.  Display Off leaves the panel out of sleep, with its
++ * frame memory and settings.  Nothing is written to the LM3585, the panel
++ * rails, the DSI PLL or the lanes.  Under the display lock, so a pushed
++ * frame never interleaves with these commands.
++ */
++int q20_fb_sb_panel(bool off)
++{
++	static const u8 c[2] = { 0x28, 0x00 };
++	struct q20_fb_dev *q = &q20fb;
++	int rc, rc2;
++
++	mutex_lock(&q->lock);
++	if (!q->dsi_ready) {
++		rc = -ENODEV;
++	} else if (off) {
++		rc = q20_fb_dsi_pkt(DT_DCS_WRITE, c, 2);
++		msleep(20);
++		pr_info("standby: display off: 28h: %d\n", rc);
++	} else {
++		/* Display On even when the frame failed: a dark panel is worse */
++		rc = q->mdp_ready ? q20_fb_frame(false) : 0;
++		rc2 = q20_fb_step_dispon();
++		if (!rc)
++			rc = rc2;
++	}
++	mutex_unlock(&q->lock);
++	return rc;
++}
++#endif
+diff --git a/arch/arm/mach-msm/board-q20-gpu.c b/arch/arm/mach-msm/board-q20-gpu.c
+index 841518a..5056d4c 100644
+--- a/arch/arm/mach-msm/board-q20-gpu.c
++++ b/arch/arm/mach-msm/board-q20-gpu.c
+@@ -150,7 +150,7 @@
+ #include <mach/clk-provider.h>
+ #include <mach/q20_gpu.h>
+ #include <mach/q20_rails.h>
+-
++#include <mach/q20_standby.h>
+ /* ---- physical addresses (msm_iomap-8960.h, devices-8960.c, devices-iommu.c) */
+ #define Q20_MMCC_PHYS		0x04000000
+ #define Q20_GCC_PHYS		0x00903000	/* 0x158 BB_PLL8_STATUS, 0x4C0 BB_PLL_ENA_SC0 */
+@@ -1183,7 +1183,7 @@ static struct clk_ops q20_gpu_core_clk_ops = {
+ 	.enable = q20_gpu_clk_core_enable,
+ 	.set_rate = q20_gpu_clk_set_rate,
+ 	.round_rate = q20_gpu_clk_round_rate,
+-	.get_rate = q20_gpu_clk_get_rate,
++	.get_rate = q20_gpu_clk_get_rate, Q20_SB_GPU_CORE_OPS
+ };
+ 
+ static struct clk_ops q20_gpu_iface_clk_ops = {
+diff --git a/arch/arm/mach-msm/board-q20-screenoff.c b/arch/arm/mach-msm/board-q20-screenoff.c
+index 0b36762..ead7d9e 100644
+--- a/arch/arm/mach-msm/board-q20-screenoff.c
++++ b/arch/arm/mach-msm/board-q20-screenoff.c
+@@ -55,9 +55,12 @@
+  * watchdog (240 s) pets, touch and trackpad, the sensors (Android drives
+  * them), the torch, the vibrator, audio.
+  *
+- * Exception: with q20_charge=on (CONFIG_Q20_CHARGE) the gauge poll keeps
++ * Exceptions: with q20_charge=on (CONFIG_Q20_CHARGE) the gauge poll keeps
+  * its 10 s while charging or with USB present (the end of charge and the
+- * charger's state must be seen in time).
++ * charger's state must be seen in time).  With q20_standby= (CONFIG_Q20_STANDBY)
++ * every change of the blank state is passed on to board-q20-standby.c, which
++ * puts the panel (Display Off) and the multimedia fabric request to
++ * rest; that file does its own hardware writes, this one still does none.
+  *
+  * Back to normal at once when the backlight leaves 0, with echo unblank, and
+  * for 5 s after a key or side key event while blanked.  A work already
+@@ -86,6 +89,7 @@
+ #include <asm/mach-types.h>
+ #include <mach/q20_screenoff.h>
+ #include <mach/q20_charge.h>
++#include <mach/q20_standby.h>
+ 
+ #define Q20_SO_KEY_HOLD_MS	5000
+ #define Q20_SO_MATRIX_EVERY	5	/* blanked: the key matrix every 5th keypad poll */
+@@ -235,6 +239,15 @@ static void q20_so_set(bool blank, const char *by)
+ 	if (changed)
+ 		pr_info("q20: screenoff: %s (%s): polls %s\n", blank ? "blanked" : "unblanked", by,
+ 			blank ? "slower (see /proc/q20_screenoff)" : "back to normal");
++#ifdef CONFIG_Q20_STANDBY
++	if (changed)
++		q20_sb_screen(blank);
++#endif
++}
++
++bool q20_so_active(void)
++{
++	return q20_so_enabled;
+ }
+ 
+ void q20_so_screen(bool on)
+diff --git a/arch/arm/mach-msm/board-q20-standby.c b/arch/arm/mach-msm/board-q20-standby.c
+new file mode 100644
+index 0000000..33983b8
+--- /dev/null
++++ b/arch/arm/mach-msm/board-q20-standby.c
+@@ -0,0 +1,476 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Copyright The bb2droid Authors */
++/*
++ * BlackBerry Classic (Q20): standby while the screen is blanked
++ * (CONFIG_Q20_STANDBY, test configuration only).  Stage (a) of the
++ * screen-off work slowed the polls (board-q20-screenoff.c); this puts two
++ * things to rest while the backlight is at 0 and wakes them when it comes
++ * back.  Each has its own switch:
++ *
++ *   q20_standby=off              (default) nothing
++ *   q20_standby=on               both
++ *   q20_standby=panel,mmfab      either of them, comma separated
++ *
++ *   panel  Display Off (28h) on a blank; Display On (29h) and one frame on an
++ *          unblank, through the display's own DSI command path
++ *          (board-q20-display.c).  No Sleep In/Out: with 10h on the blank
++ *          and 11h + 29h on the unblank the phone showed full-screen noise
++ *          after every wake, and BB10 never wakes the panel that way (its off
++ *          is 28h, 10h, reset low, bias off; its on a reset and the full
++ *          initialisation).  Display Off keeps the panel out of sleep, so its
++ *          frame memory and settings stay.  Nothing is written to the LM3585,
++ *          the panel rails, the DSI PLL or the lanes.
++ *   mmfab  the multimedia fabric request of q20_mmfab= (patch 0041) to 0 kHz
++ *          on a blank and back to the value asked for before on an unblank,
++ *          the same RPM request as "echo mmfab <kHz> > /proc/q20_clk"
++ *          (board-q20-clkmeas.c).  Needs q20_mmfab=.  Only while nothing uses
++ *          the fabric: kgsl has no msm_bus table on this board, so this
++ *          request is the GPU's only vote for the fabric it reads and writes
++ *          across, and Android draws while the backlight is still at 0.  The
++ *          fabric stays up while kgsl has the GPU core clock prepared (awake
++ *          or napping; board-q20-gpu.c's clock calls q20_sb_gpu_prepare() and
++ *          q20_sb_gpu_unprepare()).  A blank then leaves the fabric up; it
++ *          rests a second after the GPU sleeps if still blanked, and a GPU
++ *          wake while it rests brings it back before kgsl's clk_prepare()
++ *          returns.  In a first phone test the fabric also rested under a
++ *          running GPU, and the GPU hung (below).
++ *
++ * A GPU part, the GFX3D core clock branch off while kgsl had the clock
++ * disabled, was tried in that test and left out: after about eight quick
++ * blank/unblank cycles the GPU hung (kgsl fault tolerance, then "Device
++ * start failed" and a BUG).  The fabric rested under a running GPU in the
++ * same test, so which of the two hung it is not known.
++ *
++ * The blank signal is board-q20-screenoff.c's (the backlight going to 0 and
++ * away from 0, or echo blank|unblank > /proc/q20_screenoff), so q20_screenoff=on
++ * is needed.  The work runs on its own high-priority workqueue, in process
++ * context; a blank and an unblank that come quickly one after the other end
++ * in the state asked for last.  Order: on a blank the panel, then the
++ * fabric; on an unblank the fabric first (the frame needs the bus), then
++ * the panel.  The time each part takes is logged, so the unblank's cost on
++ * the way to the first picture is measured on the phone.
++ *
++ * A part that fails is undone at once where it can be (a failed sleep is
++ * followed by a wake) and switched off until reboot; the others go on.
++ * /proc/q20_standby (root): the parts, their state, times and counters;
++ * "blank" and "unblank" act like the screen-off signal, "panel=off" and
++ * "mmfab=off" undo and switch off one part, "panel=on" and "mmfab=on" switch
++ * one on (for a test without another boot; rested at once while blanked).
++ * Hidden unless the test initramfs is built in.
++ */
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/spinlock.h>
++#include <linux/workqueue.h>
++#include <linux/ktime.h>
++#include <linux/hrtimer.h>
++#include <linux/string.h>
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/uaccess.h>
++
++#include <asm/mach-types.h>
++#include <mach/q20_screenoff.h>
++#include <mach/q20_standby.h>
++
++enum { Q20_SB_PANEL, Q20_SB_MMFAB, Q20_SB_NPARTS };
++
++static const char *const q20_sb_names[Q20_SB_NPARTS] = { "panel", "mmfab" };
++
++static unsigned int q20_sb_want_parts;	/* bits of q20_sb_names, from the command line */
++
++static int __init q20_sb_setup(char *p)
++{
++	char buf[32], *s, *w;
++	unsigned int parts = 0;
++	int i;
++
++	if (!p)
++		goto bad;
++	if (!strcmp(p, "off")) {
++		q20_sb_want_parts = 0;
++		return 0;
++	}
++	if (!strcmp(p, "on")) {
++		q20_sb_want_parts = (1u << Q20_SB_NPARTS) - 1;
++		return 0;
++	}
++	strlcpy(buf, p, sizeof(buf));
++	s = buf;
++	while ((w = strsep(&s, ",")) != NULL) {
++		for (i = 0; i < Q20_SB_NPARTS; i++)
++			if (!strcmp(w, q20_sb_names[i]))
++				break;
++		if (i == Q20_SB_NPARTS)
++			goto bad;
++		parts |= 1u << i;
++	}
++	q20_sb_want_parts = parts;
++	return 0;
++bad:
++	pr_warn("q20: standby: q20_standby=%s ignored: off, on, or panel,mmfab\n", p ? p : "");
++	return 0;
++}
++early_param("q20_standby", q20_sb_setup);
++
++static struct q20_sb_part {
++	bool on;		/* switched on and not failed */
++	bool rested;		/* in its blanked state now */
++	int last_rc;
++	const char *why_off;
++	unsigned int last_us_blank, last_us_unblank, max_us_unblank;
++	unsigned long blanks, unblanks, failures;
++} q20_sb[Q20_SB_NPARTS];
++
++static DEFINE_MUTEX(q20_sb_lock);	/* the parts and the hardware they touch */
++static DEFINE_SPINLOCK(q20_sb_req_lock);
++static bool q20_sb_want_blank;		/* the state asked for last */
++static bool q20_sb_blanked;		/* the state applied */
++static u32 q20_sb_mmfab_khz;		/* what the unblank asks the fabric for again */
++static unsigned int q20_sb_last_us_unblank, q20_sb_max_us_unblank;
++static unsigned long q20_sb_requests, q20_sb_applied;
++static unsigned long q20_sb_mmfab_skips;
++static bool q20_sb_gpu_awake;		/* kgsl has the GPU core clock prepared */
++static unsigned long q20_sb_gpu_events, q20_sb_gpu_wakes;
++static struct workqueue_struct *q20_sb_wq;
++
++static void q20_sb_work_fn(struct work_struct *work);
++static DECLARE_WORK(q20_sb_work, q20_sb_work_fn);
++static void q20_sb_rest_work_fn(struct work_struct *work);
++static DECLARE_DELAYED_WORK(q20_sb_rest_work, q20_sb_rest_work_fn);
++
++static void q20_sb_off(int part, const char *why, int rc)
++{
++	struct q20_sb_part *s = &q20_sb[part];
++
++	s->on = false;
++	s->why_off = why;
++	s->failures++;
++	pr_err("q20: standby: %s: %s (%d): switched off until reboot\n", q20_sb_names[part], why, rc);
++}
++
++static unsigned int q20_sb_us(ktime_t t0)
++{
++	return (unsigned int)ktime_us_delta(ktime_get(), t0);
++}
++
++
++/* What keeps the multimedia fabric up while blanked; NULL: nothing.  Lock held. */
++static const char *q20_sb_fabric_user(void)
++{
++	if (q20_sb_gpu_awake)
++		return "the GPU is awake";
++	return NULL;
++}
++
++/* One part to rest (blank) or awake.  Lock held. */
++static void q20_sb_part(int part, bool blank)
++{
++	struct q20_sb_part *s = &q20_sb[part];
++	const char *user;
++	ktime_t t0 = ktime_get();
++	u32 khz = 0;
++	int rc = 0;
++
++	if (!s->on || s->rested == blank)
++		return;
++	if (part == Q20_SB_MMFAB && blank && (user = q20_sb_fabric_user()) != NULL) {
++		q20_sb_mmfab_skips++;
++		pr_info("q20: standby: mmfab: %s: the fabric stays up for now\n", user);
++		return;
++	}
++	switch (part) {
++	case Q20_SB_PANEL:
++		rc = q20_fb_sb_panel(blank);
++		if (rc && blank) {
++			/* a failed Display Off: Display On again rather than half off */
++			int rc2 = q20_fb_sb_panel(false);
++
++			pr_err("q20: standby: panel: sleep failed (%d), woken again (%d)\n", rc, rc2);
++		}
++		break;
++	case Q20_SB_MMFAB:
++		if (blank) {
++			rc = q20_clk_sb_mmfab_last(&khz);
++			if (!rc && !khz)
++				rc = -ENODATA;	/* q20_mmfab= made no request yet: nothing to release */
++			if (!rc) {
++				q20_sb_mmfab_khz = khz;
++				rc = q20_clk_sb_mmfab(0);
++			}
++		} else {
++			rc = q20_clk_sb_mmfab(q20_sb_mmfab_khz);
++		}
++		break;
++	}
++	s->last_rc = rc;
++	if (blank) {
++		s->last_us_blank = q20_sb_us(t0);
++		s->blanks++;
++	} else {
++		s->last_us_unblank = q20_sb_us(t0);
++		if (s->last_us_unblank > s->max_us_unblank)
++			s->max_us_unblank = s->last_us_unblank;
++		s->unblanks++;
++	}
++	if (rc) {
++		q20_sb_off(part, blank ? "rest failed" : "wake failed", rc);
++		s->rested = false;
++		return;
++	}
++	s->rested = blank;
++}
++
++static void q20_sb_apply(bool blank)
++{
++	static const int order_blank[] = { Q20_SB_PANEL, Q20_SB_MMFAB };
++	static const int order_unblank[] = { Q20_SB_MMFAB, Q20_SB_PANEL };
++	const int *order = blank ? order_blank : order_unblank;
++	ktime_t t0 = ktime_get();
++	int i;
++
++	for (i = 0; i < Q20_SB_NPARTS; i++)
++		q20_sb_part(order[i], blank);
++	q20_sb_blanked = blank;
++	q20_sb_applied++;
++	if (blank) {
++		pr_info("q20: standby: rested in %u us: panel %s, mmfab %s (%u kHz to come back)\n",
++			q20_sb_us(t0),
++			q20_sb[Q20_SB_PANEL].rested ? "display off" : "as it was",
++			q20_sb[Q20_SB_MMFAB].rested ? "0 kHz" : "as it was", q20_sb_mmfab_khz);
++	} else {
++		q20_sb_last_us_unblank = q20_sb_us(t0);
++		if (q20_sb_last_us_unblank > q20_sb_max_us_unblank)
++			q20_sb_max_us_unblank = q20_sb_last_us_unblank;
++		pr_info("q20: standby: awake in %u us (mmfab %u us, panel %u us)\n",
++			q20_sb_last_us_unblank, q20_sb[Q20_SB_MMFAB].last_us_unblank,
++			q20_sb[Q20_SB_PANEL].last_us_unblank);
++	}
++}
++
++static void q20_sb_work_fn(struct work_struct *work)
++{
++	unsigned long flags;
++	bool want;
++
++	mutex_lock(&q20_sb_lock);
++	for (;;) {
++		spin_lock_irqsave(&q20_sb_req_lock, flags);
++		want = q20_sb_want_blank;
++		spin_unlock_irqrestore(&q20_sb_req_lock, flags);
++		if (want == q20_sb_blanked)
++			break;
++		q20_sb_apply(want);
++	}
++	mutex_unlock(&q20_sb_lock);
++}
++
++/* A second after the last fabric user let go: the fabric to rest if still blanked. */
++static void q20_sb_rest_work_fn(struct work_struct *work)
++{
++	struct q20_sb_part *s = &q20_sb[Q20_SB_MMFAB];
++	unsigned long flags;
++	bool want;
++
++	spin_lock_irqsave(&q20_sb_req_lock, flags);
++	want = q20_sb_want_blank;
++	spin_unlock_irqrestore(&q20_sb_req_lock, flags);
++	mutex_lock(&q20_sb_lock);
++	if (want && q20_sb_blanked && s->on && !s->rested && !q20_sb_fabric_user()) {
++		q20_sb_part(Q20_SB_MMFAB, true);
++		if (s->rested)
++			pr_info("q20: standby: mmfab: nothing uses the fabric while blanked: at rest\n");
++	}
++	mutex_unlock(&q20_sb_lock);
++}
++
++/* The last user let go: rest the fabric a second later if still blanked.  Lock held. */
++static void q20_sb_fabric_released(void)
++{
++	if (q20_sb_wq && q20_sb_blanked && q20_sb[Q20_SB_MMFAB].on && !q20_sb_fabric_user())
++		queue_delayed_work(q20_sb_wq, &q20_sb_rest_work, HZ);
++}
++
++/*
++ * kgsl's core clock (board-q20-gpu.c) prepared and unprepared: the GPU wakes
++ * from sleep or slumber, or goes to one of them (a nap keeps it prepared).
++ * A wake while the fabric rests brings the fabric back before kgsl's
++ * clk_prepare() returns, so the GPU never runs on a resting fabric.
++ * Process context, the clock's prepare lock held (kgsl -> clock ->
++ * standby -> clkmeas; none of these calls back).  Tracked whether or not
++ * standby is on, from the first prepare.
++ */
++int q20_sb_gpu_prepare(struct clk *c)
++{
++	struct q20_sb_part *s = &q20_sb[Q20_SB_MMFAB];
++
++	mutex_lock(&q20_sb_lock);
++	q20_sb_gpu_awake = true;
++	q20_sb_gpu_events++;
++	if (s->rested) {
++		q20_sb_gpu_wakes++;
++		pr_info("q20: standby: the GPU wakes while blanked: multimedia fabric back first\n");
++		q20_sb_part(Q20_SB_MMFAB, false);
++	}
++	mutex_unlock(&q20_sb_lock);
++	return 0;
++}
++
++void q20_sb_gpu_unprepare(struct clk *c)
++{
++	mutex_lock(&q20_sb_lock);
++	q20_sb_gpu_awake = false;
++	q20_sb_gpu_events++;
++	q20_sb_fabric_released();
++	mutex_unlock(&q20_sb_lock);
++}
++
++/* From board-q20-screenoff.c: any context. */
++void q20_sb_screen(bool blank)
++{
++	unsigned long flags;
++
++	if (!q20_sb_wq)
++		return;
++	spin_lock_irqsave(&q20_sb_req_lock, flags);
++	q20_sb_want_blank = blank;
++	q20_sb_requests++;
++	spin_unlock_irqrestore(&q20_sb_req_lock, flags);
++	queue_work(q20_sb_wq, &q20_sb_work);
++}
++
++/* ======================================================================== */
++/* /proc/q20_standby                                                        */
++/* ======================================================================== */
++
++static int q20_sb_proc_show(struct seq_file *m, void *v)
++{
++	int i;
++
++	mutex_lock(&q20_sb_lock);
++	seq_printf(m, "state: %s (asked %s); requests %lu, applied %lu; last unblank %u us, longest %u us\n",
++		   q20_sb_blanked ? "rested" : "awake", q20_sb_want_blank ? "blank" : "unblank",
++		   q20_sb_requests, q20_sb_applied, q20_sb_last_us_unblank, q20_sb_max_us_unblank);
++	for (i = 0; i < Q20_SB_NPARTS; i++) {
++		struct q20_sb_part *s = &q20_sb[i];
++
++		const char *st = s->on ? "on" : s->why_off ? s->why_off :
++				 (q20_sb_want_parts & (1u << i)) ? "not available" : "not asked for";
++
++		seq_printf(m, "%-6s %s, %s; blanks %lu, unblanks %lu, failures %lu; last rc %d; last us: rest %u, wake %u (longest %u)\n",
++			   q20_sb_names[i], st, s->rested ? "rested" : "awake", s->blanks, s->unblanks,
++			   s->failures, s->last_rc, s->last_us_blank, s->last_us_unblank,
++			   s->max_us_unblank);
++	}
++	seq_printf(m, "mmfab: %u kHz asked for again on the next unblank\n", q20_sb_mmfab_khz);
++	seq_printf(m, "gpu: %s (prepared or unprepared %lu times); wakes that brought the fabric back: %lu\n",
++		   q20_sb_gpu_awake ? "awake" : "asleep", q20_sb_gpu_events, q20_sb_gpu_wakes);
++	seq_printf(m, "rests that left the fabric up for the GPU: %lu\n", q20_sb_mmfab_skips);
++	mutex_unlock(&q20_sb_lock);
++	return 0;
++}
++
++static int q20_sb_proc_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, q20_sb_proc_show, NULL);
++}
++
++static ssize_t q20_sb_proc_write(struct file *file, const char __user *ubuf,
++				 size_t count, loff_t *ppos)
++{
++	char buf[16], *s;
++	size_t n = min(count, sizeof(buf) - 1);
++	bool on = false;
++	u32 khz;
++	int i;
++
++	if (copy_from_user(buf, ubuf, n))
++		return -EFAULT;
++	buf[n] = 0;
++	s = strim(buf);
++	if (!strcmp(s, "blank") || !strcmp(s, "unblank")) {
++		q20_sb_screen(!strcmp(s, "blank"));
++		flush_workqueue(q20_sb_wq);
++		return count;
++	}
++	for (i = 0; i < Q20_SB_NPARTS; i++) {
++		size_t l = strlen(q20_sb_names[i]);
++
++		if (!strncmp(s, q20_sb_names[i], l) && (!strcmp(s + l, "=off") || (on = !strcmp(s + l, "=on"))))
++			break;
++	}
++	if (i == Q20_SB_NPARTS)
++		return -EINVAL;
++	if (on && i == Q20_SB_MMFAB && q20_clk_sb_mmfab_last(&khz)) {
++		pr_info("q20: standby: mmfab=on refused: no q20_mmfab= request, or the RPM request failed before\n");
++		return -EIO;
++	}
++	mutex_lock(&q20_sb_lock);
++	if (on && !q20_sb[i].on) {
++		q20_sb[i].on = true;
++		q20_sb[i].why_off = NULL;
++		pr_info("q20: standby: %s: switched on by hand%s\n", q20_sb_names[i],
++			q20_sb_blanked ? " (blanked now: rested at once)" : "");
++		if (q20_sb_blanked)
++			q20_sb_part(i, true);
++	} else if (!on && q20_sb[i].on) {
++		q20_sb_part(i, false);		/* awake first */
++		q20_sb[i].on = false;
++		q20_sb[i].why_off = "switched off by hand";
++		pr_info("q20: standby: %s: switched off by hand (awake, until reboot)\n", q20_sb_names[i]);
++	}
++	mutex_unlock(&q20_sb_lock);
++	return count;
++}
++
++static const struct file_operations q20_sb_proc_fops = {
++	.owner = THIS_MODULE,
++	.open = q20_sb_proc_open,
++	.read = seq_read,
++	.write = q20_sb_proc_write,
++	.llseek = seq_lseek,
++	.release = single_release,
++};
++
++/* late_initcall_sync: the display and the clock files are up by then (late_initcall). */
++static int __init q20_sb_init(void)
++{
++	u32 khz = 0;
++	int i, rc;
++
++	if (!machine_is_bb_classic())
++		return 0;
++	if (!q20_sb_want_parts) {
++		pr_info("q20: standby: off (q20_standby=on or panel,mmfab: rest while blanked)\n");
++		return 0;
++	}
++	if (!q20_so_active()) {
++		pr_err("q20: standby: needs q20_screenoff=on (the blank signal): off\n");
++		return 0;
++	}
++	for (i = 0; i < Q20_SB_NPARTS; i++)
++		q20_sb[i].on = !!(q20_sb_want_parts & (1u << i));
++	if (q20_sb[Q20_SB_MMFAB].on) {
++		rc = q20_clk_sb_mmfab_last(&khz);
++		if (rc) {
++			q20_sb[Q20_SB_MMFAB].on = false;
++			q20_sb[Q20_SB_MMFAB].why_off = rc == -EPERM ? "no q20_mmfab=" : "the RPM request failed before";
++		}
++	}
++	q20_sb_wq = alloc_workqueue("q20_standby", WQ_HIGHPRI | WQ_MEM_RECLAIM, 1);
++	if (!q20_sb_wq) {
++		pr_err("q20: standby: no workqueue: off\n");
++		return 0;
++	}
++	if (!proc_create("q20_standby", S_IRUSR | S_IWUSR, NULL, &q20_sb_proc_fops))
++		pr_err("q20: standby: no /proc/q20_standby\n");
++	pr_info("q20: standby: on while blanked: panel %s, mmfab %s\n",
++		q20_sb[Q20_SB_PANEL].on ? "display off (28h / 29h and a frame)" : "off",
++		q20_sb[Q20_SB_MMFAB].on ? "0 kHz while the GPU sleeps" :
++		q20_sb[Q20_SB_MMFAB].why_off ? q20_sb[Q20_SB_MMFAB].why_off : "off");
++	return 0;
++}
++/* after the display and clkmeas (late_initcall): their parts are ready at the first blank */
++late_initcall_sync(q20_sb_init);
+diff --git a/arch/arm/mach-msm/include/mach/q20_screenoff.h b/arch/arm/mach-msm/include/mach/q20_screenoff.h
+index 7278378..50653ab 100644
+--- a/arch/arm/mach-msm/include/mach/q20_screenoff.h
++++ b/arch/arm/mach-msm/include/mach/q20_screenoff.h
+@@ -41,6 +41,8 @@ bool q20_so_fb_frame(void);
+ void q20_so_key(void);
+ /* The panel backlight went to 0 (on = false) or away from 0. */
+ void q20_so_screen(bool on);
++/* q20_screenoff=on was given. */
++bool q20_so_active(void);
+ #else
+ #define q20_so_ms(p, ms)	(ms)
+ #define q20_so_s(p, s)		(s)
+diff --git a/arch/arm/mach-msm/include/mach/q20_standby.h b/arch/arm/mach-msm/include/mach/q20_standby.h
+new file mode 100644
+index 0000000..1775e07
+--- /dev/null
++++ b/arch/arm/mach-msm/include/mach/q20_standby.h
+@@ -0,0 +1,40 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Copyright The bb2droid Authors */
++/*
++ * BlackBerry Classic (Q20): standby while the screen is blanked
++ * (board-q20-standby.c, q20_standby=, CONFIG_Q20_STANDBY, test
++ * configuration only) and the parts of it that live in the drivers they
++ * touch.  Those parts sit at the end of their files, inside
++ * #ifdef CONFIG_Q20_STANDBY.
++ *
++ * Without the option this header holds one empty macro and declares
++ * nothing, so board-q20-gpu.c, which the release kernel builds, stays byte
++ * for byte the same there.
++ */
++#ifndef __ARCH_ARM_MACH_MSM_Q20_STANDBY_H
++#define __ARCH_ARM_MACH_MSM_Q20_STANDBY_H
++
++#ifdef CONFIG_Q20_STANDBY
++#include <linux/types.h>
++
++/* board-q20-screenoff.c calls this when the blank state changes. */
++void q20_sb_screen(bool blank);
++
++/* board-q20-display.c: the panel's Display Off (28h) or Display On (29h and a frame). */
++int q20_fb_sb_panel(bool off);
++
++/* board-q20-clkmeas.c: the multimedia fabric request of q20_mmfab= (patch 0041). */
++int q20_clk_sb_mmfab(u32 khz);
++int q20_clk_sb_mmfab_last(u32 *khz);
++
++struct clk;
++/* board-q20-gpu.c's core clock (kgsl's core_clk) prepared (GPU awake) and unprepared. */
++int q20_sb_gpu_prepare(struct clk *c);
++void q20_sb_gpu_unprepare(struct clk *c);
++/* the core clock's clk_ops entries in board-q20-gpu.c */
++#define Q20_SB_GPU_CORE_OPS	.prepare = q20_sb_gpu_prepare, .unprepare = q20_sb_gpu_unprepare,
++#else
++#define Q20_SB_GPU_CORE_OPS
++#endif
++
++#endif

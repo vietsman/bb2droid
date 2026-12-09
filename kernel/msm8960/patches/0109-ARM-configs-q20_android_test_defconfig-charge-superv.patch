@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ARM: configs: q20_android_test_defconfig: charge supervisor,
+ standby while blanked
+
+CONFIG_Q20_CHARGE=y and CONFIG_Q20_STANDBY=y.  Both are off until
+q20_charge=on and q20_standby= are given.  q20_android_defconfig is
+unchanged.
+---
+ arch/arm/configs/q20_android_test_defconfig | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/arch/arm/configs/q20_android_test_defconfig b/arch/arm/configs/q20_android_test_defconfig
+index dc938cc..3044cc2 100644
+--- a/arch/arm/configs/q20_android_test_defconfig
++++ b/arch/arm/configs/q20_android_test_defconfig
+@@ -452,3 +452,5 @@ CONFIG_Q20_TORCH=y
+ CONFIG_Q20_CAMERA_PROBE=y
+ CONFIG_Q20_CPUFREQ_MUX=y
+ CONFIG_Q20_SCREENOFF=y
++CONFIG_Q20_CHARGE=y
++CONFIG_Q20_STANDBY=y

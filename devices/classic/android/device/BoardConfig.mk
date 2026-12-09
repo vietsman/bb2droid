@@ -205,16 +205,16 @@ ifeq ($(Q20_WITH_SENSORS),true)
 DEVICE_MANIFEST_FILE += $(DEVICE_PATH)/manifest_sensors.xml
 TARGET_VENDOR_PROP += $(DEVICE_PATH)/sensors.prop
 endif
-# The torch-only camera HAL (Q20_CAMERA_HAL in device.mk, "Camera"; the same default, computed from
-# the flavour): the camera provider's fragment (ICameraProvider 2.4 legacy/0), ro.hardware.camera=q20
-# (camera/camera.prop → /vendor/build.prop) and the policy of camera/sepolicy/ (the "SELinux"
-# section below adds it). A build with none changes neither.
+# The camera HAL (Q20_CAMERA_HAL in device.mk, "Camera"; the same default, computed from the flavour):
+# the camera provider's fragment (ICameraProvider 2.4 legacy/0), ro.hardware.camera=q20
+# (camera/camera.prop → /vendor/build.prop) and the policy of camera/sepolicy/ (the "SELinux" section
+# below adds it). A build with none changes neither.
 ifeq ($(BB2DROID_FLAVOUR),dev)
-Q20_CAMERA_HAL ?= torch
+Q20_CAMERA_HAL ?= camera
 else
 Q20_CAMERA_HAL ?= none
 endif
-ifeq ($(Q20_CAMERA_HAL),torch)
+ifeq ($(Q20_CAMERA_HAL),camera)
 DEVICE_MANIFEST_FILE += $(DEVICE_PATH)/manifest_camera.xml
 TARGET_VENDOR_PROP += $(DEVICE_PATH)/camera/camera.prop
 endif
@@ -356,7 +356,7 @@ endif
 include device/qcom/sepolicy-legacy/sepolicy.mk
 BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
 # The torch node's type and the camera HAL's access to it, only with the torch-only camera HAL.
-ifeq ($(Q20_CAMERA_HAL),torch)
+ifeq ($(Q20_CAMERA_HAL),camera)
 BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/camera/sepolicy
 endif
 # The phone boots permissive for now (androidboot.selinux=permissive, honoured only by userdebug

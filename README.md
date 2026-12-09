@@ -41,6 +41,7 @@ microcode built in.
 | Return to BB10 | working | By restarting Android. Power-off from Android is untested ([#9](https://github.com/meowingwhitey/bb2droid/issues/9)) |
 | Display, backlight, boot picture | working | The screen must be on at the handoff; with the screen off the panel stays dark ([#7](https://github.com/meowingwhitey/bb2droid/issues/7)) |
 | GPU (Adreno 225) | working | Needs the proprietary driver, which you fetch yourself. Software rendering without it |
+| WebView (browser, web pages in apps) | untested | Changed so that it draws on the GPU and plays video, and kept as the only WebView; WebGL is off. Not yet run on a phone. Without the change pages draw in software and video stays black |
 | Touch screen, keyboard, trackpad, keyboard light | working | |
 | Wi-Fi | working | Needs firmware from your own phone, which the installer copies on the phone (this way of getting it has not run on a phone yet) |
 | Bluetooth | partly | On/off and use observed with an earlier build. Now in the default build and off until the user turns it on; not yet run on a phone in this form ([#60](https://github.com/meowingwhitey/bb2droid/issues/60)). Audio over Bluetooth untested |

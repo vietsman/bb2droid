@@ -123,13 +123,16 @@ def kernel(folder, devmem=True, state=None, sha256=None, defconfig='q20_android_
         # the speaker card of the test configuration (q20_audio= and q20_audio_amp= of development.json)
         'CONFIG_Q20_AUDIO_PROBE=y' if devmem else '# CONFIG_Q20_AUDIO_PROBE is not set',
         'CONFIG_Q20_AUDIO_PLAY=y' if devmem else '# CONFIG_Q20_AUDIO_PLAY is not set',
-        # the other test aids development.json switches on (q20_idle=, q20_torch=, q20_cam=, q20_cpufreq=,
-        # q20_screenoff=)
+        # the other test aids development.json switches on (q20_idle=, q20_torch=, q20_cam=v4l2, q20_cpufreq=,
+        # q20_screenoff=, q20_charge=, q20_standby=)
         'CONFIG_Q20_IDLE=y' if devmem else '# CONFIG_Q20_IDLE is not set',
         'CONFIG_Q20_TORCH=y' if devmem else '# CONFIG_Q20_TORCH is not set',
         'CONFIG_Q20_CAMERA_PROBE=y' if devmem else '# CONFIG_Q20_CAMERA_PROBE is not set',
+        'CONFIG_Q20_CAMERA_CAPTURE=y' if devmem else '# CONFIG_Q20_CAMERA_CAPTURE is not set',
         'CONFIG_Q20_CPUFREQ_MUX=y' if devmem else '# CONFIG_Q20_CPUFREQ_MUX is not set',
         'CONFIG_Q20_SCREENOFF=y' if devmem else '# CONFIG_Q20_SCREENOFF is not set',
+        'CONFIG_Q20_CHARGE=y' if devmem else '# CONFIG_Q20_CHARGE is not set',
+        'CONFIG_Q20_STANDBY=y' if devmem else '# CONFIG_Q20_STANDBY is not set',
         'CONFIG_INITRAMFS_SOURCE="%s"' % ('/src/initramfs.list' if devmem else ''),
         # the GPU microcode both Android configurations build in
         'CONFIG_EXTRA_FIRMWARE="%s"' % firmware, '']).encode())
@@ -251,15 +254,20 @@ def setUpModule():
     image(os.path.join(inputs, 'vendor-dev.img'), 'vendor-dev', properties=['ro.vendor.q20.flavour=dev'])
     image(os.path.join(inputs, 'vendor-bt.img'), 'vendor-bt', properties=['ro.vendor.q20.bluetooth=1'])
     dev_boot_config(os.path.join(inputs, 'dev-no-bt.json'), lambda words: [w for w in words if not w.startswith('q20_bt=')])
-    dev_boot_config(os.path.join(inputs, 'dev-bt-off-last.json'), lambda words: words + ['q20_bt=off'])
+    # The development line is close to the kernel's 1024 bytes with q20_park=: a variant that adds a word or lengthens one
+    # makes room by leaving out ignore_loglevel, which no rule looks at, so that what is tested is not the length.
+    dev_boot_config(os.path.join(inputs, 'dev-bt-off-last.json'),
+                    lambda words: [w for w in words if w != 'ignore_loglevel'] + ['q20_bt=off'])
     dev_boot_config(os.path.join(inputs, 'dev-bt-options.json'),
-                    lambda words: [w for w in words if not w.startswith('q20_bt=')] + ['q20_bt=on,wake=high'])
+                    lambda words: [w for w in words if not w.startswith('q20_bt=') and w != 'ignore_loglevel']
+                    + ['q20_bt=on,wake=high'])
     image(os.path.join(inputs, 'vendor-audio.img'), 'vendor-audio', audio_hal=True)
     image(os.path.join(inputs, 'vendor-std-audio.img'), 'vendor-std-audio', audio_hal=True,
           properties=['ro.vendor.q20.flavour=standard'])
     dev_boot_config(os.path.join(inputs, 'dev-no-audio.json'),
                     lambda words: [w for w in words if not w.startswith('q20_audio=') and not w.startswith('q20_audio_amp=')])
-    dev_boot_config(os.path.join(inputs, 'dev-audio-dsp-last.json'), lambda words: words + ['q20_audio=dsp'])
+    dev_boot_config(os.path.join(inputs, 'dev-audio-dsp-last.json'),
+                    lambda words: [w for w in words if w != 'ignore_loglevel'] + ['q20_audio=dsp'])
     dev_boot_config(os.path.join(inputs, 'dev-no-audio-amp.json'),
                     lambda words: [w for w in words if not w.startswith('q20_audio_amp=')])
     dev_boot_config(os.path.join(inputs, 'dev-audio-plain.json'),

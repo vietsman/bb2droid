@@ -59,3 +59,13 @@ audio.offload.disable=1
 
 # --- Media ---------------------------------------------------------------------------------------
 # Codec2 software codecs. When VIDC OMX is enabled, switch to debug.stagefright.ccodec=0 as [flo][htc] do.
+
+# Codec2 linear buffers from the BLOB allocator. With the default pool mask (ION | BUFFERQUEUE) and
+# /dev/ion present, the platform store takes linear buffers from C2AllocatorIon (using_ion() in
+# codec2/vndk/C2Store.cpp), through libion's legacy ion_alloc. On Android 11 with this kernel the
+# 3.4 msm ION refused them: every Codec2 software decoder stopped at start with "cannot allocate
+# memory at all" (CCodecBufferChannel.cpp), so nothing decoded reached audioserver (ringtones,
+# notification sounds, media). 12L takes the same path. With the BLOB bit set,
+# GetPreferredLinearAllocatorId() picks C2AllocatorBlob, shared memory that does not use ION.
+# 851968 = 1 << ION (16) | 1 << BUFFERQUEUE (18) | 1 << BLOB (19).
+debug.stagefright.c2-poolmask=851968

@@ -1,0 +1,203 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ARM: msm: Q20: standby: keep the multimedia fabric up while a
+ camera is held
+
+q20_standby=mmfab (patch 0108) asks the RPM for 0 kHz on the multimedia
+fabric while the screen is blanked and the GPU sleeps.  The camera
+capture driver (patches 0111-0113) writes its frames through that
+fabric, and a camera can be held with the screen off (a recording app,
+the test node over the serial shell).
+
+board-q20-camera-capture.c now calls q20_sb_camera(true) before it
+holds a camera and q20_sb_camera(false) after it releases one (also
+after a failed hold).  board-q20-standby.c counts a held camera as a
+user of the fabric, next to the GPU:
+- a blank while a camera is held leaves the fabric up (logged, counted
+  as a skip);
+- a camera taken while the fabric rests brings it back before the camera
+  powers up;
+- a release while still blanked rests the fabric again if the GPU
+  sleeps too (otherwise the GPU's own release does, a second later).
+The panel part is not affected.  /proc/q20_standby shows the camera
+state.
+
+Without CONFIG_Q20_STANDBY q20_sb_camera() is an empty macro in
+mach/q20_standby.h; the release kernel builds neither file.
+---
+ arch/arm/mach-msm/board-q20-camera-capture.c |  5 +++
+ arch/arm/mach-msm/board-q20-standby.c        | 56 +++++++++++++++++++++++-----
+ arch/arm/mach-msm/include/mach/q20_standby.h |  5 ++-
+ 3 files changed, 56 insertions(+), 10 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-camera-capture.c b/arch/arm/mach-msm/board-q20-camera-capture.c
+index c3d3e5a..15c95a5 100644
+--- a/arch/arm/mach-msm/board-q20-camera-capture.c
++++ b/arch/arm/mach-msm/board-q20-camera-capture.c
+@@ -101,6 +101,8 @@
+ #include <mach/irqs.h>
+ #include <mach/msm_iomap.h>
+ 
++#include <mach/q20_standby.h>
++
+ #include "board-q20-camera.h"
+ 
+ /* ======================================================================== */
+@@ -3096,6 +3098,7 @@ static void q20_cap_power_off(const char *why)
+ 	if (q20_cap.sensor_init)
+ 		q20_cap_vcm_park(q20_cap_sens[cam]);
+ 	q20_cam_unhold(cam);
++	q20_sb_camera(false);		/* q20_standby=mmfab may rest the fabric again */
+ 	q20_cap.held = -1;
+ 	q20_cap.sensor_init = false;
+ 	q20_cap.sensor_bars = false;
+@@ -3121,9 +3124,11 @@ static int q20_cap_power_on(int cam)
+ 	if (q20_cap.dead || q20_cap.asleep)
+ 		return -EBUSY;
+ 	why[0] = 0;
++	q20_sb_camera(true);		/* q20_standby=mmfab: the multimedia fabric up before the camera */
+ 	rc = q20_cam_hold(cam, &kind, &id, why, sizeof(why));
+ 	q20_cap_note("power %s: %s (%d)", q20_cap_sens[cam]->name, why, rc);
+ 	if (rc) {
++		q20_sb_camera(false);
+ 		snprintf(q20_cap.last_err, sizeof(q20_cap.last_err), "power: %s", why);
+ 		return rc;
+ 	}
+diff --git a/arch/arm/mach-msm/board-q20-standby.c b/arch/arm/mach-msm/board-q20-standby.c
+index 33983b8..cc91b42 100644
+--- a/arch/arm/mach-msm/board-q20-standby.c
++++ b/arch/arm/mach-msm/board-q20-standby.c
+@@ -29,11 +29,14 @@
+  *          across, and Android draws while the backlight is still at 0.  The
+  *          fabric stays up while kgsl has the GPU core clock prepared (awake
+  *          or napping; board-q20-gpu.c's clock calls q20_sb_gpu_prepare() and
+- *          q20_sb_gpu_unprepare()).  A blank then leaves the fabric up; it
+- *          rests a second after the GPU sleeps if still blanked, and a GPU
+- *          wake while it rests brings it back before kgsl's clk_prepare()
+- *          returns.  In a first phone test the fabric also rested under a
+- *          running GPU, and the GPU hung (below).
++ *          q20_sb_gpu_unprepare()) or while a camera is held for capture
++ *          (board-q20-camera-capture.c calls q20_sb_camera(); the VFE writes
++ *          its frames across it).  A blank then leaves the fabric up; it
++ *          rests a second after the last user lets go if still blanked, and a
++ *          GPU wake or a camera taken while it rests brings it back before
++ *          kgsl's clk_prepare() or the camera's power-up returns.  In a first
++ *          phone test the fabric also rested under a running GPU, and the GPU
++ *          hung (below).
+  *
+  * A GPU part, the GFX3D core clock branch off while kgsl had the clock
+  * disabled, was tried in that test and left out: after about eight quick
+@@ -131,7 +134,8 @@ static bool q20_sb_blanked;		/* the state applied */
+ static u32 q20_sb_mmfab_khz;		/* what the unblank asks the fabric for again */
+ static unsigned int q20_sb_last_us_unblank, q20_sb_max_us_unblank;
+ static unsigned long q20_sb_requests, q20_sb_applied;
+-static unsigned long q20_sb_mmfab_skips;
++static bool q20_sb_cam_busy;		/* a camera held for capture */
++static unsigned long q20_sb_cam_events, q20_sb_mmfab_skips;
+ static bool q20_sb_gpu_awake;		/* kgsl has the GPU core clock prepared */
+ static unsigned long q20_sb_gpu_events, q20_sb_gpu_wakes;
+ static struct workqueue_struct *q20_sb_wq;
+@@ -156,12 +160,13 @@ static unsigned int q20_sb_us(ktime_t t0)
+ 	return (unsigned int)ktime_us_delta(ktime_get(), t0);
+ }
+ 
+-
+ /* What keeps the multimedia fabric up while blanked; NULL: nothing.  Lock held. */
+ static const char *q20_sb_fabric_user(void)
+ {
+ 	if (q20_sb_gpu_awake)
+ 		return "the GPU is awake";
++	if (q20_sb_cam_busy)
++		return "a camera is held for capture";
+ 	return NULL;
+ }
+ 
+@@ -327,6 +332,37 @@ void q20_sb_gpu_unprepare(struct clk *c)
+ 	mutex_unlock(&q20_sb_lock);
+ }
+ 
++/*
++ * From board-q20-camera-capture.c, before a camera is held (busy) and after
++ * it is released; process context, the capture driver's lock held (this
++ * file never calls the camera code, so the order capture -> standby ->
++ * clkmeas has no way back).  A camera taken while the fabric rests brings
++ * it back before this returns; a release while blanked rests it again.
++ */
++void q20_sb_camera(bool busy)
++{
++	struct q20_sb_part *s = &q20_sb[Q20_SB_MMFAB];
++
++	if (!q20_sb_wq)
++		return;
++	mutex_lock(&q20_sb_lock);
++	if (busy != q20_sb_cam_busy) {
++		q20_sb_cam_busy = busy;
++		q20_sb_cam_events++;
++		if (busy && s->rested) {
++			pr_info("q20: standby: camera taken while blanked: multimedia fabric back first\n");
++			q20_sb_part(Q20_SB_MMFAB, false);
++		} else if (!busy && q20_sb_blanked && s->on && !s->rested && !q20_sb_fabric_user()) {
++			pr_info("q20: standby: camera released while blanked: multimedia fabric to rest\n");
++			q20_sb_part(Q20_SB_MMFAB, true);
++		} else {
++			pr_info("q20: standby: camera %s; fabric %s\n", busy ? "taken" : "released",
++				s->rested ? "at rest" : "as asked for");
++		}
++	}
++	mutex_unlock(&q20_sb_lock);
++}
++
+ /* From board-q20-screenoff.c: any context. */
+ void q20_sb_screen(bool blank)
+ {
+@@ -367,7 +403,9 @@ static int q20_sb_proc_show(struct seq_file *m, void *v)
+ 	seq_printf(m, "mmfab: %u kHz asked for again on the next unblank\n", q20_sb_mmfab_khz);
+ 	seq_printf(m, "gpu: %s (prepared or unprepared %lu times); wakes that brought the fabric back: %lu\n",
+ 		   q20_sb_gpu_awake ? "awake" : "asleep", q20_sb_gpu_events, q20_sb_gpu_wakes);
+-	seq_printf(m, "rests that left the fabric up for the GPU: %lu\n", q20_sb_mmfab_skips);
++	seq_printf(m, "camera: %s (taken or released %lu times)\n",
++		   q20_sb_cam_busy ? "held for capture" : "not held", q20_sb_cam_events);
++	seq_printf(m, "rests that left the fabric up for the GPU or a camera: %lu\n", q20_sb_mmfab_skips);
+ 	mutex_unlock(&q20_sb_lock);
+ 	return 0;
+ }
+@@ -468,7 +506,7 @@ static int __init q20_sb_init(void)
+ 		pr_err("q20: standby: no /proc/q20_standby\n");
+ 	pr_info("q20: standby: on while blanked: panel %s, mmfab %s\n",
+ 		q20_sb[Q20_SB_PANEL].on ? "display off (28h / 29h and a frame)" : "off",
+-		q20_sb[Q20_SB_MMFAB].on ? "0 kHz while the GPU sleeps" :
++		q20_sb[Q20_SB_MMFAB].on ? "0 kHz while the GPU sleeps and no camera is held" :
+ 		q20_sb[Q20_SB_MMFAB].why_off ? q20_sb[Q20_SB_MMFAB].why_off : "off");
+ 	return 0;
+ }
+diff --git a/arch/arm/mach-msm/include/mach/q20_standby.h b/arch/arm/mach-msm/include/mach/q20_standby.h
+index 1775e07..9d092c6 100644
+--- a/arch/arm/mach-msm/include/mach/q20_standby.h
++++ b/arch/arm/mach-msm/include/mach/q20_standby.h
+@@ -7,7 +7,7 @@
+  * touch.  Those parts sit at the end of their files, inside
+  * #ifdef CONFIG_Q20_STANDBY.
+  *
+- * Without the option this header holds one empty macro and declares
++ * Without the option this header holds two empty macros and declares
+  * nothing, so board-q20-gpu.c, which the release kernel builds, stays byte
+  * for byte the same there.
+  */
+@@ -19,6 +19,8 @@
+ 
+ /* board-q20-screenoff.c calls this when the blank state changes. */
+ void q20_sb_screen(bool blank);
++/* board-q20-camera-capture.c: a camera held for capture (busy) or released.  May sleep. */
++void q20_sb_camera(bool busy);
+ 
+ /* board-q20-display.c: the panel's Display Off (28h) or Display On (29h and a frame). */
+ int q20_fb_sb_panel(bool off);
+@@ -35,6 +37,7 @@ void q20_sb_gpu_unprepare(struct clk *c);
+ #define Q20_SB_GPU_CORE_OPS	.prepare = q20_sb_gpu_prepare, .unprepare = q20_sb_gpu_unprepare,
+ #else
+ #define Q20_SB_GPU_CORE_OPS
++#define q20_sb_camera(busy)	((void)0)
+ #endif
+ 
+ #endif

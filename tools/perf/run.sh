@@ -7,8 +7,8 @@
 #   tools/perf/run.sh <label> <measurement> [PERF_<NAME>=<value> ...]
 #   tools/perf/run.sh --print <measurement> [PERF_<NAME>=<value> ...]
 #
-# measurement: boot | launch | memory | cpu | ui | battery (see phone/<measurement>.sh for its
-# settings). The settings, phone/lib.sh and phone/<measurement>.sh go to the phone as one script
+# measurement: boot | launch | memory | cpu | ui | battery | wakeups (see phone/<measurement>.sh for
+# its settings). The settings, phone/lib.sh and phone/<measurement>.sh go to the phone as one script
 # through tools/host-run/serial-cmd.sh, which needs the serial watcher (tools/host-run/watch.sh)
 # running and the USB root shell of the development boot configuration.
 # Only the "PERF ..." lines of the output are kept, in tools/perf/out/<label>/<measurement>-<n>.txt
@@ -36,7 +36,7 @@ fi
 [ $# -ge 1 ] || usage
 m=$1
 shift
-case $m in boot | launch | memory | cpu | ui | battery) ;; *) echo "run.sh: unknown measurement '$m'" >&2; usage ;; esac
+case $m in boot | launch | memory | cpu | ui | battery | wakeups) ;; *) echo "run.sh: unknown measurement '$m'" >&2; usage ;; esac
 
 timeout=
 settings=
@@ -72,7 +72,7 @@ fi
 if [ -z "$timeout" ]; then
 	case $m in
 	boot | battery) timeout=180 ;;
-	ui) timeout=300 ;;
+	ui | wakeups) timeout=300 ;;
 	cpu) timeout=600 ;;
 	*) timeout=1800 ;;
 	esac
@@ -98,3 +98,5 @@ if [ "$lines" = 0 ]; then
 fi
 echo "run.sh: $lines result lines" >&2
 python3 "$HERE/perf.py" summarize "$out"
+# the ranked summary of a wakeups result: perf.py wakeups <file>
+if [ "$m" = wakeups ]; then python3 "$HERE/perf.py" wakeups "$out/$name-$n.txt"; fi
