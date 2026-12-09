@@ -16,6 +16,6 @@
 #              so only when the GPU's chip id says patch level 5 (board_q20_gpu.chipid; the Classic's default is
 #              2.2.0.6, which takes a225_pm4.fw, built into the kernel)
 wifi-fw 88b544951be2bbea9c50177ef8cb86480235301d1015e1e63ac14ddd4360b48a 402240
-wifi-cal 87f76029ea4899fdf42819d473dad524ba968a509c17cff8f040a30c1c942225 1831
+wifi-cal a427484a5bca7ec09e8ce5907b2c0094e48b9e82506afe09697276b3bf5a25df 1831
 bt-patch 99856a92be72df50df6bf67a675073ed1a7eb950de1f2b5ef33fd6635db5d460 55295
 gpu-pm4p5 096a8abaf484e74a4f084d3cdd396cc2809d7f89cee3f25645a629a845ea37cf 9220

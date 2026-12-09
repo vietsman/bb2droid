@@ -46,7 +46,7 @@ sha() { shasum -a 256 "$1" | awk '{print $1}'; }
 LIST='
 lib/firmware/bcm/firmware_bcm4334.bin|88b544951be2bbea9c50177ef8cb86480235301d1015e1e63ac14ddd4360b48a|must|firmware_bcm4334.bin|vendor/etc/wifi/bcmdhd_sta.bin
 lib/firmware/bcm/firmware_bcm4334.bin|88b544951be2bbea9c50177ef8cb86480235301d1015e1e63ac14ddd4360b48a|must|firmware_bcm4334.bin|vendor/etc/wifi/bcmdhd_apsta.bin
-lib/firmware/bcm/bcm_cfg_bcm4334_classicrow_7.ini|87f76029ea4899fdf42819d473dad524ba968a509c17cff8f040a30c1c942225|note|bcm_cfg_bcm4334_classicrow_7.ini|vendor/etc/wifi/nvram_net.txt
+lib/firmware/bcm/bcm_cfg_bcm4334_classicna_7.ini|a427484a5bca7ec09e8ce5907b2c0094e48b9e82506afe09697276b3bf5a25df|note|bcm_cfg_bcm4334_classicna_7.ini|vendor/etc/wifi/nvram_net.txt
 lib/firmware/bluetooth/BCM_BCM4334_R044_Nevada.hcd|99856a92be72df50df6bf67a675073ed1a7eb950de1f2b5ef33fd6635db5d460|must|BCM_BCM4334_R044_Nevada.hcd|vendor/firmware/BCM4334B0.hcd
 lib/firmware/bcm/firmware-plt_bcm4334.bin|4c43146ff23a8e7249625a933e2e0d0f90a48a19f4514b71269e584aa16732c0|must|firmware-plt_bcm4334.bin|-
 lib/firmware/bcm/bcm_cfg_bcm4334.ini|-|none|bcm_cfg_bcm4334.ini|-
