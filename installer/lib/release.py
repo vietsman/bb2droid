@@ -30,8 +30,13 @@ release.json (schema 1):
                          physmem-read (the BB10 tools); boot-chooser.sh, start.sh, settings.example;
                          boot.bundle; boot-chooser.bar; system.img; vendor.img
                          optional: autostart-hook (libslog2.so.1)
+                         optional, all three for an installation on the internal storage (fork,
+                         docs/emmc-install.md): emmc-map (the BB10 tool bb10/emmc-map), boot-emmc.bundle (a boot
+                         bundle for the internal storage whose ramdisk holds an empty map slot,
+                         android/ramdisk/mk-q20-ramdisk.py --emmc-map-slot), vendor-emmc.img (the vendor image
+                         built with Q20_STORAGE=emmc). system.img is the same for both
   role boot-chooser.bar  also "dname" and "package_id" (what the BB10 package installs as)
-  roles system.img, vendor.img
+  roles system.img, vendor.img, vendor-emmc.img
                          may be xz-compressed: "packed": "xz", with "size"/"sha256" of the file as
                          it is in the folder and "unpacked_size"/"unpacked_sha256" of the image
 
@@ -49,7 +54,10 @@ from .transport import Refusal
 REQUIRED = ('sha256-file', 'handoff-loader', 'pmem-object', 'tzwdt-state', 'physmem-read',
             'boot-chooser.sh', 'start.sh', 'settings.example', 'boot.bundle', 'boot-chooser.bar',
             'system.img', 'vendor.img')
-OPTIONAL = ('autostart-hook',)
+OPTIONAL = ('autostart-hook', 'emmc-map', 'boot-emmc.bundle', 'vendor-emmc.img')
+# what an installation on the internal storage needs besides the required roles
+EMMC = ('emmc-map', 'boot-emmc.bundle', 'vendor-emmc.img')
+IMAGES = ('system.img', 'vendor.img', 'vendor-emmc.img')
 FLAVOURS = ('standard', 'dev')
 # The files device-install.sh places, by role (the role is also the name in the stage folder).
 PLACED = ('sha256-file', 'boot-chooser.sh', 'start.sh', 'handoff-loader', 'pmem-object', 'tzwdt-state',
@@ -141,13 +149,21 @@ class Release:
                     or not _DNAME.match(asset['dname']) \
                     or asset['dname'] != 'org.bb2droid.bootchooser.' + str(asset['package_id']):
                 raise _bad('dname and package_id of the app are missing or do not belong together')
-        elif role in ('system.img', 'vendor.img') and extra:
+        elif role in IMAGES and extra:
             if extra != {'packed', 'unpacked_size', 'unpacked_sha256'} or asset['packed'] != 'xz' \
                     or not _is_size(asset['unpacked_size']) or not isinstance(asset['unpacked_sha256'], str) \
                     or not _SHA256.match(asset['unpacked_sha256']):
                 raise _bad('the packing of %s is malformed' % role)
         elif extra:
             raise _bad('%s has keys that do not belong to its role' % role)
+
+    def has_emmc(self):
+        """Does the flavour have every asset an installation on the internal storage needs."""
+        return all(role in self.assets for role in EMMC)
+
+    def unpacked_size(self, role):
+        asset = self.assets[role]
+        return asset.get('unpacked_size', asset['size'])
 
     def path(self, role):
         return os.path.join(self.folder, self.assets[role]['file'])

@@ -7,12 +7,12 @@ import re
 import sys
 import time
 
-from . import VERSION, b2dlog, install, package, release as releaselib, transport, uninstall
+from . import VERSION, b2dlog, emmc as emmclib, install, package, release as releaselib, transport, uninstall
 from .transport import Refusal, StepFailed
 
 USAGE = """\
 bb2droid install   --release FOLDER|ZIP [--flavour standard|dev] [--with-autostart] [--dry-run]
-                   [--wipe-android-data | --wipe-data]
+                   [--wipe-android-data | --wipe-data] [--storage sd|emmc] [--userdata-gib N] [--without-app]
 bb2droid guided    --release FOLDER|ZIP [--flavour standard|dev]
 bb2droid uninstall [--keep-hook] [--blank-card] [--dry-run]
 bb2droid status
@@ -47,6 +47,15 @@ Options
                         partition with its files are kept; Android formats the user data at its next start
   --wipe-data           on a card that already has this layout: erase THE WHOLE CARD and write it anew.
                         The BB10 partition with its files and the Android user data are lost
+  --storage sd|emmc     where Android goes: sd (default), the microSD card; emmc, the phone's internal
+                        storage, as files in BB10's own data partition (the release needs its eMMC files;
+                        docs/emmc-install.md). BB10 and its data stay untouched; no card is needed. With
+                        emmc, --wipe-android-data and --wipe-data both erase only Android's user data
+  --userdata-gib N      internal storage: GiB for Android's user data (1 to 12, default 4), taken from
+                        BB10's free space; fixed once made
+  --without-app         leave the Boot Chooser app out: for a phone whose app installer does not take the
+                        unsigned app. The chooser then asks with its own dialog at every start of BB10 and
+                        is started from a root shell (boot-chooser.sh go)
   --keep-hook           uninstall: leave an autostart hook the installer placed
   --blank-card          uninstall: overwrite the partition table of the card (typed confirmation)
   --dry-run             look and report what would be done; change nothing
@@ -111,6 +120,9 @@ def _parser():
     parser.add_argument('--with-autostart', action='store_true')
     parser.add_argument('--wipe-data', action='store_true')
     parser.add_argument('--wipe-android-data', action='store_true')
+    parser.add_argument('--storage', choices=('sd', 'emmc'), default='sd')
+    parser.add_argument('--userdata-gib', type=int)
+    parser.add_argument('--without-app', action='store_true')
     parser.add_argument('--keep-hook', action='store_true')
     parser.add_argument('--blank-card', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
@@ -192,13 +204,19 @@ def main(arguments=None, outcome=None):
         sys.stderr.write('--wipe-android-data (only the Android user data) and --wipe-data (the whole card) '
                          'exclude each other\n\n' + USAGE)
         return 2
+    if options.userdata_gib is not None and (options.storage != 'emmc' or not
+                                             emmclib.MIN_USERDATA_GIB <= options.userdata_gib <= emmclib.MAX_USERDATA_GIB):
+        sys.stderr.write('--userdata-gib goes with --storage emmc and takes %d to %d\n\n'
+                         % (emmclib.MIN_USERDATA_GIB, emmclib.MAX_USERDATA_GIB) + USAGE)
+        return 2
     if options.command == 'guided':
         from . import guide
         return guide.run(options, config_dir, here, ui)
     options.flavour = options.flavour or 'standard'
     outcome = {} if outcome is None else outcome
     log = b2dlog.Log(os.path.join(config_dir, 'logs'), options.command)
-    log.record('run', command=options.command, version=VERSION, dry=int(options.dry_run), flavour=options.flavour)
+    log.record('run', command=options.command, version=VERSION, dry=int(options.dry_run), flavour=options.flavour,
+               storage=options.storage)
     installer = None
     try:
         if options.command == 'install':

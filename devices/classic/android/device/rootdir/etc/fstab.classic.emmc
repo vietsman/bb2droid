@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The bb2droid Authors
+#
+# BlackBerry Classic (Q20), fork: Android fstab for the installation on the internal storage
+# (docs/emmc-install.md, Q20_STORAGE=emmc). system, vendor and userdata are files in BB10's
+# partition user0; the first step of the ramdisk (android/emmc-init/q20-emmc-init) makes them the
+# device-mapper devices dm-0 (system, read-only), dm-1 (vendor, read-only) and dm-2 (userdata),
+# in that order, from the verified extent map, after putting the extents of userdata alone into
+# the kernel's write fence and sealing it. The other options are those of the microSD fstab.
+#
+/dev/block/dm-0    /system      ext4    ro,barrier=1                                                                    wait,first_stage_mount
+/dev/block/dm-1    /vendor      ext4    ro,barrier=1                                                                    wait,first_stage_mount
+/dev/block/dm-2    /data        ext4    noatime,nosuid,nodev,barrier=1,data=ordered,noauto_da_alloc,errors=remount-ro   latemount,wait,check,formattable
+/dev/block/zram0        none         swap    defaults                                                                        zramsize=536870912

@@ -47,6 +47,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPOSITORY = os.path.dirname(os.path.dirname(HERE))
 DEFINITION = os.path.join('devices', 'classic', 'android', 'flavours.json')
+# The device tree install-device-tree.sh installs unless BB2DROID_DEVICE_TREE names another.
+DEVICE_TREE = os.path.join('devices', 'classic', 'android', 'device')
 # What install-device-tree.sh puts into device/blackberry/classic of the source tree besides the
 # device folder itself: two files of devices/classic/android/graphics, in graphics/, and the files
 # of tools/hwtest-app that the build compiles into the hardware test app (folders whole), in
@@ -280,9 +282,11 @@ def installed_tree_entries(folder):
     return entries
 
 
-def repository_tree_entries(repository=REPOSITORY):
-    """The same files as install-device-tree.sh would install them from this repository."""
-    entries = installed_tree_entries(os.path.join(repository, 'devices', 'classic', 'android', 'device'))
+def repository_tree_entries(repository=REPOSITORY, device=DEVICE_TREE):
+    """The same files as install-device-tree.sh would install them from this repository. device is the device
+    tree's folder in the repository (BB2DROID_DEVICE_TREE of install-device-tree.sh; the fork's Android 11 tree is
+    devices/classic/android-11/device); the graphics files and the hardware test app are the same for every tree."""
+    entries = installed_tree_entries(os.path.join(repository, device))
     graphics = os.path.join(repository, 'devices', 'classic', 'android', 'graphics')
     entries += [(os.path.join('graphics', entry), os.path.join(graphics, entry)) for entry in GRAPHICS_FILES]
     app = os.path.join(repository, 'tools', 'hwtest-app')

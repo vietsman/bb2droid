@@ -25,23 +25,45 @@ in the manifest on the phone. The first step that has to act takes the lock, wri
                there and never pass through the computer; one that is missing or differs is left
                out and said
     app        the Boot Chooser app (device-install.sh app). Not while the phone is locked: the
-               stock app installer answers no install job then, so the run stops and says so
+               stock app installer answers no install job then, so the run stops and says so.
+               --without-app leaves it out (a phone whose app installer does not take it)
     hook       the autostart hook: an existing file is recorded and left alone; one is placed
                only with --with-autostart and only where there is none (a start count left by an
                earlier hook is deleted then)
     finish     state=installed; the chooser is turned back on (armed=0, so the first start from
                the app is a rehearsal) and its app service is started; then the chooser's own
                status is asked whether the service runs and the run folder is accepted
+
+With --storage emmc (fork; docs/emmc-install.md) Android goes to the internal storage instead of
+the card, as four files in BB10's data partition (/var/bb2droid/emmc), and the steps are:
+
+    probe, tools (the BB10 tools and emmc-map; the boot bundle comes later), firmware, sticky
+    emmc       the image files: created at their full size by emmc-map prepare, system and vendor
+               written through the phone in runs of 64 MiB, each read back (a run already there is
+               not sent again); the start of a new userdata is zeroed, so that Android formats it
+    wifi-bt    BB10's own Wi-Fi, Bluetooth and GPU files, composed on the phone as for the card,
+               into the file firmware.img
+    emmc-map   emmc-map verify: every sector of system, vendor and firmware read back through the
+               partition and the whole user area and compared with the file, and the start and end
+               of each extent of userdata; then the map, which comes back as records and is
+               accepted only when its CRC-32 and SHA-256 match the phone's
+    bundle     the release's eMMC boot bundle with the map in its slot (emmc.fill_slot) and the map
+               itself, placed by device-install.sh bundle; the chooser's setting storage=emmc
+    app, hook, finish
 """
 import hashlib
 
 from . import card as cardlib
+from . import emmc as emmclib
 from . import profile, release as releaselib, sdcard_import
-from .transport import Refusal, StepFailed
+from .transport import STAGE, Refusal, StepFailed
 
 STEP = ('phone/common.sh', 'phone/step.sh')
 PROBE = ('phone/common.sh', 'phone/probe.sh')
 RADIO = ('phone/common.sh', 'phone/firmware.sh')
+EMMC = ('phone/common.sh', 'phone/emmc.sh')
+_EMMC_STAGED = 'sh %s/emmc.sh ' % STAGE
+GIB = 1 << 30
 AREA = (sdcard_import.sdcard.FIRMWARE_AREA_START, sdcard_import.sdcard.FIRMWARE_AREA_MIB)
 AREA_ZERO_SHA256 = hashlib.sha256(bytes(AREA[1] * cardlib.MIB)).hexdigest()
 LOCKED = ('The phone is locked. Its app installer installs nothing while the phone is locked, so the installation '
@@ -121,7 +143,7 @@ def probe(phone, purpose, options):
         raise Refusal('locked', 'Another run of the installer holds the lock on the phone, or an earlier run was '
                                 'interrupted. If no other run is active, add --break-lock.')
     if purpose == 'install':
-        if answers['probe-card']['node'] != 'present':
+        if answers['probe-card']['node'] != 'present' and getattr(options, 'storage', 'sd') != 'emmc':
             raise Refusal('no-card', 'There is no microSD card in the phone.')
         battery = answers['probe-battery']['pct']
         if 'battery' not in options.skip_check and (battery == 'unknown' or int(battery) < profile.MIN_BATTERY_PCT):
@@ -153,6 +175,9 @@ class Installer:
         self.radio = None           # Wi-Fi, Bluetooth and GPU files: {slot: state} as the phone answered
         self.unmounted = False      # this run unmounted the card's BB10 partition
         self.card_phrase = None     # the phrase the card step asks for (also known after a dry run that saw the card)
+        self.storage = getattr(options, 'storage', 'sd') or 'sd'
+        self.emmc = None            # internal storage: {'sizes': {name: bytes}, 'system': sha256, 'vendor': sha256}
+        self.map_text = None        # internal storage: the verified map, once the emmc-map step has it
 
     # ---- bookkeeping ----
     def outcome(self, name, result):
@@ -185,12 +210,23 @@ class Installer:
             self.locked = False
             release_lock(self.phone, self.ui)
 
+    def placed(self):
+        """The roles the tools step places. On the internal storage the boot bundle needs the phone's map, so the
+        bundle step places it later; emmc-map comes with the tools."""
+        if self.storage == 'emmc':
+            return tuple(role for role in releaselib.PLACED if role != 'boot.bundle') + ('emmc-map',)
+        return releaselib.PLACED
+
     def pairs(self):
-        return ['%s=%s' % (role, self.release.sha256(role)) for role in releaselib.PLACED]
+        return ['%s=%s' % (role, self.release.sha256(role)) for role in self.placed()]
 
     # ---- the run ----
     def run(self):
         ui = self.ui
+        if self.storage == 'emmc' and not self.release.has_emmc():
+            raise Refusal('no-emmc-asset', 'This release has no files for the internal storage (emmc-map, '
+                                           'boot-emmc.bundle, vendor-emmc.img). Use a release that has them, or '
+                                           'install to the microSD card.')
         if self.release.flavour == 'dev' and not self.dry:
             cardlib.confirm(ui, ['The dev flavour starts Android with a root shell on the USB port, a debug '
                                  'ramdisk and input logging: the phone is then open to anyone with a cable.'],
@@ -204,8 +240,13 @@ class Installer:
                    % others)
         try:
             self.hook_precheck()
-            for step in (self.step_tools, self.step_firmware, self.step_sticky, self.step_card, self.step_radio,
-                         self.step_app, self.step_hook):
+            if self.storage == 'emmc':
+                steps = (self.step_tools, self.step_firmware, self.step_sticky, self.step_emmc, self.step_radio_emmc,
+                         self.step_map, self.step_bundle, self.step_app, self.step_hook)
+            else:
+                steps = (self.step_tools, self.step_firmware, self.step_sticky, self.step_card, self.step_radio,
+                         self.step_app, self.step_hook)
+            for step in steps:
                 step()
             if self.begun or self.answers['probe-addon']['mstate'] != 'installed':
                 if self.dry:
@@ -232,7 +273,7 @@ class Installer:
     def step_tools(self):
         records = self.phone.script(STEP, 'check-files', *self.pairs())
         states = [fields['state'] for fields in records.each('file')]
-        if records.failure() is None and len(states) == len(releaselib.PLACED) and set(states) == {'ok'} \
+        if records.failure() is None and len(states) == len(self.placed()) and set(states) == {'ok'} \
                 and records.first('check-files').get('state') == 'ok':
             return self.outcome('tools', 'skip')
         if self.dry:
@@ -241,7 +282,7 @@ class Installer:
         phone, release = self.phone, self.release
         phone.must(STEP, 'stage')
         lines = []
-        for role in releaselib.PLACED + ('settings.example',):
+        for role in self.placed() + ('settings.example',):
             data = release.data(role)
             phone.upload(role, data)
             lines.append('%s=%s:%d' % (role, release.sha256(role), len(data)))
@@ -473,12 +514,226 @@ class Installer:
             notes.append(text)
         return notes
 
+    # ---- internal storage (fork) ----
+    def emmc_staged(self, operation, chunks=None):
+        """Run the staged eMMC file writer (installer/phone/emmc.sh); a failure it reports becomes StepFailed."""
+        if chunks is None:
+            status, output = self.phone.run(_EMMC_STAGED + operation)
+        else:
+            status, output = self.phone.stream(_EMMC_STAGED + operation, chunks)
+        records = self.phone.answer(status, output)
+        why = records.failure()
+        if why is not None or status != 0:
+            raise StepFailed(why or 'phone-script', 'The eMMC file writer failed on the phone (%s): %s. Run the '
+                                                    'command again: it continues with what is not done yet.'
+                             % (operation.split()[0], why or 'no answer'))
+        return records
+
+    def emmc_stage(self):
+        self.phone.must(STEP, 'stage')
+        self.phone.upload('emmc.sh', self.phone.text(*EMMC))
+        self.phone.must(STEP, 'trust-stage', 'emmc.sh')
+
+    def emmc_images(self):
+        """Sizes and hashes of the images of the internal storage, from release.json."""
+        release = self.release
+        sizes = {'system': release.unpacked_size('system.img'), 'vendor': release.unpacked_size('vendor-emmc.img')}
+        for name, size in sizes.items():
+            if size % emmclib.MIB:
+                raise Refusal('release', 'The release is refused: the %s image is not a whole number of MiB, which '
+                                         'the internal storage needs.' % name)
+        hashes = {}
+        for name, role in (('system', 'system.img'), ('vendor', 'vendor-emmc.img')):
+            asset = release.assets[role]
+            hashes[name] = asset.get('unpacked_sha256', asset['sha256'])
+        return sizes, hashes
+
+    def step_emmc(self):
+        ui, phone, options = self.ui, self.phone, self.options
+        sizes, hashes = self.emmc_images()
+        state = phone.must(EMMC, 'state')
+        files = dict((fields['name'], fields) for fields in state.each('emmc-file'))
+        free = (state.first('emmc') or {}).get('free_kb', 'unknown')
+        wanted = getattr(options, 'userdata_gib', None)
+        if files.get('userdata', {}).get('state') == 'present':
+            userdata = int(files['userdata']['bytes'])
+            if wanted and wanted * GIB != userdata:
+                raise Refusal('emmc-size', 'Android\'s user data on the internal storage already has %d MiB; it cannot '
+                                           'be resized in place. `bb2droid uninstall` deletes it (and everything in '
+                                           'it), then install again with --userdata-gib.' % (userdata // emmclib.MIB))
+        else:
+            userdata = (wanted or emmclib.DEFAULT_USERDATA_GIB) * GIB
+        sizes['userdata'] = userdata
+        sizes = emmclib.file_bytes(sizes)
+        self.emmc = {'sizes': sizes, 'system': hashes['system'], 'vendor': hashes['vendor']}
+        for name in emmclib.FILES:
+            fields = files.get(name, {'state': 'absent'})
+            if fields['state'] == 'other':
+                raise StepFailed('not-file', '/var/bb2droid/emmc/%s.img is there but is not a plain file. Nothing '
+                                             'was written to it.' % name)
+            if fields['state'] == 'present' and int(fields['bytes']) != sizes[name]:
+                raise Refusal('emmc-size', '/var/bb2droid/emmc/%s.img has another size than this release needs. '
+                                           '`bb2droid uninstall` deletes the files (the Android user data with them); '
+                                           'then install again.' % name)
+        missing = sum(sizes[name] for name in emmclib.FILES if files.get(name, {}).get('state') != 'present')
+        need = missing // 1024 + emmclib.KEEP_FREE_KIB
+        if missing and 'space' not in options.skip_check and (free == 'unknown' or int(free) < need):
+            raise Refusal('emmc-space', 'BB10\'s data partition has %s KiB free; the image files need %d KiB and '
+                                        '%d KiB stay free for BB10. Free space on the phone, or choose less user data '
+                                        'with --userdata-gib.' % (free, missing // 1024, emmclib.KEEP_FREE_KIB))
+        recorded = phone.must(STEP, 'emmc-state').first('emmc-manifest') or {}
+        wipe = options.wipe_android_data or options.wipe_data
+        if recorded.get('state') == 'written' and recorded.get('system') == hashes['system'] \
+                and recorded.get('vendor') == hashes['vendor'] and recorded.get('userdata') == str(userdata) \
+                and not missing and not wipe:
+            return self.outcome('emmc', 'skip')
+        if self.dry:
+            return self.outcome('emmc', 'would-act')
+        self.begin()
+        self.emmc_stage()
+        phone.must(STEP, 'emmc-begin', hashes['system'], hashes['vendor'], str(userdata))
+        created = set()
+        for name in emmclib.FILES:
+            records = self.emmc_staged('create %s %d' % (name, sizes[name]))
+            if (records.first('emmc-create') or {}).get('action') == 'created':
+                created.add(name)
+        for name, role in (('system', 'system.img'), ('vendor', 'vendor-emmc.img')):
+            path = self.release.image(role, self.cache, ui.say)
+            ui.say('Reading the %s image ...' % name)
+            want = emmclib.run_hashes(path, sizes[name])
+            plan = emmclib.runs(sizes[name])
+            have = {}
+            if name not in created:
+                arguments = ' '.join('%d %d %d' % run for run in plan)
+                for fields in self.emmc_staged('hash %s %s' % (name, arguments)).each('emmc-range'):
+                    have[int(fields['id'])] = fields['sha256']
+            sent, total = 0, sum(mib for _index, _first, mib in plan)
+            for index, first, mib in plan:
+                if have.get(index) != want[index]:
+                    self.emmc_staged('put %s %d %d %s' % (name, first, mib, want[index]),
+                                     emmclib.run_chunks(path, first, mib))
+                sent += mib
+                ui.say('  %s: %d of %d MiB in place' % (name, sent, total))
+        if 'userdata' in created or wipe:
+            self.emmc_staged('zero userdata 0 1')
+            if 'userdata' not in created:
+                self.notes.append('The Android user data on the internal storage was erased; Android formats it at '
+                                  'its next start.')
+        phone.must(STEP, 'emmc-done', hashes['system'], hashes['vendor'], str(userdata), 'none')
+        phone.must(STEP, 'unstage')
+        self.outcome('emmc', 'done')
+
+    def step_radio_emmc(self):
+        """BB10's own Wi-Fi, Bluetooth and GPU files into the file firmware.img, copied on the phone."""
+        pins = profile.radio_pins()
+        records = self.phone.script(RADIO, 'check', *pins)
+        why = records.failure()
+        if why == 'no-tool' and self.dry:
+            return self.outcome('wifi-bt', 'would-act')
+        if why is not None:
+            raise StepFailed(why, 'The Wi-Fi, Bluetooth and GPU files could not be checked on the phone: %s.' % why)
+        self.radio = dict((fields['name'], fields['state']) for fields in records.each('fw-file'))
+        found = records.first('fw-check') or {}
+        recorded = self.phone.must(STEP, 'fw-state').first('fw-manifest') or {}
+        area = None
+        if recorded.get('state') == 'written':
+            hashed = self.phone.script(EMMC, 'hash', 'firmware', '0', '0', str(AREA[1]))
+            area = (hashed.first('emmc-range') or {}).get('sha256') if hashed.failure() is None else None
+        if recorded.get('state') == 'written' and recorded.get('header') == found.get('header') \
+                and recorded.get('area') == area:
+            return self.outcome('wifi-bt', 'skip')
+        if self.dry:
+            return self.outcome('wifi-bt', 'would-act')
+        self.begin()
+        self.emmc_stage()
+        composed = self.phone.must(RADIO, 'compose', *pins)
+        self.radio = dict((fields['name'], fields['state']) for fields in composed.each('fw-file'))
+        image = composed.first('fw-compose')
+        self.phone.must(STEP, 'fw-begin', image['header'], image['area'])
+        self.emmc_staged('area ' + image['area'])
+        self.phone.must(STEP, 'fw-done', image['header'], image['area'])
+        self.phone.must(STEP, 'unstage')
+        self.outcome('wifi-bt', 'done')
+
+    def step_map(self):
+        if self.dry:
+            # the map is read from files the phone writes; a dry run writes nothing
+            return self.outcome('emmc-map', 'would-act')
+        recorded = self.phone.must(STEP, 'emmc-state').first('emmc-manifest') or {}
+        sizes = self.emmc['sizes']
+        if recorded.get('state') == 'written' and recorded.get('map', 'none') != 'none':
+            # read-only: the map as the file system gives it now, without reading the eMMC
+            quick = self.phone.script(EMMC, 'quickmap')
+            try:
+                text = emmclib.map_from_records(quick) if quick.failure() is None else None
+            except emmclib.MapError:
+                text = None
+            if text is not None and hashlib.sha256(text).hexdigest() == recorded['map'] \
+                    and emmclib.map_sizes(text) == sizes:
+                self.map_text = text
+                return self.outcome('emmc-map', 'skip')
+        self.begin()
+        self.emmc_stage()
+        self.ui.say('Proving the map: every sector of system, vendor and firmware is read back (a few minutes) ...')
+        try:
+            text = emmclib.map_from_records(self.emmc_staged('map'))
+        except emmclib.MapError as problem:
+            raise StepFailed('emmc-map', 'The map of the image files could not be read: %s.' % problem)
+        if emmclib.map_sizes(text) != sizes:
+            raise StepFailed('emmc-map', 'The map does not describe the image files at their sizes.')
+        digest = hashlib.sha256(text).hexdigest()
+        self.phone.must(STEP, 'emmc-done', self.emmc['system'], self.emmc['vendor'], str(sizes['userdata']), digest)
+        self.phone.must(STEP, 'unstage')
+        self.map_text = text
+        self.outcome('emmc-map', 'done')
+
+    def step_bundle(self):
+        phone = self.phone
+        if self.map_text is None:
+            return self.outcome('bundle', 'would-act')
+        try:
+            bundle = emmclib.fill_slot(self.release.data('boot-emmc.bundle'), self.map_text)
+        except emmclib.MapError as problem:
+            raise Refusal('release', 'The release is refused: its eMMC boot bundle cannot take the map (%s).' % problem)
+        files = (('boot.bundle', bundle), ('emmc.map', self.map_text))
+        pairs = ['%s=%s' % (name, hashlib.sha256(data).hexdigest()) for name, data in files]
+        records = phone.script(STEP, 'check-files', *pairs)
+        states = [fields['state'] for fields in records.each('file')]
+        storage = (phone.must(STEP, 'storage-state').first('storage') or {}).get('storage')
+        if records.failure() is None and states == ['ok', 'ok'] and storage == 'emmc' \
+                and records.first('check-files').get('state') == 'ok':
+            return self.outcome('bundle', 'skip')
+        self.begin()
+        phone.must(STEP, 'stage')
+        for name, data in files:
+            phone.upload(name, data)
+        phone.upload('manifest', ''.join('%s=%s:%d\n' % (name, hashlib.sha256(data).hexdigest(), len(data))
+                                         for name, data in files).encode('ascii'))
+        phone.must(STEP, 'pre-files', *pairs)
+        if not phone.legacy(DEVICE_INSTALL, 'bundle', 'CHOOSER bundle OK'):
+            raise StepFailed('phone-script', 'Placing the boot bundle failed on the phone. Run the command again '
+                                             'with --show-phone-output to see what the phone-side script said.')
+        phone.must(STEP, 'done-files', *pairs)
+        phone.must(STEP, 'storage', 'emmc')
+        if self.update:
+            phone.must(STEP, 'disarm')
+            note = ('The tools or the boot bundle changed, so the chooser is back to rehearsal mode (armed=0). '
+                    'Rehearse once from the app, then arm it again.')
+            if note not in self.notes:
+                self.notes.append(note)
+        self.outcome('bundle', 'done')
+
     # ---- app ----
     def phone_lock(self):
         """locked, unlocked or unknown: the phone's own lock, which the stock app installer waits for."""
         return (self.phone.must(STEP, 'phone-lock').first('phone-lock') or {}).get('state', 'unknown')
 
     def step_app(self):
+        if getattr(self.options, 'without_app', False):
+            # An app installed before is left as it is; nothing is sent to the phone's app installer.
+            self.log.record('step', name='app', result='skip')
+            self.ui.say('%-9s %s' % ('app', 'left out (--without-app)'))
+            return
         asset = self.release.assets['boot-chooser.bar']
         identity = '%s:%d' % (asset['sha256'], asset['size'])
         records = self.phone.must(STEP, 'app-check', identity)
@@ -608,13 +863,20 @@ class Installer:
             ui.say('- The boot chooser was turned off before this run and was left off; the Boot Chooser app cannot '
                    'reach it. To turn it on, as root on the phone, then restart the phone:')
             ui.say('    sh /var/addons/bb2droid/data/boot-chooser.sh enable')
-        elif chooser.get('serve') == 'stopped':
+        elif chooser.get('serve') == 'stopped' and not getattr(self.options, 'without_app', False):
             ui.say('- The service the Boot Chooser app talks to did not start now. It starts at every start of BB10: '
                    'restart the phone before you use the app.')
-        ui.say('- Start Android from the Boot Chooser app on the BB10 home screen%s. A new installation is in '
-               'rehearsal mode (armed=0): the first start does everything except the handoff and undoes it. When '
-               'the rehearsal passed, arm it as root on the phone:'
-               % (' (its service is running)' if chooser.get('serve') == 'running' else ''))
+        if getattr(self.options, 'without_app', False):
+            ui.say('- The Boot Chooser app was left out. At every start of BB10 the chooser asks with its own dialog '
+                   '(boot_dialog=1 in its settings); from a root shell on the phone Android is started with:')
+            ui.say('    sh /var/addons/bb2droid/data/boot-chooser.sh go')
+            ui.say('- A new installation is in rehearsal mode (armed=0): the first start does everything except the '
+                   'handoff and undoes it. When the rehearsal passed, arm it as root on the phone:')
+        else:
+            ui.say('- Start Android from the Boot Chooser app on the BB10 home screen%s. A new installation is in '
+                   'rehearsal mode (armed=0): the first start does everything except the handoff and undoes it. '
+                   'When the rehearsal passed, arm it as root on the phone:'
+                   % (' (its service is running)' if chooser.get('serve') == 'running' else ''))
         ui.say('    sh /var/addons/bb2droid/data/boot-chooser.sh set armed 1')
         ui.say('- To keep the phone on BB10: sh /var/addons/bb2droid/data/boot-chooser.sh disable')
         ui.say('- To remove everything: bb2droid uninstall')

@@ -1,0 +1,245 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lorenzo Giannoccaro <93546162+giannoccarol@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 14:52:05 +0100
+Subject: [PATCH] ARM: msm: Q20: eMMC partitions from the command line, behind
+ the fence
+
+q20_emmc_parts=<n>:<name>:<first>+<sectors>[:rw],... names up to four
+ranges of the eMMC, which the fork's installer takes from the verified
+map of Android's image files in user0.  When mmcblk0 of the fenced host
+appears, each range that lies inside user0 and overlaps no other is
+added as partition <n> with its name, read-only unless ":rw"; the ":rw"
+ranges are put into the allow table and the table is sealed, so user
+space cannot allow anything more until the next boot.  Any error in
+the parameter adds no partition and leaves the table empty and sealed.
+---
+ arch/arm/mach-msm/board-q20-emmc.c | 181 +++++++++++++++++++++++++++++
+ 1 file changed, 181 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-emmc.c b/arch/arm/mach-msm/board-q20-emmc.c
+index 89f56a36..7eea39b1 100644
+--- a/arch/arm/mach-msm/board-q20-emmc.c
++++ b/arch/arm/mach-msm/board-q20-emmc.c
+@@ -48,6 +48,16 @@
+  * file shows the table, whether it is sealed, and how many requests were
+  * refused.
+  *
++ * Partitions from the command line (q20_emmc_parts): the images are files in
++ * user0, and when a file lies in one extent the kernel can show it as a
++ * partition of mmcblk0, so that Android's fstab needs no device-mapper.
++ *   q20_emmc_parts=<n>:<name>:<first>+<sectors>[:rw],...   (at most 4)
++ * <n> is the partition number (1..7), <first> and <sectors> absolute eMMC
++ * sectors as bb10/emmc-map prints them.  Each entry must lie inside user0 and
++ * not overlap another.  When mmcblk0 of this host appears, the partitions are
++ * added (read-only unless ":rw"), the ":rw" ones are put into the allow table,
++ * and the table is sealed: nothing can be allowed from user space afterwards.
++ *
+  * Kernel command line:
+  *   q20_emmc=off  (default) nothing is read or registered
+  *   q20_emmc=on   SDCC1 registered, the block device read-only (write
+@@ -85,6 +95,11 @@
+ #include <linux/mmc/mmc.h>
+ #include <linux/mmc/sd.h>
+ #include <linux/mmc/sdio.h>
++#include <linux/genhd.h>
++#include <linux/blkdev.h>
++#include <linux/major.h>
++#include <linux/workqueue.h>
++#include <linux/slab.h>
+ #include <linux/msm_ssbi.h>
+ #include <linux/regulator/driver.h>
+ #include <linux/regulator/machine.h>
+@@ -171,6 +186,7 @@ static bool q20_emmc_write_ok(u32 first, u32 count)
+ 
+ /* ---- the fence ------------------------------------------------------------ */
+ static bool q20_emmc_fenced;		/* installed in the host's operations */
++static struct mmc_host *q20_emmc_host;
+ static const struct mmc_host_ops *q20_emmc_orig_ops;
+ static struct mmc_host_ops q20_emmc_ops;
+ 
+@@ -302,6 +318,7 @@ static void q20_emmc_install(struct device *dev)
+ 	q20_emmc_ops.request = q20_emmc_request;
+ 	q20_emmc_orig_ops = mmc->ops;
+ 	mmc->ops = &q20_emmc_ops;
++	q20_emmc_host = mmc;
+ 	q20_emmc_fenced = true;
+ 	pr_info("q20: emmc: %s: write fence in place (caps 0x%lx caps2 0x%lx)\n",
+ 		mmc_hostname(mmc), (unsigned long)mmc->caps,
+@@ -402,6 +419,168 @@ static const struct file_operations q20_emmc_proc_fops = {
+ 	.write = q20_emmc_proc_write,
+ };
+ 
++/* ---- partitions from the command line ------------------------------------- */
++#define Q20_EMMC_MAX_PARTS	4
++
++struct q20_emmc_part {
++	int partno;
++	char name[16];
++	u32 first, count;
++	bool rw;
++};
++
++static struct q20_emmc_part q20_emmc_parts[Q20_EMMC_MAX_PARTS];
++static int q20_emmc_nparts;
++static char q20_emmc_parts_arg[256] __initdata;
++
++/* q20_emmc_parts=<n>:<name>:<first>+<sectors>[:rw],... ; checked again in q20_emmc_init() */
++static int __init q20_emmc_parts_setup(char *p)
++{
++	if (!p || strlen(p) >= sizeof(q20_emmc_parts_arg))
++		return -EINVAL;
++	strcpy(q20_emmc_parts_arg, p);
++	return 0;
++}
++early_param("q20_emmc_parts", q20_emmc_parts_setup);
++
++static bool __init q20_emmc_name_ok(const char *n)
++{
++	size_t len = strlen(n), i;
++
++	if (!len || len >= sizeof(q20_emmc_parts[0].name))
++		return false;
++	for (i = 0; i < len; i++)
++		if (!((n[i] >= 'a' && n[i] <= 'z') || (n[i] >= '0' && n[i] <= '9') || n[i] == '_'))
++			return false;
++	return true;
++}
++
++/* Parse and check q20_emmc_parts_arg.  Any error drops every entry: no partition is added. */
++static int __init q20_emmc_parse_parts(void)
++{
++	char *rest = q20_emmc_parts_arg, *entry;
++	int i, j;
++
++	while ((entry = strsep(&rest, ",")) && *entry) {
++		struct q20_emmc_part *pt;
++		char *f[4] = { NULL }, *e = entry;
++		unsigned long n, first, count;
++		char *plus, *end;
++		int k = 0;
++
++		if (q20_emmc_nparts == Q20_EMMC_MAX_PARTS)
++			goto bad;
++		while (k < 4 && (f[k] = strsep(&e, ":")))
++			k++;
++		if (k < 3 || e || (k == 4 && strcmp(f[3], "rw")))
++			goto bad;
++		if (kstrtoul(f[0], 10, &n) || n < 1 || n > 7 || !q20_emmc_name_ok(f[1]))
++			goto bad;
++		plus = strchr(f[2], '+');
++		if (!plus)
++			goto bad;
++		*plus = 0;
++		first = simple_strtoul(f[2], &end, 10);
++		if (*end || end == f[2])
++			goto bad;
++		count = simple_strtoul(plus + 1, &end, 10);
++		if (*end || end == plus + 1)
++			goto bad;
++		if (first > 0xffffffffUL || count > 0xffffffffUL ||
++		    !q20_emmc_in_user0(first, count))
++			goto bad;
++		pt = &q20_emmc_parts[q20_emmc_nparts++];
++		pt->partno = n;
++		strcpy(pt->name, f[1]);
++		pt->first = first;
++		pt->count = count;
++		pt->rw = (k == 4);
++	}
++	for (i = 0; i < q20_emmc_nparts; i++)
++		for (j = i + 1; j < q20_emmc_nparts; j++) {
++			struct q20_emmc_part *a = &q20_emmc_parts[i], *b = &q20_emmc_parts[j];
++
++			if (a->partno == b->partno ||
++			    !(a->first + a->count <= b->first || b->first + b->count <= a->first))
++				goto bad;
++		}
++	return 0;
++bad:
++	pr_err("q20: emmc: q20_emmc_parts is not valid: no partition is added\n");
++	q20_emmc_nparts = 0;
++	return -EINVAL;
++}
++
++static void q20_emmc_parts_fn(struct work_struct *work);
++static DECLARE_DELAYED_WORK(q20_emmc_parts_work, q20_emmc_parts_fn);
++static int q20_emmc_parts_tries;
++
++/* Wait for mmcblk0 of this host, add the partitions, allow the ":rw" ones, seal. */
++static void q20_emmc_parts_fn(struct work_struct *work)
++{
++	struct gendisk *disk;
++	struct block_device *bdev;
++	unsigned long flags;
++	int partno, i, added = 0;
++
++	disk = get_gendisk(MKDEV(MMC_BLOCK_MAJOR, 0), &partno);
++	if (!disk || !q20_emmc_host || !q20_emmc_host->card ||
++	    disk->driverfs_dev != &q20_emmc_host->card->dev) {
++		if (disk)
++			put_disk(disk);
++		if (++q20_emmc_parts_tries < 300) {
++			schedule_delayed_work(&q20_emmc_parts_work, HZ / 10);
++			return;
++		}
++		pr_err("q20: emmc: mmcblk0 of this host did not appear in 30 s: no partition added\n");
++		goto seal;
++	}
++	bdev = bdget_disk(disk, 0);
++	if (!bdev) {
++		put_disk(disk);
++		goto seal;
++	}
++	mutex_lock(&bdev->bd_mutex);
++	for (i = 0; i < q20_emmc_nparts; i++) {
++		struct q20_emmc_part *pt = &q20_emmc_parts[i];
++		struct partition_meta_info *info = kzalloc(sizeof(*info), GFP_KERNEL);
++		struct hd_struct *part;
++
++		if (info)
++			strlcpy(info->volname, pt->name, sizeof(info->volname));
++		part = add_partition(disk, pt->partno, pt->first, pt->count,
++				     ADDPART_FLAG_NONE, info);
++		kfree(info);
++		if (IS_ERR(part)) {
++			pr_err("q20: emmc: partition %d (%s) = %ld\n", pt->partno,
++			       pt->name, PTR_ERR(part));
++			pt->rw = false;		/* nothing to write through */
++			continue;
++		}
++		part->policy = !(pt->rw && q20_emmc_mode == Q20_EMMC_RW);
++		added++;
++		pr_info("q20: emmc: %sp%d '%s' sectors %u+%u %s\n", disk->disk_name,
++			pt->partno, pt->name, pt->first, pt->count,
++			part->policy ? "read-only" : "writable through the fence");
++	}
++	mutex_unlock(&bdev->bd_mutex);
++	bdput(bdev);
++	put_disk(disk);
++seal:
++	spin_lock_irqsave(&q20_emmc_lock, flags);
++	for (i = 0; i < q20_emmc_nparts && q20_emmc_allow_n < Q20_EMMC_MAX_EXTENTS; i++) {
++		if (!q20_emmc_parts[i].rw || q20_emmc_mode != Q20_EMMC_RW)
++			continue;
++		q20_emmc_allow[q20_emmc_allow_n].first = q20_emmc_parts[i].first;
++		q20_emmc_allow[q20_emmc_allow_n].count = q20_emmc_parts[i].count;
++		q20_emmc_allow_n++;
++	}
++	q20_emmc_sealed = true;
++	spin_unlock_irqrestore(&q20_emmc_lock, flags);
++	pr_info("q20: emmc: %d partition(s) added; allow table sealed with %d entr%s\n",
++		added, q20_emmc_allow_n, q20_emmc_allow_n == 1 ? "y" : "ies");
++}
++
+ /* ---- the pad supply as msm_sdcc sees it: remembered, never programmed --- */
+ static bool q20_emmc_vdd_io_on = true;
+ 
+@@ -753,6 +932,8 @@ static int __init q20_emmc_init(void)
+ 		pr_err("q20: emmc: SDCC1 device = %d\n", rc);
+ 		return 0;
+ 	}
++	if (q20_emmc_parts_arg[0] && !q20_emmc_parse_parts())
++		schedule_delayed_work(&q20_emmc_parts_work, HZ / 10);
+ 	pr_info("q20: emmc: SDCC1 registered (%s, PIO, 8 bit, no PMIC access; writes only inside user0 %u+%u and a sealed allow table)\n",
+ 		q20_emmc_mode == Q20_EMMC_RW ? "writable through the fence" :
+ 					       "read-only",

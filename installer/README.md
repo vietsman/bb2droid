@@ -22,6 +22,7 @@ installer/bb2droid --help
 installer/bb2droid status
 installer/bb2droid install --release FOLDER|ZIP [--dry-run] [--wipe-android-data | --wipe-data]
 installer/bb2droid guided --release FOLDER|ZIP
+installer/bb2droid install --release FOLDER --storage emmc [--userdata-gib N] [--dry-run]
 installer/bb2droid uninstall [--dry-run]
 installer/bb2droid logs
 ```
@@ -56,9 +57,10 @@ builds nothing.
 | `lib/transport.py` | The one way to the phone: `ssh` with your key, bound to the USB network, with its own `known_hosts` |
 | `lib/install.py`, `lib/uninstall.py` | The steps, in order |
 | `lib/card.py` | Writing the card through the phone |
+| `lib/emmc.py` | Fork: the internal storage, the parts on the computer: sizes, the map rebuilt from the phone's records and checked, the map put into the boot bundle's slot |
 | `lib/b2dlog.py` | The record lines the phone-side scripts answer in, and the log |
 | `lib/profile.py` | The one supported phone and firmware build, and the sizes and SHA-256 of BB10's Wi-Fi, Bluetooth and GPU files |
-| `phone/` | Scripts that run in the phone's root shell: `probe.sh` (read-only), `step.sh`, `card.sh`, `firmware.sh`, with `common.sh` in front of each |
+| `phone/` | Scripts that run in the phone's root shell: `probe.sh` (read-only), `step.sh`, `card.sh`, `firmware.sh`, `emmc.sh` (fork), with `common.sh` in front of each |
 | `sdcard/` | Card layout and write plan (`sdcard.py`), used by `lib/card.py` |
 | `hosttest/` | The fake phone and the tests |
 
@@ -102,6 +104,45 @@ The phone-side scripts for the boot chooser and the autostart hook are with thos
   reports whether the service runs and whether the chooser accepts its run folder.
 - **Authentication** is your SSH key, passed to `ssh -i`. The installer never opens the key
   file and never asks for the device passcode.
+
+## The internal storage (fork)
+
+`--storage emmc` puts Android on the phone's internal storage instead of the card
+([docs/emmc-install.md](../docs/emmc-install.md)). The release must have the three files for it
+(`emmc-map`, `boot-emmc.bundle`, `vendor-emmc.img`; `lib/release.py`). Nothing of BB10 is changed:
+Android's images are four files in BB10's own data partition, `/var/bb2droid/emmc/system.img`,
+`vendor.img`, `userdata.img` (`--userdata-gib`, 1 to 12, default 4; fixed once made) and
+`firmware.img` (the 3 MiB firmware area). The steps, after `tools` (which then brings `emmc-map`
+and leaves the boot bundle for later), `firmware` and `sticky`:
+
+- **emmc**: `phone/emmc.sh` creates the files with `emmc-map prepare` (full size, in-place mode,
+  no data written), writes system and vendor through the file system in runs of 64 MiB and reads
+  each run back; a run that is already there is not sent again. A new userdata starts with a zero
+  MiB, so Android formats it. The script writes only into those four regular files, never into a
+  device node, and checks that every range lies inside the file.
+- **wifi-bt**: BB10's Wi-Fi, Bluetooth and GPU files, composed on the phone as for the card
+  (`firmware.sh compose`), into `firmware.img`.
+- **emmc-map**: `emmc-map verify` reads every sector of system, vendor and firmware back through
+  the partition and through the whole user area and compares them with the files; userdata only
+  at the start and end of each extent (`--sample`: its contents are Android's). The map comes back
+  as records, is rebuilt here and accepted only when its CRC-32 and SHA-256 are the phone's. A run
+  whose map is unchanged and recorded skips the read-back.
+- **bundle**: the release's eMMC boot bundle with the map written into its slot
+  (`lib/emmc.py fill_slot`: only the slot and two checksums change), placed together with the map
+  by `device-install.sh bundle`; the chooser's setting `storage=emmc`, which makes it re-check the
+  map before every start of Android.
+
+`uninstall` deletes the four files and `/var/bb2droid` (when the installer made it); BB10 gets the
+space back. `status` says where Android is. `--wipe-android-data` (and `--wipe-data`) zero the start
+of userdata. A file of another size than the release needs is refused: `uninstall`, then install
+again. The fake phone runs it with a stand-in for `emmc-map` (`hosttest/make_fixture_release.py`,
+class `Emmc` of the tests). The steps were first run by hand on a phone
+([docs/emmc-install.md](../docs/emmc-install.md)), then through the installer: run on a phone on
+2026-12-08 through the desktop installer
+([docs/emmc-install-guide.md](../docs/emmc-install-guide.md)): every step placed, the map proved
+on the phone, and two repeated runs that changed nothing. That phone's app installer did not take
+the unsigned app, hence `--without-app`; and BB10's `/tmp` (`/dev/shmem`) holds no folders, which
+the quick map check had assumed.
 
 ## Tests
 

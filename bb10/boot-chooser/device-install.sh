@@ -9,6 +9,8 @@
 #   install      what install.sh runs after uploading the files
 #   app          what the boot chooser app's install.sh runs
 #   app-remove   removes only the app
+#   bundle       (fork, internal storage) replaces only state/boot.bundle and state/emmc.map, the bundle that carries
+#                this phone's eMMC map and that map; their lines in data/sums are rewritten, nothing else changes
 #   check        changes nothing, only reports
 # Precondition: the host has uploaded the files and a manifest (name=sha256:size, sha256-file.cksum=cksum:size) to
 #   /var/addons/bb2droid/stage/ (0700 root).
@@ -23,6 +25,9 @@
 #      data/trusted.full (for disable/enable).
 #   5. state/settings is created from settings.example only when missing (armed=0). state/boot.bundle and marker.key are
 #      replaced when uploaded.
+#   Fork, internal storage: when the manifest names emmc-map, that tool is placed, registered and listed like the
+#   others (data/emmc-map); state/emmc.map, the verified map, is replaced when uploaded and otherwise carried on like the
+#   bundle.
 # What app does: compares boot-chooser.bar in the stage folder by sha256 -> puts it directly under /var/rootdata/bb2droid-install as
 #   one file, mode 0666 -> writes the installer job object /pps/system/installer/upd/current/job.boot-chooser.bar in one
 #   go and chmods it 666 -> waits for the result -> records the gid of /apps/<dname> in state/app -> restarts serve. An
@@ -206,11 +211,37 @@ if [ "$mode" = app ] || [ "$mode" = app-remove ]; then
 	exit 0
 fi
 
-[ "$mode" = install ] || die "usage: sh -s install | app | app-remove | check"
+# ---------------------------------------------------------------- bundle (fork, internal storage)
+if [ "$mode" = bundle ]; then
+	flow_running && die "the Android flow is running (pid $(awk 'NR == 1 { print $1 }' "$S/run.pid")). Run sh $DATA/boot-chooser.sh cancel, then try again"
+	for d in "$A" "$DATA" "$S"; do case $(perm_of "$d") in "drwx------ 0 "*) ;; *) die "permissions of $d are $(perm_of "$d"). Install the add-on first" ;; esac; done
+	stage_ok
+	[ -x "$SUMT" ] && $PT -t "$SUMT" > /dev/null 2>&1 || die "sha256-file is missing or not trusted. Install the add-on first"
+	[ "$(sum_of "$SUMT")" = "$(kv "$DATA/sums" sha256-file)" ] || die "sha256-file cksum differs from sums"
+	[ -f "$DATA/sums" ] || die "there is no data/sums. Install the add-on first"
+	staged_ok boot.bundle
+	staged_ok emmc.map
+	place "$STG/boot.bundle" "$S/boot.bundle" 600 "$(man_get boot.bundle)"
+	place "$STG/emmc.map" "$S/emmc.map" 600 "$(man_get emmc.map)"
+	awk 'index($0, "bundle=") != 1 && index($0, "emmc.map=") != 1 { print }' "$DATA/sums" > "$DATA/sums.new" || die "could not write data/sums.new"
+	print -r - "bundle=$(man_get boot.bundle)" >> "$DATA/sums.new"
+	print -r - "emmc.map=$(man_get emmc.map)" >> "$DATA/sums.new"
+	chmod 600 "$DATA/sums.new"
+	mv -f "$DATA/sums.new" "$DATA/sums" || die "could not move to data/sums"
+	rm -rf "$STG"
+	sync
+	say "bundle bundle sha256:size=$(man_get boot.bundle) emmc.map sha256:size=$(man_get emmc.map)"
+	say "bundle OK $(date '+%Y-%m-%d %H:%M:%S')"
+	exit 0
+fi
+
+[ "$mode" = install ] || die "usage: sh -s install | app | app-remove | bundle | check"
 flow_running && die "the Android flow is running (pid $(awk 'NR == 1 { print $1 }' "$S/run.pid")). Run sh $DATA/boot-chooser.sh cancel, then try again"
 say "install begin $(date '+%Y-%m-%d %H:%M:%S')"
 root_dir "$A"; root_dir "$DATA"; root_dir "$A/init"; root_dir "$S"
 stage_ok
+# the eMMC map tool travels with the other tools when the installation is on the internal storage
+[ -n "$(man_get emmc-map)" ] && TOOLS="$TOOLS emmc-map"
 
 # sha256-file: checked by cksum (the transfer is SSH, the stage folder 0700 root) -> placed and registered before its first execution
 qw=$(man_get sha256-file.cksum)
@@ -258,6 +289,19 @@ elif [ -f "$S/boot.bundle" ]; then
 	fi
 else
 	say "install note: there is no bundle. Install again with install.sh <bundle> before the Android path can run"
+fi
+# the eMMC map (fork): replaced when one was uploaded, otherwise carried on only if the present one matches its record
+if [ -f "$STG/emmc.map" ]; then
+	staged_ok emmc.map
+	place "$STG/emmc.map" "$S/emmc.map" 600 "$(man_get emmc.map)"
+	print -r - "emmc.map=$(man_get emmc.map)" >> "$DATA/sums.new"
+elif [ -f "$S/emmc.map" ]; then
+	om=$(kv "$DATA/sums" emmc.map)
+	if [ -n "$om" ] && [ "$(sha_of "$S/emmc.map")" = "$om" ]; then
+		print -r - "emmc.map=$om" >> "$DATA/sums.new"; say "install emmc.map unchanged ($om)"
+	else
+		say "install note: state/emmc.map differs from its record in sums, or there is no record -> not recorded"
+	fi
 fi
 mv -f "$DATA/sums.new" "$DATA/sums"
 chmod 600 "$DATA/sums"

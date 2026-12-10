@@ -26,6 +26,11 @@ armed=0
 pmem=bfefb000
 park=bff7b000
 
+# where Android's images are, written by the installer (not changed from the app or with set):
+#   sd   = the microSD card (also when there is no storage= line, as here)
+#   emmc = files in BB10's data partition (/var/bb2droid/emmc); every launch compares their map with state/emmc.map first
+# Any other value is not replaced by a default: the flow stops in the preflight, before anything is changed
+
 # safety
 # when the Android attempts that ended without a success marker reach this number, automatic start stops and the chooser only asks (1..9)
 max_fails=2

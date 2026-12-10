@@ -107,9 +107,20 @@ endif
 #   - /vendor/etc/fstab.classic: read by the second-stage mount_all and by vold.
 #   - /vendor/etc/fstab.classic.ram: for mount_all in the configuration that keeps userdata in
 #     tmpfs (androidboot.q20.data=ram).
+# Fork: Q20_STORAGE=emmc takes the fstab of the installation on the internal storage
+# (rootdir/etc/fstab.classic.emmc, the device-mapper devices of android/emmc-init); the default sd is
+# upstream's microSD fstab.
+Q20_STORAGE ?= sd
+ifeq ($(Q20_STORAGE),emmc)
+Q20_FSTAB := $(LOCAL_PATH)/rootdir/etc/fstab.classic.emmc
+else ifeq ($(Q20_STORAGE),sd)
+Q20_FSTAB := $(LOCAL_PATH)/rootdir/etc/fstab.classic
+else
+$(error Q20: Q20_STORAGE must be sd or emmc, not '$(Q20_STORAGE)')
+endif
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/rootdir/etc/fstab.classic:$(TARGET_COPY_OUT_RAMDISK)/fstab.classic \
-    $(LOCAL_PATH)/rootdir/etc/fstab.classic:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.classic \
+    $(Q20_FSTAB):$(TARGET_COPY_OUT_RAMDISK)/fstab.classic \
+    $(Q20_FSTAB):$(TARGET_COPY_OUT_VENDOR)/etc/fstab.classic \
     $(LOCAL_PATH)/rootdir/etc/fstab.classic.ram:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.classic.ram \
     $(LOCAL_PATH)/rootdir/etc/init.classic.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.classic.rc \
     $(LOCAL_PATH)/rootdir/etc/init.classic.usb.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.classic.usb.rc \

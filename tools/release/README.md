@@ -56,6 +56,59 @@ A release made with `development.json`, with a debug ramdisk, with images that h
 microcode `a225p5_pm4.fw` or Google apps, or with a kernel that holds `a225p5_pm4.fw` (only a kernel built with a
 configuration fragment can) is for your own phone. Do not publish it; the run prints a NOTE.
 
+## Android 11 and the internal storage (fork)
+
+`--device-tree android-11` assembles a release of the fork's LineageOS 18.1 build
+([`android/lineage-18.1/README.md`](../../android/lineage-18.1/README.md)): the ramdisks' fstab and the device tree
+state in the build records are then checked against `devices/classic/android-11/device` instead of the 12L tree
+`devices/classic/android/device` (`--device-tree android`, the default). Nothing else changes; without the option a
+release is what it was, and `release-info.txt` gets a `device_tree=` line only for the Android 11 tree.
+
+`--emmc-ramdisk` and `--emmc-vendor` (both or neither) add the files of the installation on the internal storage
+([docs/emmc-install.md](../../docs/emmc-install.md)), the three optional roles of
+[`installer/lib/release.py`](../../installer/lib/release.py), all of which `installer/bb2droid install --storage emmc`
+needs:
+
+| Role | Made from |
+|---|---|
+| `emmc-map` | `bb10/emmc-map/out/emmc-map` (`--input emmc-map=PATH`), checked against its `.sha256` and as an ARM program like the other BB10 programs |
+| `boot-emmc.bundle` | `bb10/loader/make-boot-bundle.sh` with the kernel, the preserved-memory and parked core addresses and the run id of `boot.bundle`, the eMMC boot configuration (`devices/classic/boot/development-emmc.json` for `dev`, `default-emmc.json` for `standard`, or `--emmc-boot-config`) and the eMMC ramdisk: `--emmc-ramdisk` passed through `android/ramdisk/mk-q20-ramdisk.py --emmc-init android/emmc-init/out/q20-emmc-init --emmc-map-slot`, with `--debug` for `dev` as the other ramdisk (`--input emmc-init=PATH` names another first step; it must equal its `.sha256`) |
+| `vendor-emmc.img` | `--emmc-vendor`; xz-compressed with `--xz` like the other images |
+
+`system.img` serves both storages. The eMMC images come from a second build of the same tree with
+`Q20_STORAGE=emmc`, which needs to make only `vendorimage ramdisk`; its `bb2droid-build.json` is `--emmc-build-record`,
+required for `standard` and checked for `dev` when given.
+
+```sh
+tools/release/assemble.py --flavour dev --version 0.1.0-dev1 --out <new folder> --device-tree android-11 \
+    --kernel kernel/msm8960/out/q20_android_defconfig \
+    --ramdisk <sd>/ramdisk.img --system <sd>/system.img --vendor <sd>/vendor.img --build-record <sd>/bb2droid-build.json \
+    --emmc-ramdisk <emmc>/ramdisk.img --emmc-vendor <emmc>/vendor.img --emmc-build-record <emmc>/bb2droid-build.json
+```
+
+Refused besides the checks above, for both flavours:
+
+- a device tree without `rootdir/etc/fstab.classic.emmc`; an eMMC ramdisk whose `/fstab.classic` is not that file;
+- an eMMC bundle that, read back like `boot.bundle` and under the same flavour rules (command line, debug ramdisk,
+  `q20_bt=on` with the Bluetooth HAL), does not carry the eMMC ramdisk made here: a gzip archive with the given
+  first step as `/init`, the build's init as `/init.android` and the eMMC fstab, followed by an uncompressed archive
+  that holds only the empty map slot `/emmc.map`; a bundle in which `installer/lib/emmc.py` `fill_slot()` finds no
+  single empty map slot inside the ramdisk segment; a command line whose last `q20_emmc=` word is not `rw` or whose
+  last `q20_sd=` word, if it has one, is not `off`;
+- a `system.img` or `vendor-emmc.img` that is not raw ext4 or not a whole number of MiB (the installer writes them as
+  files on the internal storage, and the first step of the ramdisk checks the ext4 superblock); a `vendor-emmc.img`
+  without the bytes of `fstab.classic.emmc` (the build copies it to `/vendor/etc/fstab.classic`), or a `vendor.img`
+  with them; a `vendor-emmc.img` whose flavour property names another flavour;
+- an eMMC build record that fails the checks of a build record, with `vendor-emmc.img` as its `vendor.img` and the
+  eMMC ramdisk as its `ramdisk.img`; that names a `system.img` other than the release's; that does not say
+  `Q20_STORAGE=emmc`;
+- a folder in which `installer/lib/release.py` does not find all three files (`has_emmc()`).
+
+`release-info.txt` gets `emmc_*` lines (boot configuration, command line, first step, ramdisk, `vendor-emmc.img`,
+Bluetooth switch, eMMC build record); a release without the eMMC options has none. Intermediates of the eMMC bundle
+are in the `emmc/` folder of the work folder. Host-tested with made-up inputs; no release made this way has been
+installed on a phone yet.
+
 ## Output
 
 The same inputs give the same bytes. Nothing comes from the clock; `SOURCE_DATE_EPOCH`, when set, is recorded and

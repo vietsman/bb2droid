@@ -9,6 +9,9 @@ one that has a line this installer does not write, nothing is removed. In order:
     hook      removed only when the manifest says the installer placed it and the file still has
               the recorded SHA-256, together with its start count; any other hook is left and named
               in the output
+    emmc      (fork) Android's image files on the internal storage, /var/bb2droid/emmc, are deleted
+              when the manifest has them, the copies of BB10's Wi-Fi, Bluetooth and GPU files in
+              firmware.img with them; BB10 gets the space back
     wifi-bt   the copies of BB10's Wi-Fi, Bluetooth and GPU files in the card's firmware area (MiB 1
               to 3, outside every partition) are overwritten with zeros, when the manifest says they
               were written and the card in the phone is a bb2droid card. Without the boot chooser
@@ -46,7 +49,9 @@ _NAMES = {
     'hook': 'an autostart hook (libslog2.so.1 in the stock app sys.smartcardnfcdriver) or its start count '
             '(/var/rootdata/bb2droid-autostart-hook.count)',
     'sticky': 'the sticky bit on /var/rootdata (it was set before the installation)',
+    'emmc': '/var/bb2droid (existed before the installation, or holds files the installer did not make)',
 }
+EMMC = ('phone/common.sh', 'phone/emmc.sh')
 
 
 def leftovers(phone):
@@ -88,7 +93,11 @@ class Uninstaller:
                 ui.say('Would remove: the autostart hook the installer placed.')
             elif hook.get('found') == 'file':
                 ui.say('Would leave: the autostart hook (not placed by this installer, changed, or --keep-hook).')
-            radio = (phone.must(STEP, 'fw-state').first('fw-manifest') or {}).get('state', 'none') != 'none'
+            emmc = (phone.must(STEP, 'emmc-state').first('emmc-manifest') or {}).get('state', 'none') != 'none'
+            if emmc:
+                ui.say('Would delete: Android\'s image files on the internal storage (/var/bb2droid/emmc), its user '
+                       'data with them.')
+            radio = not emmc and (phone.must(STEP, 'fw-state').first('fw-manifest') or {}).get('state', 'none') != 'none'
             if radio:
                 ui.say('Would clear: the copies of BB10\'s Wi-Fi, Bluetooth and GPU files in the card\'s firmware '
                        'area.')
@@ -105,6 +114,7 @@ class Uninstaller:
             phone.must(STEP, 'un-begin')
             self.outcome('begin', 'done', 'the chooser is turned off')
             self.hook()
+            self.emmc()
             self.radio()
             self.card()
             action = phone.must(STEP, 'un-sticky').first('sticky').get('action')
@@ -150,6 +160,27 @@ class Uninstaller:
                                              'docs/removal.md.' % _LEFT.get(why, why))
         else:
             self.outcome('hook', 'skip', 'no autostart hook to remove')
+
+    def emmc(self):
+        recorded = (self.phone.must(STEP, 'emmc-state').first('emmc-manifest') or {}).get('state', 'none')
+        if recorded == 'none':
+            return
+        phone = self.phone
+        phone.must(STEP, 'stage')
+        phone.upload('emmc.sh', phone.text(*EMMC))
+        phone.must(STEP, 'trust-stage', 'emmc.sh')
+        status, output = phone.run('sh %s/emmc.sh remove' % install.STAGE)
+        records = phone.answer(status, output)
+        if records.failure() is not None or status != 0:
+            raise StepFailed(records.failure() or 'phone-script', 'Deleting Android\'s image files on the internal '
+                                                                  'storage failed: %s. Run the command again.'
+                             % (records.failure() or 'no answer'))
+        # the Wi-Fi, Bluetooth and GPU copies were in firmware.img, deleted with the others
+        phone.must(STEP, 'fw-drop')
+        phone.must(STEP, 'emmc-drop')
+        phone.must(STEP, 'unstage')
+        self.outcome('emmc', 'done', 'Android\'s image files on the internal storage deleted; BB10 has the space '
+                                     'back')
 
     def radio(self):
         recorded = (self.phone.must(STEP, 'fw-state').first('fw-manifest') or {}).get('state', 'none')
@@ -248,9 +279,15 @@ def status(phone, log, ui, options):
                      hook.get('record'), 'present, not placed by this installer')}[hook.get('found')])
     sticky = phone.must(STEP, 'sticky-check').first('sticky')
     ui.say('/var/rootdata:     sticky bit %s' % sticky.get('state'))
+    emmc = (phone.must(STEP, 'emmc-state').first('emmc-manifest') or {}).get('state', 'none')
+    storage = (phone.must(STEP, 'storage-state').first('storage') or {}).get('storage', 'sd')
+    ui.say('Android storage:   %s' % {'written': 'internal storage, written by this installer',
+                                      'writing': 'internal storage, being written (interrupted)'}.get(
+                                          emmc, 'microSD card' if storage == 'sd' else 'internal storage, NO FILES'))
     radio = (phone.must(STEP, 'fw-state').first('fw-manifest') or {}).get('state', 'none')
-    ui.say('Wi-Fi/BT files:    %s' % {'written': 'copied to the card by this installer',
-                                      'writing': 'being copied to the card (interrupted)'}.get(radio, 'not copied'))
+    where = 'the internal storage' if emmc != 'none' else 'the card'
+    ui.say('Wi-Fi/BT files:    %s' % {'written': 'copied to %s by this installer' % where,
+                                      'writing': 'being copied to %s (interrupted)' % where}.get(radio, 'not copied'))
     lock = (phone.must(STEP, 'phone-lock').first('phone-lock') or {}).get('state', 'unknown')
     ui.say('phone lock:        %s' % {'locked': 'LOCKED (unlock the phone before `install`: its app installer waits '
                                                  'while it is locked)',

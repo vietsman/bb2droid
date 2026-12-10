@@ -11,8 +11,10 @@ payload hands to the Linux kernel after the handoff. There are two:
 |---|---|
 | `default.json` | The configuration the tools use unless told otherwise. No shell on the USB port |
 | `development.json` | The same with `androidboot.q20.usb=acm` added: Android offers a root shell on the USB port **without any authentication**. For a phone that is only used for development |
+| `default-emmc.json`, `development-emmc.json` | Fork: the same two for the installation on the internal storage ([docs/emmc-install.md](../../../docs/emmc-install.md)): `q20_sd=off q20_emmc=rw` in place of `q20_sd=rw q20_sd_dma=on`, so the kernel registers the eMMC behind its write fence and not the card. For a boot bundle whose ramdisk carries `android/emmc-init` and the map |
 
-The two files differ in that one switch and in nothing else. Both are written for the kernel
+The two files differ in that one switch and in nothing else (and the eMMC pair from them only in the
+storage switches). Both are written for the kernel
 built from `q20_android_defconfig` (`kernel/msm8960`): every switch in them is read by that
 kernel. The test configuration `q20_android_test_defconfig` reads them all too. Both are JSON and
 therefore carry no licence header; they are covered by the repository's Apache-2.0 licence.

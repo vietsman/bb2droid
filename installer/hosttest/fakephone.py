@@ -28,6 +28,8 @@ differs from the computer's:
              pattern, as on BB10
   pidin      `pidin info` with the BootTime of .fake/boot
   sh         the shell under test
+  mkdir      refuses a folder under /tmp: on BB10 /tmp is a link to /dev/shmem, which holds files but no folders
+             (seen on a phone)
   sleep      (fakebin/sleep, also bin/sleep) does not wait: it plays the stock installer service,
              answering job objects under pps/system/installer/upd/current. Like the real one it
              gives no result for a package_location longer than PATH_LIMIT characters, and none
@@ -48,6 +50,9 @@ import stat
 import sys
 
 MIB = 1 << 20
+# the image files of the internal storage (installer/phone/emmc.sh): large and mostly empty, so copied and hashed
+# sparse like the card
+EMMC_FILES = 'var/bb2droid/emmc'
 # the folder name of a stock app has dots after the package name
 STOCK_APP = 'apps/sys.smartcardnfcdriver.testDev_card.nfc.driver_fake0'
 # The programs of the computer a phone-side script may run: the ones BB10 has among those the scripts use.
@@ -156,6 +161,13 @@ for a in "$@"; do
 done
 if [ $rd$sk = 11 ]; then echo "fake dd: skip= on the card" >&2; exit 1; fi
 exec /bin/dd "$@" $extra
+''',
+    'mkdir': r'''#!/bin/sh
+@HOST@R='@ROOT@'
+for a in "$@"; do
+	case $a in "$R"/tmp/*) echo "mkdir: $a: No such file or directory" >&2; exit 1 ;; esac
+done
+exec /bin/mkdir "$@"
 ''',
     'sync': '#!/bin/sh\nexit 0\n',
     'date': r'''#!/bin/sh
@@ -393,7 +405,7 @@ def clone(source, target):
             old, new = os.path.join(folder, name), os.path.join(here, name)
             if os.path.islink(old):
                 os.symlink(os.readlink(old).replace(source, target), new)
-            elif relative == os.path.join('dev', 'emmc'):
+            elif relative in (os.path.join('dev', 'emmc'), EMMC_FILES):
                 sparse_copy(old, new)
             else:
                 shutil.copy2(old, new)
@@ -407,6 +419,8 @@ def clone(source, target):
                     data.write(content.replace(source.encode(), target.encode()))
     # manifests and trust lists hold absolute paths of the phone
     for folder, _dirs, files in os.walk(os.path.join(target, 'var')):
+        if os.path.relpath(folder, target) == EMMC_FILES:
+            continue
         for name in files:
             path = os.path.join(folder, name)
             with open(path, 'rb') as data:
@@ -448,6 +462,8 @@ def snapshot(root, card=True):
             if path.startswith('dev/emmc/'):
                 if card:
                     state[path] = ('card', mode, sparse_hash(full))
+            elif path.startswith(EMMC_FILES + '/'):
+                state[path] = ('emmc', mode, sparse_hash(full))
             elif path in _CONTENT_IGNORED:
                 state[path] = ('file', mode, 'not compared')
             else:

@@ -93,6 +93,14 @@ import sys
 # The boot bundle may be at most 12 MiB and the kernel takes about 3.9 MiB of it, which
 # leaves roughly 8.28 MiB for the ramdisk. Checked against 8 MiB to keep a margin.
 INITRD_LIMIT = 8 * 1024 * 1024
+# Fork, installation on the internal storage: with --emmc-map-slot the eMMC map travels in a second,
+# uncompressed newc archive after the gzip one (the kernel unpacks concatenated archives; an uncompressed
+# one must start at a multiple of 4 bytes, zero bytes before it are skipped). It holds one file, /emmc.map,
+# of MAP_SLOT_BYTES: this first line and zero bytes. The installer finds the line in the boot bundle, puts
+# the phone's verified map there, pads it with zero bytes to the same length (q20-emmc-init stops reading
+# at the first zero byte) and recomputes the bundle's checksums; nothing else of the bundle changes.
+MAP_SLOT_LINE = b'BB2DROID-EMMC-MAP-SLOT 1\n'
+MAP_SLOT_BYTES = 16384
 
 BASE_PROPS = [
     ('ro.adb.secure', '0'),
@@ -185,6 +193,12 @@ def main():
     ap.add_argument('--no-debug', action='store_true', help='the default; accepted for older command lines')
     ap.add_argument('--list', action='store_true', help='only print the contents of the input')
     ap.add_argument('--expect-fstab', help='/fstab.classic in the ramdisk must equal this file')
+    ap.add_argument('--emmc-init', help='(fork) installation on the internal storage: this executable becomes /init and the '
+                    "build's init /init.android (android/emmc-init)")
+    ap.add_argument('--emmc-map', help='(fork) with --emmc-init: the verified extent map of bb10/emmc-map, as /emmc.map')
+    ap.add_argument('--emmc-map-slot', action='store_true',
+                    help='(fork) with --emmc-init, for a release: an empty /emmc.map of %d bytes in an uncompressed '
+                         'archive of its own, which the installer fills with the phone\'s map' % MAP_SLOT_BYTES)
     a = ap.parse_args()
     if a.debug and a.no_debug:
         die('--debug and --no-debug contradict each other')
@@ -211,6 +225,25 @@ def main():
     for n in DEBUG_FILES:
         if n in names:
             die('the input already has /%s (a debug file); give the ramdisk.img the build made' % n)
+    if bool(a.emmc_init) != (bool(a.emmc_map) or a.emmc_map_slot) or (a.emmc_map and a.emmc_map_slot):
+        die('--emmc-init goes with one of --emmc-map and --emmc-map-slot')
+    if a.emmc_init:
+        # Fork: the first step of the ramdisk for the eMMC runs as /init and then runs the build's init.
+        if 'init.android' in names or 'emmc.map' in names:
+            die('the input already has /init.android or /emmc.map')
+        if b'/dev/block/dm-0' not in fstab:
+            die('/fstab.classic is not the eMMC fstab (build with Q20_STORAGE=emmc)')
+        exe = open(a.emmc_init, 'rb').read()
+        if exe[:4] != b'\x7fELF':
+            die('%s is not an executable' % a.emmc_init)
+        entries = [(('init.android',) + e[1:]) if e[0] == 'init' else e for e in entries]
+        entries.append(('init', 0o100750, 0, 0, 1, 0, 0, 0, exe))
+        if a.emmc_map:
+            text = open(a.emmc_map, 'rb').read()
+            if not text.startswith(b'BB2DROID-EMMC-MAP 1\n') or b'\ncrc32 ' not in text:
+                die('%s is not an extent map of bb10/emmc-map (only the lines between MAP BEGIN and MAP END)'
+                    % a.emmc_map)
+            entries.append(('emmc.map', 0o100640, 0, 0, 1, 0, 0, 0, text))
     props = []
     if a.debug:
         props = list(BASE_PROPS) + DIAG_PROPS
@@ -239,6 +272,14 @@ def main():
     back = read_cpio(gzip.decompress(out))
     if [(e[0], e[1], e[8]) for e in back] != [(e[0], e[1], e[8]) for e in entries]:
         die('round-trip check failed')
+    if a.emmc_map_slot:
+        out += b'\0' * (-len(out) % 4)
+        at = len(out)
+        slot = MAP_SLOT_LINE + bytes(MAP_SLOT_BYTES - len(MAP_SLOT_LINE))
+        out += write_cpio([('emmc.map', 0o100640, 0, 0, 1, 0, 0, 0, slot)])
+        tail = read_cpio(out[at:])
+        if [(e[0], e[8]) for e in tail] != [('emmc.map', slot)] or out.count(MAP_SLOT_LINE) != 1:
+            die('round-trip check of the map slot failed')
     if not a.debug and any(e[0] in DEBUG_FILES for e in back):
         die('internal error: a debug file in a plain ramdisk')
     if len(out) > INITRD_LIMIT:
@@ -255,6 +296,9 @@ def main():
         f.write('fstab.classic sha256 %s\n\n' % hashlib.sha256(fstab).hexdigest())
         for e in entries:
             f.write('%06o %5d %5d %8d /%s\n' % (e[1], e[2], e[3], len(e[8]), e[0]))
+        if a.emmc_map_slot:
+            f.write('%06o %5d %5d %8d /emmc.map (map slot, second archive, uncompressed)\n' % (0o100640, 0, 0,
+                                                                                            MAP_SLOT_BYTES))
         if props:
             f.write('\n/adb_debug.prop:\n' + ''.join('  %s=%s\n' % kv for kv in props))
     print('%s  %d bytes  sha256 %s' % (a.output, len(out), sha))
