@@ -109,6 +109,7 @@ host-tests)
     step "camera probe host test" sh tools/camera-probe/hosttest/run.sh
     step "modem probe host test" sh tools/modem-probe/hosttest/run.sh
     step "modem SIM tools host test" sh tools/modem-sim/hosttest/run.sh
+    step "IMS probe host test" sh tools/ims-probe/hosttest/run.sh
     step "boot picture host test" python3 artwork/boot-picture/host-draw-test.py
     step "sha256-file host test" sh bb10/boot-chooser/hosttest/sum-test.sh
     step "autostart hook failsafe host test" bb10/autostart-hook/hosttest/run.sh
@@ -116,6 +117,8 @@ host-tests)
     step "sensors HAL host test" devices/classic/android/device/sensors/hosttest/run.sh
     step "audio HAL configuration host test" sh devices/classic/android/device/audio/hosttest/run.sh
     step "camera HAL host test" sh devices/classic/android/device/camera/hosttest/run.sh
+    step "QMI RIL host test" sh devices/classic/android/device/modem/ril/hosttest/run.sh
+    step "modem agent settings checks host test" python3 -I devices/classic/android/device/modem/agent/hosttest/test_envcheck.py
     step "device performance properties host test" python3 -I devices/classic/android/device/perf/hosttest/test_perf_props.py
     step "WebView change host test" python3 -I devices/classic/android/device/webview/hosttest/test_patch_webview.py
     step "perf host test" python3 -I tools/perf/hosttest/test_perf.py

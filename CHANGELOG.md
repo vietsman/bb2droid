@@ -13,6 +13,53 @@ are in UTC.
 
 ### Added
 
+- Voice of circuit-switched calls through the audio DSP (`dev` only; on the phone a call has
+  audio): the test kernel builds the voice driver; with the boot word `q20_audio_voice=on` (in
+  `development.json`) the DSP's voice services take the commands of such a call, and only those,
+  through the card's two AFE ports, and the card gets PCM device 3 (`CS-Voice`). The CAF audio
+  HAL starts the voice of a call only when `ro.vendor.q20.audio.voice` is true (set for `dev`), has
+  an earpiece path, and asks for voice PCM periods the kernel accepts. The audio policy offers the
+  earpiece only in images with that property (`primary_audio_policy_configuration_voice.xml`);
+  without it the policy is the speaker and the built-in microphone, as before. `make-atags.py`, `check-image.py` and the `standard` flavour refuse the word or the
+  option where they do not belong.
+  - The call volume reaches the codec: the HAL sets the codec's digital gain of the earpiece (`RX1
+    Digital Volume`) or the speaker (`RX5 Digital Volume`), 64 to 84 (-20 to 0 dB), from
+    Android's call volume, also after a device change during a call. The DSP refuses the voice
+    volume command (it has no calibration data for it), so the call volume did not change before.
+- The RIL (`libq20-ril`, `dev`) gives Android incoming SMS whose TPDU comes without the SMSC
+  field. It looks for where the TPDU starts and puts an empty SMSC address (`00`) in front of
+  it. Before, Android read such a message from the wrong offset, found no text, refused it, and
+  the network sent it again.
+- Kernel, test configuration: three NAS reads on the QMI allow-list, get system selection
+  preference, get system information and get signal information (patch 0129; they change
+  nothing). The boot word `q20_modem_allow=mode` (patch 0130) lets a client set the mode
+  preference until the modem's next power cycle (GSM, UMTS and LTE bits only) and the operating
+  mode to low power or online. The modem keeps neither after its next start; every other
+  selection, band, roaming and operating mode setting stays refused.
+- `qmi-query`: the items `syssel`, `sysinfo` and `siginfo` (those NAS reads), and the commands
+  `mode lte|auto` and `radio lpm|online` (through the kernel's QMUX device they need
+  `q20_modem_allow=mode`; they change nothing that survives a modem restart) and `watch` (system
+  information every 200 ms, printed when it changes).
+- Kernel, test configuration, first pieces for IMS: `rmnet1` on DMUX channel 1 for a second
+  packet data call, started on `/dev/smdcntl1` (patch 0131). On the phone its uplink works, but
+  the modem sends that call's downlink on channel 0, so replies arrive on `rmnet0` and are
+  delivered by address; `rmnet0` must be up. The boot word `q20_modem_allow=ims` (patch 0132)
+  lets UIM authenticate through for the USIM and IMS AKA contexts only, with exactly one RAND
+  and one AUTN. The kernel now refuses every QMI request that repeats a TLV type (patch 0133):
+  the value checks of 0130 read only the first copy, so a second copy could have asked for a
+  permanent setting.
+- The P-CSCF the way stock BB10 gets it, without writing the modem's settings: with
+  `q20_modem_allow=ims` the test kernel (patch 0134) lets a client create a non-persistent 3GPP
+  profile (the modem drops it at its next start), and modify or delete only a profile the same
+  open file created, with the PDP type, APN, P-CSCF request via PCO and IM CN flag only.
+  `qmi-query data -I` uses it: it refuses when a stored profile already has the APN, creates and
+  sets up such a profile, starts the call with it, writes the P-CSCF addresses the network gives
+  (`PCSCF4`, `PCSCF6`, `PCSCF_FQDN`) to the settings file only, and deletes the profile at the
+  end. `ims-reg` takes those addresses first (`pcscf source=pco`), before the ISIM and DNS.
+- Telephony note (`android/README.md`): on BB10, set the mobile network APN to your carrier's
+  LTE APN (Settings > Network Connections > Mobile Network > APN) before starting Android. The
+  modem's LTE attach uses it; with an APN the network does not know, the network refuses LTE and
+  the phone stays on 3G.
 - Initial import of the project: the BB10-side loader, payload, boot chooser and boot chooser
   app; the MSM8960 kernel patch series with its build and check scripts; the LineageOS 19.1
   build environment, source patches and device tree for the BlackBerry Classic; the SD-card

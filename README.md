@@ -3,6 +3,14 @@
 
 # bb2droid
 
+> bb2droid is closer to a proof of concept than a finished product: it tries to run the newest
+> Android that devices based on BlackBerry 10 can carry. All of its code and documentation were
+> written with a large language model (LLM). Where you can, have an AI assistant read the
+> documentation and explain it to you rather than reading it on your own.
+>
+> Features for everyday use are still being added. Everyday use is the goal, but it is not
+> certain that it can be reached, so do not expect too much.
+
 bb2droid runs Android 12L (LineageOS 19.1, 32-bit ARM) natively on the BlackBerry Classic. The
 phone still boots BlackBerry 10 from its internal storage. A loader running under BB10 then stops
 QNX and hands the CPU to a Linux 3.4 kernel, and Android starts from a microSD card. This is called
@@ -56,7 +64,7 @@ microcode built in.
 | Lock screen | partly | PIN and password work. Swipe lock is not available in `dev` images; `standard` images keep the stock lock screen, not verified on a phone ([#45](https://github.com/meowingwhitey/bb2droid/issues/45)) |
 | Suspend | not working | The kernel is held awake. The power key turns the screen off only ([#23](https://github.com/meowingwhitey/bb2droid/issues/23)) |
 | Speaker, microphone, headset | not working | `dev` images carry an audio HAL for the speaker and the handset microphone (test kernel only); the speaker has played on a phone, the microphone has not run through the HAL yet; no headset ([#40](https://github.com/meowingwhitey/bb2droid/issues/40), [#41](https://github.com/meowingwhitey/bb2droid/issues/41), [#63](https://github.com/meowingwhitey/bb2droid/issues/63)) |
-| Calls, SMS, mobile data | not working | BB10 starts the modem and it keeps running after the handoff, but Linux does not talk to it. No telephony in the build. The test phone has no SIM card, so nothing of this has been tried ([#42](https://github.com/meowingwhitey/bb2droid/issues/42)) |
+| Calls, SMS, mobile data | partly | `dev` images built with telephony, with the test kernel only. On one phone with a SIM: registration on LTE and 3G, mobile data, calls out and in with audio through the earpiece, an SMS received and one sent. No VoLTE, no emergency calls, no airplane mode. On BB10, set your carrier's LTE APN first ([android/README.md](android/README.md)) ([#42](https://github.com/meowingwhitey/bb2droid/issues/42)) |
 | GPS | not working | Depends on the modem ([#42](https://github.com/meowingwhitey/bb2droid/issues/42)) |
 | Camera, flash | not working | `dev` images switch the torch from Quick Settings (test kernel only), not yet run on a phone; no camera ([#43](https://github.com/meowingwhitey/bb2droid/issues/43)) |
 | Notification LED | not working | ([#26](https://github.com/meowingwhitey/bb2droid/issues/26)) |
@@ -86,8 +94,9 @@ Read this before you do anything to a phone.
 - **Not reversible by this project:** rooting. Returning to an unrooted phone means reflashing
   stock firmware, which this project does not automate and has not tried. What bb2droid itself
   places on the phone can be removed again: [docs/removal.md](docs/removal.md).
-- **No calls.** While Android runs, the phone cannot make or receive calls, emergency calls
-  included.
+- **No emergency calls.** While Android runs, the phone cannot make emergency calls. Other calls,
+  SMS and mobile data work only in `dev` images built with telephony, with the test kernel, and
+  have been tried on one phone. Without such an image the phone cannot make or receive calls.
 
 ## Getting started
 
