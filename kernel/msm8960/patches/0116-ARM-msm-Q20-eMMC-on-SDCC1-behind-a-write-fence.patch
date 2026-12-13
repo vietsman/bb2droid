@@ -1,10 +1,10 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Lorenzo Giannoccaro <93546162+giannoccarol@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 13:46:55 +0100
-Subject: [PATCH 81/82] ARM: msm: Q20: eMMC on SDCC1 behind a write fence
+Subject: [PATCH] ARM: msm: Q20: eMMC on SDCC1 behind a write fence
 
 The eMMC holds BB10, the per-phone data and the modem firmware below
-the partition user0, BB10's data, where the fork puts Android's images
+the partition user0, BB10's data, where an installation on the internal storage puts Android's images
 as plain files.  Q20_EMMC, with q20_emmc=on or rw on the command line,
 registers SDCC1 (PIO, 8 bit) on the rails BB10 left on: L5 is read over
 SSBI and must be on, nothing is written to the PMIC, the pads are left
@@ -33,10 +33,10 @@ slot also reports write protection.
  create mode 100644 arch/arm/mach-msm/board-q20-emmc.c
 
 diff --git a/arch/arm/mach-msm/Kconfig b/arch/arm/mach-msm/Kconfig
-index b01209d2..04aeed53 100644
+index fb22e000..b83af008 100644
 --- a/arch/arm/mach-msm/Kconfig
 +++ b/arch/arm/mach-msm/Kconfig
-@@ -1174,6 +1174,25 @@ config Q20_TZ_WDT
+@@ -1175,6 +1175,25 @@ config Q20_TZ_WDT
  	  Nothing pets across a suspend: use it with Q20_STAY_AWAKE.
  	  Hidden while the q20_defconfig initramfs is built in, like Q20_USB.
  
@@ -63,7 +63,7 @@ index b01209d2..04aeed53 100644
  	bool "Q20: microSD on SDCC3, on the rails BB10 left on"
  	depends on INITRAMFS_SOURCE="" || INITRAMFS_SOURCE="/src/q20-initramfs-test/initramfs.list"
 diff --git a/arch/arm/mach-msm/Makefile b/arch/arm/mach-msm/Makefile
-index afd78b5f..f26bf388 100644
+index e7b1f4d4..dd90d8dc 100644
 --- a/arch/arm/mach-msm/Makefile
 +++ b/arch/arm/mach-msm/Makefile
 @@ -347,6 +347,7 @@ obj-$(CONFIG_Q20_WIFI) += board-q20-wifi.o
@@ -76,7 +76,7 @@ index afd78b5f..f26bf388 100644
  obj-$(CONFIG_Q20_CLK_MEASURE) += board-q20-clkmeas.o
 diff --git a/arch/arm/mach-msm/board-q20-emmc.c b/arch/arm/mach-msm/board-q20-emmc.c
 new file mode 100644
-index 00000000..89f56a36
+index 00000000..05985f1a
 --- /dev/null
 +++ b/arch/arm/mach-msm/board-q20-emmc.c
 @@ -0,0 +1,762 @@
@@ -84,8 +84,8 @@ index 00000000..89f56a36
 +/* Copyright The bb2droid Authors */
 +/*
 + * BlackBerry Classic (Q20): the eMMC on SDCC1, behind a write fence
-+ * (CONFIG_Q20_EMMC).  For the test configuration of the fork's installation
-+ * on the internal storage (docs/emmc-install.md of the repository).
++ * (CONFIG_Q20_EMMC).  For an installation of Android on the internal storage,
++ * in files of BB10's own data partition.
 + *
 + * The eMMC holds BB10 itself, the per-phone data (nvram0, cal_work0, an
 + * unnamed region with a protected copy of a per-phone record) and the modem

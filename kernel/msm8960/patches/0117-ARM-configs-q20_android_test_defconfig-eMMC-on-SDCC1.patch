@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Lorenzo Giannoccaro <93546162+giannoccarol@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 13:46:56 +0100
-Subject: [PATCH 82/82] ARM: configs: q20_android_test_defconfig: eMMC on SDCC1
+Subject: [PATCH] ARM: configs: q20_android_test_defconfig: eMMC on SDCC1
  behind the fence
 
 Q20_EMMC in the test configuration only.  It does nothing without q20_emmc=on or rw on the command line.
@@ -10,10 +10,10 @@ Q20_EMMC in the test configuration only.  It does nothing without q20_emmc=on or
  1 file changed, 1 insertion(+)
 
 diff --git a/arch/arm/configs/q20_android_test_defconfig b/arch/arm/configs/q20_android_test_defconfig
-index f42809ed..82bc7a9c 100644
+index 1a24249f..e1e476f4 100644
 --- a/arch/arm/configs/q20_android_test_defconfig
 +++ b/arch/arm/configs/q20_android_test_defconfig
-@@ -411,6 +411,7 @@ CONFIG_INITRAMFS_SOURCE="/src/q20-initramfs-test/initramfs.list"
+@@ -439,6 +439,7 @@ CONFIG_INITRAMFS_SOURCE="/src/q20-initramfs-test/initramfs.list"
  CONFIG_DEVMEM=y
  CONFIG_Q20_TZ_WDT=y
  CONFIG_Q20_SD=y

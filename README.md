@@ -3,6 +3,14 @@
 
 # bb2droid
 
+> bb2droid is closer to a proof of concept than a finished product: it tries to run the newest
+> Android that devices based on BlackBerry 10 can carry. All of its code and documentation were
+> written with a large language model (LLM). Where you can, have an AI assistant read the
+> documentation and explain it to you rather than reading it on your own.
+>
+> Features for everyday use are still being added. Everyday use is the goal, but it is not
+> certain that it can be reached, so do not expect too much.
+
 bb2droid runs Android 12L (LineageOS 19.1, 32-bit ARM) natively on the BlackBerry Classic. The
 phone still boots BlackBerry 10 from its internal storage. A loader running under BB10 then stops
 QNX and hands the CPU to a Linux 3.4 kernel, and Android starts from a microSD card. This is called
