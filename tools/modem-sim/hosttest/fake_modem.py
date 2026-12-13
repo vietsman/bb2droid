@@ -36,6 +36,9 @@ PHONE_LIKE = planted(5, 11)
 PLANTED = (IMEI_LIKE, ICCID_LIKE, PHONE_LIKE)
 CELL_ID = 0x0ABCDEF1            # nine decimal digits
 PCSCF6 = bytes([0x20, 0x01, 0x0D, 0xB8]) + bytes(11) + b'\x05'   # documentation prefix (RFC 3849)
+ADDR6 = bytes([0x20, 0x01, 0x0D, 0xB8, 0, 1]) + bytes(9) + b'\x11'
+GW6 = bytes([0x20, 0x01, 0x0D, 0xB8, 0, 1]) + bytes(9) + b'\x01'
+DNS6 = bytes([0x20, 0x01, 0x0D, 0xB8, 0, 2]) + bytes(9) + b'\x53'
 
 # (index = cid, name, xfer): xfer 1 stream, 2 packet.
 CHANNELS = [(0, 'DS', 1), (1, 'DIAG', 2), (3, 'DATA1', 1), (7, 'DATA5_CNTL', 2), (8, 'DATA6_CNTL', 2),
@@ -121,9 +124,21 @@ class Image:
 class Modem(threading.Thread):
     """Plays the modem's side of one channel until stop() is called."""
 
-    def __init__(self, image, channel='DATA5_CNTL', mode='normal', start_at=0):
+    def __init__(self, image, channel='DATA5_CNTL', mode='normal', start_at=0, ipv6='absent', family_error=0,
+                 refusal=(1, 2, 210)):
         super().__init__(daemon=True)
         self.image, self.mode = image, mode
+        # The IPv6 side of the port. 'absent': no IPv6 call, a start by an IPv6 client is refused
+        # (call failed, end reason 1, verbose internal 210). 'up': the network gave IPv6 too, an
+        # IPv6 client reads its settings at once. 'start': as 'up' once an IPv6 client started it.
+        self.ipv6 = ipv6
+        self.family_error = family_error  # set client IP family preference fails with this error
+        self.refusal = refusal   # call end reason, verbose type and reason of a refused IPv6 start
+        self.family = {}         # WDS client -> 4 or 6 (set client IP family preference)
+        self.client = 0          # the client of the request being answered
+        self.call6_up = ipv6 == 'up'
+        self.handle6 = 0
+        self.starts = []         # (client's family, TLV body) of each start network
         self.c = image.ch[channel]
         self.requests = []       # (svc, client, msg) in order
         self.mode_requests = []  # TLV bodies of NAS set system selection preference
@@ -218,9 +233,10 @@ class Modem(threading.Thread):
         if svc == 0:
             self.put(ctl_frame(0x01, txn, msg, self.ctl(msg, body)))
             return
-        if self.clients.get(svc) != client:
+        if (svc, client) not in self.held:
             self.put(svc_frame(svc, client, 0x02, txn, msg, result_fail(0x0022)))
             return
+        self.client = client
         self.put(svc_frame(svc, client, 0x02, txn, msg, self.service(svc, msg, body)))
 
     def ctl(self, msg, body):
@@ -240,12 +256,15 @@ class Modem(threading.Thread):
         if msg == 0x0027:                 # sync: every client released, BB10's call drops
             self.clients = {}
             self.held = set()
+            self.family = {}
             self.call_up = False
             return result_ok()
         if msg == 0x0023:
             svc, client = body[3], body[4]
             if (svc, client) in self.held:
                 self.held.discard((svc, client))
+                if svc == 1:
+                    self.family.pop(client, None)
                 if self.clients.get(svc) == client:
                     del self.clients[svc]
                 return result_ok()
@@ -351,13 +370,33 @@ class Modem(threading.Thread):
 
     def wds(self, msg, body):
         user, password = tlv(0x1B, PHONE_LIKE.encode()), tlv(0x1C, IMEI_LIKE.encode())
+        six = self.family.get(self.client, 4) == 6
         if msg == 0x0022:
-            return result_ok() + tlv(0x01, b'\x02' if self.call_up else b'\x01')
+            return result_ok() + tlv(0x01, b'\x02' if (self.call6_up if six else self.call_up) else b'\x01')
         if msg == 0x004D:
-            return result_ok() if body[:4] in (bytes([1, 1, 0, 4]), bytes([1, 1, 0, 6])) else result_fail(0x0011)
-        if msg == 0x0020:
-            if body[:3] != bytes([0x31, 1, 0]) or (body[3] != 1 and body[3] not in self.made):
+            if body[:4] not in (bytes([1, 1, 0, 4]), bytes([1, 1, 0, 6])):
                 return result_fail(0x0011)
+            if self.family_error:
+                return result_fail(self.family_error)
+            self.family[self.client] = body[3]
+            return result_ok()
+        if msg == 0x0020:
+            by_name = body[:1] == b'\x14' and body[3:3 + body[1]] == b'other.example'   # no stored profile has it
+            if not by_name and (body[:3] != bytes([0x31, 1, 0]) or (body[3] != 1 and body[3] not in self.made)):
+                return result_fail(0x0011)
+            self.starts.append((6 if six else 4, body))
+            wants = self.tlvs(body).get(0x19)
+            if six or wants == b'\x06':
+                if self.ipv6 == 'absent':
+                    return (result_fail(0x000E) + tlv(0x10, struct.pack('<H', self.refusal[0])) +
+                            tlv(0x11, struct.pack('<HH', *self.refusal[1:])))
+                if self.call6_up and self.handle6:
+                    return result_fail(0x001A)
+                self.call6_up, self.handle6 = True, 0x55667788
+                if not six:      # one client, family by TLV: the port's one call is the IPv6 one
+                    self.family[self.client] = 6
+                self.call_profile = body[3] if not by_name else 0
+                return result_ok() + tlv(0x01, struct.pack('<I', self.handle6))
             if self.call_up or self.mode == 'noeffect':
                 return result_fail(0x001A)     # no effect: a call is up (noeffect: the port says not)
             self.call_up, self.handle, self.call_profile = True, 0x11223344, body[3]
@@ -365,12 +404,24 @@ class Modem(threading.Thread):
         if msg in (0x0027, 0x0028, 0x0029):
             return self.profile_write(msg, body)
         if msg == 0x0021:
+            if self.handle6 and body[:7] == bytes([0x01, 4, 0]) + struct.pack('<I', self.handle6):
+                self.call6_up, self.handle6 = self.ipv6 == 'up', 0
+                return result_ok()
             if body[:7] != bytes([0x01, 4, 0]) + struct.pack('<I', self.handle):
                 return result_fail(0x0011)
             self.call_up = False
             return result_ok()
         if msg == 0x0044:
             return result_ok() + tlv(0x01, struct.pack('<BII', 2, 0x40, 0))
+        if msg == 0x002D and six:
+            if not self.call6_up:
+                return result_fail(0x000F)
+            if body[:3] != bytes([0x10, 4, 0]):
+                return result_fail(0x0011)
+            return (result_ok() + tlv(0x1F, bytes([0, self.call_profile or 2])) + tlv(0x14, b'internet.example') +
+                    tlv(0x25, ADDR6 + bytes([64])) + tlv(0x26, GW6 + bytes([64])) + tlv(0x27, DNS6) +
+                    tlv(0x29, struct.pack('<I', 1500)) + tlv(0x2B, b'\x06') +
+                    tlv(0x2E, bytes([2]) + PCSCF6 + PCSCF6[:15] + b'\x06'))
         if msg == 0x002D:
             if not self.call_up:
                 return result_fail(0x000F)
@@ -379,8 +430,8 @@ class Modem(threading.Thread):
             if self.call_profile in self.made:
                 return self.ims_runtime(self.made[self.call_profile])
             return (result_ok() + tlv(0x1F, bytes([0, 2])) + tlv(0x10, b'internet') + tlv(0x11, b'\x00') +
-                    tlv(0x14, b'internet.example') + tlv(0x15, struct.pack('<I', 0xD2DCA352)) +
-                    tlv(0x16, struct.pack('<I', 0xD2DCA353)) + tlv(0x1E, struct.pack('<I', 0x0A7B2D11)) +
+                    tlv(0x14, b'internet.example') + tlv(0x15, struct.pack('<I', 0xC0000252)) +
+                    tlv(0x16, struct.pack('<I', 0xC0000253)) + tlv(0x1E, struct.pack('<I', 0x0A7B2D11)) +
                     tlv(0x20, struct.pack('<I', 0x0A7B2D12)) + tlv(0x21, struct.pack('<I', 0xFFFFFFFC)) +
                     tlv(0x29, struct.pack('<I', 1500)) + tlv(0x2B, b'\x04') + user)
         if msg == 0x002A:

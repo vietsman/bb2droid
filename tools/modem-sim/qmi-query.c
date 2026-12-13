@@ -1736,12 +1736,13 @@ static const struct item ITEMS[] = {
 
 static u8 clients[256]; // client ID per service, 0 = none
 
-static int get_client(u8 svc)
+static u8 wds6;        // data without -f: a second WDS client, bound to IPv6, for the IPv6 side
+
+// A new client of a service (CTL get client ID).
+static int new_client(u8 svc, u8 *id)
 {
     struct answer a;
     u8 t[4] = { 0x01, 0x01, 0x00, svc };
-    if (clients[svc])
-        return RC_OK;
     int rc = ask(SVC_CTL, 0, CTL_GET_CLIENT_ID, t, sizeof(t), &a);
     if (rc)
         return rc;
@@ -1751,7 +1752,7 @@ static int get_client(u8 svc)
     const u8 *v = tlv_find(&a, 0x01, &l);
     if (!v || l < 2u || v[0] != svc || !v[1])
         return RC_QMI;
-    clients[svc] = v[1];
+    *id = v[1];
     o_begin("client");
     o_kv_s("service", svc_name(svc));
     o_kv_u("id", v[1]);
@@ -1759,21 +1760,28 @@ static int get_client(u8 svc)
     return RC_OK;
 }
 
+static int get_client(u8 svc) { return clients[svc] ? RC_OK : new_client(svc, &clients[svc]); }
+
+static void release_client(u8 svc, u8 *id)
+{
+    struct answer a;
+    u8 t[5] = { 0x01, 0x02, 0x00, svc, *id };
+    if (!*id)
+        return;
+    int rc = ask(SVC_CTL, 0, CTL_RELEASE_CLIENT_ID, t, sizeof(t), &a);
+    o_begin("release");
+    o_kv_s("service", svc_name(svc));
+    o_kv_u("id", *id);
+    o_kv_s("result", rc ? "no_answer" : qmi_result("release", &a) ? "failure" : "ok");
+    o_end();
+    *id = 0;
+}
+
 static void release_clients(void)
 {
-    for (u32 svc = 1; svc < 256u; svc++) {
-        if (!clients[svc])
-            continue;
-        struct answer a;
-        u8 t[5] = { 0x01, 0x02, 0x00, (u8)svc, clients[svc] };
-        int rc = ask(SVC_CTL, 0, CTL_RELEASE_CLIENT_ID, t, sizeof(t), &a);
-        o_begin("release");
-        o_kv_s("service", svc_name(svc));
-        o_kv_u("id", clients[svc]);
-        o_kv_s("result", rc ? "no_answer" : qmi_result("release", &a) ? "failure" : "ok");
-        o_end();
-        clients[svc] = 0;
-    }
+    release_client(SVC_WDS, &wds6);
+    for (u32 svc = 1; svc < 256u; svc++)
+        release_client((u8)svc, &clients[svc]);
 }
 
 // WDS profile list (3GPP), the settings of each profile and the default profile number.
@@ -2194,6 +2202,10 @@ static int env_pcscf; // data -I: the settings file carries the P-CSCF lines
 
 // The settings file: KEY=value lines with the real addresses, for the interface set-up and the
 // Android side. Written to <path>.tmp, then renamed. Never printed.
+// The longest -o path taken, without its end (env_allowed refuses a longer one, so that the two
+// names made from it, with ".tmp" and with ".stop", are never cut short).
+#define ENV_PATH_MAX 1023u
+
 static void write_env(const char *path, const char *state, const char *port, const char *iface,
                       const char *mode, const struct call *c)
 {
@@ -2253,7 +2265,7 @@ static void write_env(const char *path, const char *state, const char *port, con
     e_s("\nUPDATED=");
     e_u(now_ms() / 1000u);
     e_s("\n");
-    static char tmp[160];
+    static char tmp[ENV_PATH_MAX + 5u];
     u32 n = 0;
     for (const char *t = path; *t && n + 5u < sizeof(tmp); t++)
         tmp[n++] = *t;
@@ -2482,6 +2494,8 @@ static int apn_ok(const char *p)
 // definition, 0x8F of Qualcomm's). The network then gives the P-CSCF in the PCO of the call. The
 // modem drops the profile at its next start; the profile is deleted at the end of the run. Returns
 // its index, or -1 (a line printed; nothing left behind).
+static int ims_pdp_dual; // data -I -D: the IMS profile asks for IPv4v6 whatever the call's family
+
 static int ims_profile_create(const char *apn, u32 family)
 {
     struct answer a;
@@ -2511,7 +2525,7 @@ static int ims_profile_create(const char *apn, u32 family)
     t[n++] = 0x11; // PDP type: IPv4 (0), IPv6 (2), IPv4v6 (3)
     t[n++] = 1;
     t[n++] = 0;
-    t[n++] = family == 4u ? 0x00 : family == 6u ? 0x02 : 0x03;
+    t[n++] = ims_pdp_dual ? 0x03 : family == 4u ? 0x00 : family == 6u ? 0x02 : 0x03;
     t[n++] = 0x14; // APN name
     t[n++] = (u8)k;
     t[n++] = 0;
@@ -2531,7 +2545,7 @@ static int ims_profile_create(const char *apn, u32 family)
     o_begin("data ims_profile=");
     o_s(rc ? "modify_failed" : "set");
     o_kv_u("index", idx);
-    o_kv_s("pdp", family == 4u ? "ipv4" : family == 6u ? "ipv6" : "ipv4v6");
+    o_kv_s("pdp", ims_pdp_dual ? "ipv4v6" : family == 4u ? "ipv4" : family == 6u ? "ipv6" : "ipv4v6");
     o_kv_s("pcscf_by_pco", "yes");
     o_kv_s("imcn", "yes");
     o_end();
@@ -2546,10 +2560,100 @@ static int ims_profile_create(const char *apn, u32 family)
     return idx;
 }
 
-// Start the call with a 3GPP profile index, or with the APN name alone when profile < 0 (the
-// modem then takes the other settings from its defaults). 0 started (handle set), 1 already up
+// Names of the reasons a start network failure carries, as libqmi's qmi-enums-wds.h has them
+// (QmiWdsCallEndReason 1-11; QmiWdsVerboseCallEndReasonType; of the verbose reasons the
+// "internal" ones 201-211 and 228-231 and the "3gpp" ones listed, whose numbers are the 3GPP
+// TS 24.008 SM causes). Every name here was read in that file; a number that is not here,
+// or a reason of another type, prints as the number alone.
+struct label {
+    u16 v;
+    const char *name;
+};
+static const struct label END_REASONS[] = {
+    { 1, "generic_unspecified" },  { 2, "generic_client_end" },      { 3, "generic_no_service" },
+    { 4, "generic_fade" },         { 5, "generic_release_normal" },  { 6, "generic_access_attempt_in_progress" },
+    { 7, "generic_access_failure" }, { 8, "generic_redirection_or_handoff" }, { 9, "generic_close_in_progress" },
+    { 10, "generic_authentication_failed" }, { 11, "generic_internal_error" },
+};
+static const struct label VERBOSE_TYPES[] = {
+    { 1, "mip" }, { 2, "internal" }, { 3, "cm" }, { 6, "3gpp" }, { 7, "ppp" }, { 8, "ehrpd" }, { 9, "ipv6" },
+};
+static const struct label VERBOSE_INTERNAL[] = {
+    { 201, "error" },                    { 202, "call_ended" },
+    { 203, "unknown_internal_cause" },   { 204, "unknown_cause" },
+    { 205, "close_in_progress" },        { 206, "network_initiated_termination" },
+    { 207, "app_preempted" },            { 208, "pdn_ipv4_call_disallowed" },
+    { 209, "pdn_ipv4_call_throttled" },  { 210, "pdn_ipv6_call_disallowed" },
+    { 211, "pdn_ipv6_call_throttled" },  { 228, "max_v4_connections" },
+    { 229, "max_v6_connections" },       { 230, "apn_mismatch" },
+    { 231, "ip_version_mismatch" },
+};
+static const struct label VERBOSE_3GPP[] = {
+    { 8, "operator_determined_barring" }, { 25, "llc_sndcp_failure" },      { 26, "insufficient_resources" },
+    { 27, "unknown_apn" },                { 28, "unknown_pdp" },            { 29, "authentication_failed" },
+    { 30, "ggsn_reject" },                { 31, "activation_reject" },      { 32, "option_not_supported" },
+    { 33, "option_unsubscribed" },        { 34, "option_temporarily_out_of_order" },
+    { 35, "nsapi_already_used" },         { 36, "regular_deactivation" },   { 37, "qos_not_accepted" },
+    { 38, "network_failure" },            { 39, "reattach_required" },      { 40, "feature_not_supported" },
+    { 50, "ipv4_only_allowed" },          { 51, "ipv6_only_allowed" },      { 52, "single_address_bearer_only" },
+    { 54, "pdn_connection_does_not_exist" }, { 55, "multiple_connection_to_same_pdn_not_allowed" },
+};
+
+static void o_label(const char *k, const struct label *t, u32 n, u32 v)
+{
+    for (u32 i = 0; i < n; i++)
+        if (t[i].v == v)
+            o_kv_s(k, t[i].name);
+}
+
+// The reasons of a failed start network: numbers always, names where known.
+static void print_start_failure(const struct answer *a)
+{
+    u32 l;
+    const u8 *v;
+    if ((v = tlv_find(a, 0x10, &l)) != 0 && l >= 2u) {
+        o_kv_u("call_end_reason", le16(v));
+        o_label("call_end_reason_name", END_REASONS, COUNT(END_REASONS), le16(v));
+    }
+    if ((v = tlv_find(a, 0x11, &l)) != 0 && l >= 4u) {
+        u32 type = le16(v), reason = le16(v + 2);
+        o_kv_u("verbose_type", type);
+        o_label("verbose_type_name", VERBOSE_TYPES, COUNT(VERBOSE_TYPES), type);
+        o_kv_u("verbose_reason", reason);
+        if (type == 2u)
+            o_label("verbose_reason_name", VERBOSE_INTERNAL, COUNT(VERBOSE_INTERNAL), reason);
+        else if (type == 6u)
+            o_label("verbose_reason_name", VERBOSE_3GPP, COUNT(VERBOSE_3GPP), reason);
+    }
+}
+
+// WDS set client IP family preference on a WDS client. Always one line: the QMI result and error
+// code of the answer, or that none came.
+static int set_ip_family(u8 client, u32 family)
+{
+    struct answer a;
+    u8 t[4] = { 0x01, 0x01, 0x00, (u8)family };
+    u32 l = 0;
+    int rc = ask(SVC_WDS, client, DATA_WDS_SET_IP_FAMILY, t, sizeof(t), &a);
+    const u8 *v = rc ? 0 : tlv_find(&a, 0x02, &l);
+    int ok = v && l >= 4u && !le16(v);
+    o_begin("data");
+    o_kv_u("ip_family", family);
+    o_kv_u("client", client);
+    if (v && l >= 4u) {
+        o_kv_u("qmi_result", le16(v));
+        o_kv_u("qmi_error", le16(v + 2));
+    }
+    o_kv_s("result", rc ? "no_answer" : !v || l < 4u ? "missing" : ok ? "ok" : "failure");
+    o_end();
+    return rc ? rc : ok ? RC_OK : RC_QMI;
+}
+
+// Start the call on a WDS client with a 3GPP profile index, or with the APN name alone when
+// profile < 0 (the modem then takes the other settings from its defaults). The IP family
+// preference (TLV 0x19) goes in only when family is 4 or 6. 0 started (handle set), 1 already up
 // on this port (no effect), else rc.
-static int start_call(int profile, const char *apn, u32 family, u32 *handle)
+static int start_call(u8 client, int profile, const char *apn, u32 family, u32 *handle)
 {
     struct answer a;
     u8 t[4 + 3 + APN_MAX];
@@ -2575,7 +2679,7 @@ static int start_call(int profile, const char *apn, u32 family, u32 *handle)
         t[n++] = 0;
         t[n++] = (u8)family;
     }
-    int rc = ask(SVC_WDS, clients[SVC_WDS], DATA_WDS_START_NETWORK, t, n, &a);
+    int rc = ask(SVC_WDS, client, DATA_WDS_START_NETWORK, t, n, &a);
     if (rc)
         return rc;
     v = tlv_find(&a, 0x02, &l);
@@ -2586,12 +2690,7 @@ static int start_call(int profile, const char *apn, u32 family, u32 *handle)
     }
     if (qmi_result("start", &a)) {
         o_begin("data start=failed");
-        if ((v = tlv_find(&a, 0x10, &l)) != 0 && l >= 2u)
-            o_kv_u("call_end_reason", le16(v));
-        if ((v = tlv_find(&a, 0x11, &l)) != 0 && l >= 4u) {
-            o_kv_u("verbose_type", le16(v));
-            o_kv_u("verbose_reason", le16(v + 2));
-        }
+        print_start_failure(&a);
         o_end();
         return RC_QMI;
     }
@@ -2612,6 +2711,94 @@ static int read_call(struct call *c)
     show_settings("runtime", &a, 1);
     parse_call(&a, c);
     return RC_OK;
+}
+
+// One line per family of a call started without -f: whether the family has an address, and how
+// many P-CSCF addresses and names its runtime settings carry (counts only).
+static void print_family(u32 family, const struct call *c)
+{
+    o_begin("data");
+    o_kv_u("family", family);
+    o_kv_s("settings", "read");
+    o_kv_s("address", (family == 6u ? c->has6 : c->ipv4 != 0) ? "yes" : "no");
+    o_kv_u("pcscf4", c->npcscf4);
+    o_kv_u("pcscf6", c->npcscf6);
+    o_kv_u("pcscf_names", c->npcscf_names);
+    o_end();
+}
+
+static u32 handle6;  // the IPv6 side started by this run (-6), to stop it
+static int started6;
+
+// The IPv6 side of a call started without -f. The run's first WDS client keeps the modem's
+// default family (IPv4); a second WDS client is bound to IPv6 (set client IP family preference)
+// and asked for the runtime settings. A modem that has no IPv6 call on this port for that client
+// refuses the question: then, with -6 only, the client starts the network too (same profile or
+// APN, no family TLV) and is asked again for up to 10 s. What the IPv6 side gave (address,
+// gateway, DNS, P-CSCF list) is added to c for the settings file and the interface.
+static void read_ipv6_side(int profile, const char *apn, int start6, struct call *c)
+{
+    static struct call c6; // large: not on the stack
+    struct answer a;
+    u32 l, err = 0;
+    const u8 *v;
+    int rc;
+    print_family(4, c);
+    if (!wds6 && new_client(SVC_WDS, &wds6)) {
+        o_begin("data family=6 settings=none reason=no_second_client");
+        o_end();
+        return;
+    }
+    if (set_ip_family(wds6, 6)) { // unbound, the client would answer for IPv4 again
+        o_begin("data family=6 settings=none reason=ip_family_not_set");
+        o_end();
+        return;
+    }
+    for (u32 tries = 0;; tries++) {
+        rc = ask(SVC_WDS, wds6, WDS_GET_RUNTIME_SETTINGS, RUNTIME_MASK, sizeof(RUNTIME_MASK), &a);
+        v = rc ? 0 : tlv_find(&a, 0x02, &l);
+        if (rc || !v || l < 4u) {
+            o_begin("data family=6 settings=none reason=no_answer");
+            o_end();
+            return;
+        }
+        err = le16(v + 2);
+        if (!le16(v))
+            break;
+        if (start6 && !started6) {
+            int r = start_call(wds6, profile, apn, 0, &handle6);
+            o_begin("data family=6");
+            o_kv_s("start", r == 0 ? "ok" : r == 1 ? "no_effect" : "failed");
+            o_end();
+            if (r == 0) {
+                started6 = 1;
+                continue;
+            }
+        }
+        if (!started6 || tries >= 20u) {
+            o_begin("data family=6 settings=none");
+            o_kv_u("qmi_error", err);
+            o_end();
+            return;
+        }
+        sleep_ms(500);
+    }
+    show_settings("runtime6", &a, 1);
+    parse_call(&a, &c6);
+    print_family(6, &c6);
+    if (c6.has6) {
+        memcpy(c->ipv6, c6.ipv6, 16);
+        c->prefix6 = c6.prefix6;
+        c->has6 = 1;
+        memcpy(c->gw6, c6.gw6, 16);
+        c->has_gw6 = c6.has_gw6;
+        memcpy(c->dns6, c6.dns6, sizeof(c->dns6));
+        c->ndns6 = c6.ndns6;
+    }
+    if (c6.npcscf6 && !c->npcscf6) {
+        memcpy(c->pcscf6, c6.pcscf6, sizeof(c->pcscf6));
+        c->npcscf6 = c6.npcscf6;
+    }
 }
 
 // Link protocol the modem uses on this port: 1 802.3, 2 raw IP, 0 unknown; plus 0x10 when the
@@ -2635,6 +2822,7 @@ struct data_opts {
     int profile, sync, llp; // llp: -1 auto from the modem, 0 leave, 1 ethernet, 2 raw IP
     u32 family, hold_s, poll_s;
     int ims; // -I: the call on a non-persistent IMS profile made for this run
+    int start6; // -6: without -f, the second (IPv6) WDS client starts the network too
 };
 
 static int cmd_data(const struct data_opts *o)
@@ -2644,7 +2832,7 @@ static int cmd_data(const struct data_opts *o)
     int started = 0, rc, llp = o->llp, ims_profile = -1;
     u8 status = 0;
     const char *port, *word = 0;
-    static char stop[168];
+    static char stop[ENV_PATH_MAX + 6u];
     u32 n = 0;
     for (const char *t = o->env; *t && n + 6u < sizeof(stop); t++)
         stop[n++] = *t;
@@ -2706,12 +2894,10 @@ static int cmd_data(const struct data_opts *o)
         profile = ims_profile;
         env_pcscf = 1;
     }
-    if (o->family) {
-        struct answer a;
-        u8 t[4] = { 0x01, 0x01, 0x00, (u8)o->family };
-        if (!ask(SVC_WDS, clients[SVC_WDS], DATA_WDS_SET_IP_FAMILY, t, sizeof(t), &a))
-            qmi_result("ip_family", &a);
-    }
+    if (o->family)
+        set_ip_family(clients[SVC_WDS], o->family); // its line says how it went; the start follows either way
+    // Without -f, when the P-CSCF lines are wanted (-I, -K) or with -6: both families are read.
+    int both = !o->family && (env_pcscf || o->start6);
     if (profile < 0 && o->apn)
         profile = find_profile(o->apn, 0);
     if (profile < 0 && !o->apn) {
@@ -2755,6 +2941,8 @@ static int cmd_data(const struct data_opts *o)
                     last_poll = now; // settings not readable yet: try again at the next poll
                     goto drain;
                 }
+                if (st == 2 && both)
+                    read_ipv6_side(profile, o->apn, o->start6, &c);
                 if (st == 2) {
                     write_env(o->env, "up", port, o->iface, started ? "started" : "bound", &c);
                     if (o->iface)
@@ -2765,11 +2953,12 @@ static int cmd_data(const struct data_opts *o)
                     if (o->iface)
                         iface_set(o->iface, 0, 0, &c);
                     started = 0;
+                    started6 = 0;
                 }
                 status = st;
             }
             if (status != 2 && st != 0 && now >= next_try) {
-                int r = start_call(profile, o->apn, o->family, &handle);
+                int r = start_call(clients[SVC_WDS], profile, o->apn, o->family, &handle);
                 if (r == 0) {
                     started = 1;
                     last_poll = 0;
@@ -2794,6 +2983,14 @@ static int cmd_data(const struct data_opts *o)
             continue;
         }
         sleep_ms(100);
+    }
+    if (rc != RC_DESYNC && started6 && handle6) {
+        struct answer a;
+        u8 t[7] = { 0x01, 0x04, 0x00, (u8)handle6, (u8)(handle6 >> 8), (u8)(handle6 >> 16), (u8)(handle6 >> 24) };
+        int r = ask(SVC_WDS, wds6, DATA_WDS_STOP_NETWORK, t, sizeof(t), &a);
+        o_begin("data stop_call family=6");
+        o_kv_s("result", r ? "no_answer" : qmi_result("stop", &a) ? "failure" : "ok");
+        o_end();
     }
     if (rc != RC_DESYNC && started && handle) {
         struct answer a;
@@ -2949,7 +3146,7 @@ static int cmd_watch(const char *chname, u32 n, u32 interval_ms)
 
 static int usage(void)
 {
-    o_begin("usage channels | query [-c DATAn_CNTL | -d DEV] [-t ms] [ITEM...] | data [-c DATAn_CNTL | -d DEV] (-p N | -a APN [-I]) [-f 4|6] [-i IFACE] [-o ENV] [-l auto|keep|ip|ethernet] [-s] [-H s] [-P s] | mode [-c DATAn_CNTL | -d DEV] lte|auto | radio [-c DATAn_CNTL | -d DEV] lpm|online | watch [-c DATAn_CNTL | -d DEV] [-n N] [-i ms]");
+    o_begin("usage channels | query [-c DATAn_CNTL | -d DEV] [-t ms] [ITEM...] | data [-c DATAn_CNTL | -d DEV] (-p N | -a APN [-I [-D]]) [-K] [-f 4|6 | -6] [-i IFACE] [-o ENV] [-l auto|keep|ip|ethernet] [-s] [-H s] [-P s] | mode [-c DATAn_CNTL | -d DEV] lte|auto | radio [-c DATAn_CNTL | -d DEV] lpm|online | watch [-c DATAn_CNTL | -d DEV] [-n N] [-i ms]");
     o_end();
     return result(RC_USAGE, "usage");
 }
@@ -2993,9 +3190,13 @@ static int dev_allowed(const char *p)
 }
 
 // The settings file lives in /data/local/modem (root, its group the Android-side app's): a plain name
-// there, nothing else (host test: any absolute path).
+// there, nothing else (host test: any absolute path), and no longer than ENV_PATH_MAX.
 static int env_allowed(const char *p)
 {
+    u32 len = 0;
+    while (p[len])
+        if (++len > ENV_PATH_MAX)
+            return 0;
 #ifdef QMI_QUERY_HOST
     return p[0] == '/';
 #else
@@ -3015,7 +3216,7 @@ static int env_allowed(const char *p)
 
 static int parse_data(int argc, char **argv, int i)
 {
-    struct data_opts o = { "DATA5_CNTL", 0, 0, "/data/local/modem/qmi-data.env", -1, 0, -1, 0, 0, 10, 0 };
+    struct data_opts o = { "DATA5_CNTL", 0, 0, "/data/local/modem/qmi-data.env", -1, 0, -1, 0, 0, 10, 0, 0 };
     u32 v;
     for (; i < argc; i++) {
         const char *a = argv[i], *b = i + 1 < argc ? argv[i + 1] : 0;
@@ -3025,6 +3226,18 @@ static int parse_data(int argc, char **argv, int i)
         }
         if (str_eq(a, "-I")) {
             o.ims = 1;
+            continue;
+        }
+        if (str_eq(a, "-D")) {
+            ims_pdp_dual = 1; // with -I: profile PDP type IPv4v6, the call still uses -f
+            continue;
+        }
+        if (str_eq(a, "-6")) {
+            o.start6 = 1; // without -f: the IPv6 side is started too, on the second WDS client
+            continue;
+        }
+        if (str_eq(a, "-K")) {
+            env_pcscf = 1; // the P-CSCF lines also for a call on a stored profile
             continue;
         }
         if (!b)
@@ -3060,6 +3273,8 @@ static int parse_data(int argc, char **argv, int i)
     if (o.profile < 0 && !o.apn)
         return usage();
     if (o.ims && (o.profile >= 0 || !o.apn)) // -I makes its own profile for the APN of -a
+        return usage();
+    if (o.start6 && o.family) // -6 is for a call without a family preference
         return usage();
     return cmd_data(&o);
 }

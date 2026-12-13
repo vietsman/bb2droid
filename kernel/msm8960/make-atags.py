@@ -414,6 +414,7 @@ SWITCH_OPTIONS = {
     'q20_bl': (('Q20_INPUT',), ('off',)),
     'q20_kbl': (('Q20_INPUT',), ('off',)),
     'q20_kbl_secs': (('Q20_INPUT',), ()),
+    'q20_kbl_touch': (('Q20_INPUT',), ('off',)),
     'q20_gpu': (('Q20_GPU',), ('off',)),
     'q20_gpu_mhz': (('Q20_GPU',), ('128',)),
     'q20_rail_pmic': (('Q20_GPU', 'Q20_CLK_MEASURE'), ('off',)),

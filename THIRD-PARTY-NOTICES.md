@@ -241,6 +241,80 @@ was taken; the mapping was written for this file.
 
 They remain under their original licence.
 
+### A9. opencore-amr and vo-amrwbenc: AMR and AMR-WB speech codecs
+
+- **Purpose here:** `ims-call` and `imsd` of `tools/ims-probe` encode and decode the speech of
+  a call with them: the AMR encoder and decoder and the AMR-WB decoder of opencore-amr, the
+  AMR-WB encoder of vo-amrwbenc. The sources are in `tools/ims-probe/third_party/opencore-amr/`
+  and `tools/ims-probe/third_party/vo-amrwbenc/`; `tools/ims-probe/third_party/README.md` lists
+  which files of each archive were taken (C sources and headers, the licence and notice files;
+  no build scripts, no assembly, no test programs).
+- **Upstream:** <https://sourceforge.net/projects/opencore-amr/>: `opencore-amr-0.1.6.tar.gz`
+  (SHA-256 `483eb4061088e2b34b358e47540b5d495a96cd468e361050fae615b1809dc4a1`), PacketVideo's
+  OpenCORE codecs from the Android Open Source Project with wrappers by Martin Storsjo; and
+  `vo-amrwbenc-0.1.3.tar.gz` (SHA-256
+  `5652b391e0f0e296417b841b02987d3fd33e6c0af342c69542cbb016a71d9d4e`), VisualOn's encoder from
+  the Android Open Source Project with a wrapper by Martin Storsjo.
+- **Licence:** `Apache-2.0`, <https://www.apache.org/licenses/LICENSE-2.0>
+  ([`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt); the archives' own copies are kept as
+  `opencore-amr/LICENSE` and `vo-amrwbenc/COPYING`).
+- **Required notice** (file headers, kept in every file; the upstream notice files are kept
+  whole as `opencore-amr/opencore/NOTICE`, `vo-amrwbenc/NOTICE`, `vo-amrwbenc/amrwbenc/NOTICE`
+  and `vo-amrwbenc/common/NOTICE`):
+
+  > Copyright (C) 1998-2009 PacketVideo
+  >
+  > Licensed under the Apache License, Version 2.0 (the "License"); you may not use this
+  > file except in compliance with the License. You may obtain a copy of the License at
+  > http://www.apache.org/licenses/LICENSE-2.0
+
+  > Copyright (C) 1998-2010 PacketVideo
+
+  > Portions of this file are derived from the following 3GPP standard: 3GPP TS 26.073, ANSI-C
+  > code for the Adaptive Multi-Rate (AMR) speech codec. Available from http://www.3gpp.org
+  >
+  > (C) 2004, 3GPP Organizational Partners (ARIB, ATIS, CCSA, ETSI, TTA, TTC)
+  > Permission to distribute, modify and use this file under the standard license terms
+  > listed above has been obtained from the copyright holder.
+
+  > Portions of this file are derived from the following 3GPP standard: 3GPP TS 26.173, ANSI-C
+  > code for the Adaptive Multi-Rate - Wideband (AMR-WB) speech codec. Available from
+  > http://www.3gpp.org
+  >
+  > (C) 2007, 3GPP Organizational Partners (ARIB, ATIS, CCSA, ETSI, TTA, TTC)
+  > Permission to distribute, modify and use this file under the standard license terms
+  > listed above has been obtained from the copyright holder.
+
+  > Copyright (C) 2009 Martin Storsjo
+
+  > Copyright 2003-2010, VisualOn, Inc.
+
+  > Copyright (C) 2010 Martin Storsjo
+
+  > Additional Codecs
+  > These files are Copyright 2003-2010 VisualOn, but released under the Apache2 License.
+
+  Both archives also carry a `patent_disclaimer.txt`, kept beside the sources:
+
+  > THIS IS NOT A GRANT OF PATENT RIGHTS.
+  >
+  > Google makes no representation or warranty that the codecs for which source code is made
+  > available hereunder are unencumbered by third-party patents. Those intending to use this
+  > source code in hardware or software products are advised that implementations of these
+  > codecs, including in open source software or shareware, may require patent licenses from
+  > the relevant patent holders.
+
+- **Modified by bb2droid:** one file,
+  `opencore-amr/opencore/codecs_v2/audio/gsm_amr/amr_wb/dec/src/dec_gain2_amr_wb.cpp`: the loop
+  that moves the decoder's history of past gains down by one place moves all of its elements
+  (upstream's copied one, so a lost frame was decoded as silence). The change is marked in the
+  file as made by The bb2droid Authors. Every other file is byte-identical to the archive. The
+  `.cpp` files are compiled as C, as upstream's `--enable-compile-c` does.
+- **Where it ends up:** in this repository, and linked into the developer tools `ims-call` and
+  `imsd` when somebody builds them (`tools/ims-probe/build.sh`); not in images.
+
+They remain under their original licence.
+
 ---
 
 ## B. Patched by this repository

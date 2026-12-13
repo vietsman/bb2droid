@@ -200,10 +200,13 @@ class QueryTest(unittest.TestCase):
         rc, out = self.run_tool('query')
         self.assertEqual(rc, 3, out)
 
-    def run_data(self, mode, *args):
+    def run_data(self, mode, *args, hold='8', folder=None, **modem_kw):
         image = self.image()
-        env = os.path.join(self.dir, 'data.env')
-        modem = fake_modem.Modem(image, mode=mode)
+        env = os.path.join(folder or self.dir, 'data.env')
+        for leftover in (env, env + '.stop'):
+            if os.path.exists(leftover):
+                os.remove(leftover)
+        modem = fake_modem.Modem(image, mode=mode, **modem_kw)
         seen = []
 
         def watch():
@@ -221,12 +224,14 @@ class QueryTest(unittest.TestCase):
         watcher = threading.Thread(target=watch)
         watcher.start()
         try:
-            rc, out = self.run_tool('data', '-o', env, '-P', '1', '-H', '8', *args)
+            rc, out = self.run_tool('data', '-o', env, '-P', '1', '-H', hold, *args)
         finally:
             watcher.join()
             modem.stop()
         self.assertIsNone(modem.error)
         no_identifiers(self, out)
+        for part in ('2001', 'db8'):
+            self.assertNotIn(part, out)                          # addresses go to the file only
         with open(env) as f:
             final = f.read()
         return rc, out, modem, (seen[0] if seen else ''), final
@@ -244,10 +249,28 @@ class QueryTest(unittest.TestCase):
         self.assertNotIn(0x21, sent)
         for line in ('STATE=up', 'PORT=DATA5_CNTL', 'IFACE=rmnet0', 'MODE=bound', 'PROFILE=2', 'APN=internet.example',
                      'FAMILY=4', 'MTU=1500', 'IPV4=10.123.45.17', 'PREFIX4=30', 'GATEWAY4=10.123.45.18',
-                     'DNS4=210.220.163.82,210.220.163.83'):
+                     'DNS4=192.0.2.82,192.0.2.83'):
             self.assertIn(line + '\n', up)
         self.assertIn('STATE=down\n', final)
         self.assertIn('QMIQ release service=wds', out)
+
+    def test_data_long_settings_path(self):
+        # The names made from -o (with .tmp and .stop) are whole for a path of several hundred
+        # characters; a path longer than the program takes is refused before the modem is asked.
+        folder = self.dir
+        while len(folder) < 600:
+            folder = os.path.join(folder, 'd' * 100)
+        os.makedirs(folder)
+        rc, out, modem, up, final = self.run_data('normal', '-a', 'internet.example', '-i', 'rmnet0', folder=folder)
+        self.assertEqual(rc, 0, out)
+        self.assertIn('QMIQ data stop=file', out)
+        self.assertIn('STATE=up\n', up)
+        self.assertIn('STATE=down\n', final)
+        self.assertEqual(sorted(os.listdir(folder)), ['data.env', 'data.env.stop'])
+        for length, word in ((1023, 'device_open_failed'), (1024, 'usage')):
+            path = '/' + 'x' * (length - 1)
+            rc, out = self.run_tool('data', '-a', 'internet.example', '-o', path, '-d', os.path.join(self.dir, 'none'))
+            self.assertIn('QMIQ RESULT rc=%d %s' % (rc, word), out)
 
     def test_data_starts_and_stops_its_call(self):
         rc, out, modem, up, final = self.run_data('nocall', '-p', '1', '-f', '4')
@@ -301,11 +324,126 @@ class QueryTest(unittest.TestCase):
             for leftover in ('data.env', 'data.env.stop'):
                 if os.path.exists(os.path.join(self.dir, leftover)):
                     os.remove(os.path.join(self.dir, leftover))
-            rc, out, modem, up, final = self.run_data('nocall', '-I', '-a', 'ims', *args)
+            rc, out, modem, up, final = self.run_data('nocall', '-I', '-a', 'ims', *args, ipv6='start')
             self.assertEqual(rc, 0, out)
             self.assertEqual(modem.profile_bodies[1][1][5:9], bytes([0x11, 1, 0, pdp]))
             self.assertIn('QMIQ data ims_profile=set index=3 pdp=%s ' % word, out)
             self.assertEqual(modem.made, {})
+
+    # --- both families of a call started without -f; IPv6 calls ---------------------------------
+    START_BY_PROFILE_3 = bytes([0x31, 1, 0, 3])
+
+    def test_data_ims_dual_reads_both_families(self):
+        # -I -D without -f: the profile asks for IPv4v6, start network carries no family TLV, and
+        # after the call is up the runtime settings of both families are asked: IPv4 on the first
+        # WDS client, IPv6 on a second one bound to IPv6. Here the network gave no IPv6.
+        rc, out, modem, up, final = self.run_data('nocall', '-I', '-D', '-a', 'ims')
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(modem.profile_bodies[1][1][5:9], bytes([0x11, 1, 0, 3]))
+        self.assertEqual(modem.starts, [(4, self.START_BY_PROFILE_3)])        # no TLV 0x19
+        self.lines_in(out, 'QMIQ data ims_profile=set index=3 pdp=ipv4v6 pcscf_by_pco=yes imcn=yes',
+                      'QMIQ data family=4 settings=read address=yes pcscf4=2 pcscf6=1 pcscf_names=1',
+                      'QMIQ data family=6 settings=none qmi_error=15')
+        self.assertRegex(out, r'QMIQ data ip_family=6 client=\d+ qmi_result=0 qmi_error=0 result=ok\n')
+        self.assertEqual(len(re.findall(r'QMIQ data ip_family=', out)), 1)    # the first client is left as it is
+        self.assertEqual(len(re.findall(r'QMIQ release service=wds id=\d+ result=ok', out)), 2)
+        self.assertEqual(modem.held, set())
+        self.assertNotIn('IPV6=', up)
+        self.assertIn('IPV4=10.123.45.33\n', up)
+        self.assertFalse(modem.call_up)
+
+    def test_data_ims_dual_with_ipv6_from_the_network(self):
+        # The same when the port has an IPv6 side: its address, DNS and P-CSCF count are reported
+        # and its address goes to the settings file.
+        rc, out, modem, up, final = self.run_data('nocall', '-I', '-D', '-a', 'ims', ipv6='up')
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(modem.starts, [(4, self.START_BY_PROFILE_3)])
+        self.lines_in(out, 'QMIQ data family=4 settings=read address=yes pcscf4=2 pcscf6=1 pcscf_names=1',
+                      'QMIQ data family=6 settings=read address=yes pcscf4=0 pcscf6=2 pcscf_names=0')
+        self.assertRegex(out, r'QMIQ runtime6 profile=3 .*ip_family=6 ipv6=set ipv6_prefix=64 .*pcscf6=2\n')
+        for line in ('IPV4=10.123.45.33', 'IPV6=2001:db8:1:0:0:0:0:11', 'PREFIX6=64', 'GATEWAY6=2001:db8:1:0:0:0:0:1',
+                     'DNS6=2001:db8:2:0:0:0:0:53', 'PCSCF4=10.200.0.5,10.200.0.6', 'PCSCF6=2001:db8:0:0:0:0:0:5'):
+            self.assertIn(line + '\n', up)
+        self.assertNotIn('stop_call family=6', out)             # not started by this run: left alone
+
+    def test_data_dual_starts_the_ipv6_side(self):
+        # -6: when the IPv6 client has no call, it starts the network too (no family TLV: the
+        # client is bound to IPv6), reads the settings, and stops its call at the end.
+        rc, out, modem, up, final = self.run_data('nocall', '-I', '-D', '-6', '-a', 'ims', ipv6='start')
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(modem.starts, [(4, self.START_BY_PROFILE_3), (6, self.START_BY_PROFILE_3)])
+        self.lines_in(out, 'QMIQ data family=6 start=ok',
+                      'QMIQ data family=6 settings=read address=yes pcscf4=0 pcscf6=2 pcscf_names=0',
+                      'QMIQ data stop_call family=6 result=ok', 'QMIQ data stop_call result=ok',
+                      'QMIQ data ims_profile=deleted index=3 result=ok')
+        self.assertIn('IPV6=2001:db8:1:0:0:0:0:11\n', up)
+        self.assertFalse(modem.call_up or modem.call6_up)
+        self.assertEqual(modem.held, set())
+
+    def test_data_dual_ipv6_start_refused_is_named(self):
+        # The refusal of the IPv6 start: numbers always, names for the values libqmi names.
+        rc, out, modem, up, final = self.run_data('nocall', '-K', '-6', '-p', '1')
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(modem.starts, [(4, bytes([0x31, 1, 0, 1])), (6, bytes([0x31, 1, 0, 1]))])
+        self.lines_in(out, 'QMIQ data start=failed call_end_reason=1 call_end_reason_name=generic_unspecified '
+                           'verbose_type=2 verbose_type_name=internal verbose_reason=210 '
+                           'verbose_reason_name=pdn_ipv6_call_disallowed',
+                      'QMIQ data family=6 start=failed', 'QMIQ data family=6 settings=none qmi_error=15')
+        self.assertIn('STATE=up\n', up)                         # the IPv4 call stays
+        self.assertIn('PCSCF4=\n', up)                          # -K on a stored profile: the lines, empty here
+
+    def start_refused(self, *args, **modem_kw):
+        image = self.image()
+        env = os.path.join(self.dir, 'refused6.env')
+        modem = fake_modem.Modem(image, mode='nocall', **modem_kw)
+        modem.start()
+        try:
+            rc, out = self.run_tool('data', '-o', env, '-P', '1', '-H', '2', *args)
+        finally:
+            modem.stop()
+        self.assertIsNone(modem.error)
+        no_identifiers(self, out)
+        os.remove(env)
+        return rc, out, modem
+
+    def test_data_start_failure_names(self):
+        for refusal, tail in (((99, 6, 28), 'call_end_reason=99 verbose_type=6 verbose_type_name=3gpp verbose_reason=28 '
+                                            'verbose_reason_name=unknown_pdp'),
+                              ((3, 3, 2001), 'call_end_reason=3 call_end_reason_name=generic_no_service verbose_type=3 '
+                                             'verbose_type_name=cm verbose_reason=2001'),
+                              ((0, 5, 210), 'call_end_reason=0 verbose_type=5 verbose_reason=210'),
+                              ((1, 2, 250), 'call_end_reason=1 call_end_reason_name=generic_unspecified verbose_type=2 '
+                                            'verbose_type_name=internal verbose_reason=250')):
+            rc, out, modem = self.start_refused('-p', '1', '-f', '6', refusal=refusal)
+            self.assertEqual(rc, 0, out)
+            self.assertIn('QMIQ data start=failed %s\n' % tail, out)
+
+    def test_data_ip_family_result_always_printed(self):
+        rc, out, modem = self.start_refused('-p', '1', '-f', '6', family_error=71)
+        self.assertRegex(out, r'QMIQ data ip_family=6 client=\d+ qmi_result=1 qmi_error=71 result=failure\n')
+        self.assertEqual(modem.starts[0], (4, bytes([0x31, 1, 0, 1, 0x19, 1, 0, 6])))   # the start is still tried
+        rc, out, modem = self.start_refused('-p', '1', '-f', '4')
+        self.assertRegex(out, r'QMIQ data ip_family=4 client=\d+ qmi_result=0 qmi_error=0 result=ok\n')
+
+    def test_data_ipv6_on_a_stored_profile_and_on_an_apn_name(self):
+        # -f 6 with -p N, with -a of a stored profile, and with -a of an APN no profile has.
+        name = b'other.example'
+        for args, body, profile in ((['-p', '1'], bytes([0x31, 1, 0, 1]), 'use_profile=1'),
+                                    (['-a', 'internet.example'], bytes([0x31, 1, 0, 1]), 'use_profile=1'),
+                                    (['-a', 'other.example'], bytes([0x14, len(name), 0]) + name, 'use_apn=name_only')):
+            rc, out, modem, up, final = self.run_data('nocall', '-f', '6', '-i', 'rmnet0', *args, ipv6='start')
+            self.assertEqual(rc, 0, (args, out))
+            self.assertEqual(modem.starts, [(6, body + bytes([0x19, 1, 0, 6]))])
+            sent = [m for svc, _, m in modem.requests if svc == 1]
+            self.assertEqual(sent[0], 0x4D)
+            self.lines_in(out, 'QMIQ data ' + profile, 'QMIQ data start=ok', 'QMIQ data stop_call result=ok')
+            self.assertRegex(out, r'QMIQ runtime .*ip_family=6 ipv6=set ipv6_prefix=64 ')
+            for line in ('STATE=up', 'MODE=started', 'FAMILY=6', 'IPV6=2001:db8:1:0:0:0:0:11', 'PREFIX6=64',
+                         'DNS6=2001:db8:2:0:0:0:0:53'):
+                self.assertIn(line + '\n', up)
+            self.assertNotIn('IPV4=', up)
+            self.assertNotIn('family=4', out)                    # one family asked for: no second client
+            self.assertFalse(modem.call6_up)
 
     def ims_refused(self, mode, apn):
         image = self.image()
@@ -354,7 +492,8 @@ class QueryTest(unittest.TestCase):
                       'QMIQ data ims_profile=deleted result=ok', 'QMIQ RESULT rc=10 ims_profile_failed')
 
     def test_data_ims_usage(self):
-        for args in (['data', '-I', '-p', '1'], ['data', '-I'], ['data', '-p', '1', '-I'], ['query', '-I']):
+        for args in (['data', '-I', '-p', '1'], ['data', '-I'], ['data', '-p', '1', '-I'], ['query', '-I'],
+                     ['data', '-p', '1', '-6', '-f', '4'], ['data', '-p', '1', '-f', '46'], ['query', '-6']):
             rc, out = self.run_tool(*args)
             self.assertEqual(rc, 2, (args, out))
 

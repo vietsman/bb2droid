@@ -1525,6 +1525,9 @@ def check_callgraph(elf):
         # msm-pcm-q6.c (patch 0090): the playback copy that takes every frame and the pointer that counts what was played.
         row('OK' if 'q20_pcm_playback_copy' in elf.by_name else 'FAIL', 'playback copy of the speaker card',
             'q20_pcm_playback_copy present (every frame copied, buffer lengths kept, the pointer moved by what the DSP played)')
+        # msm-pcm-q6.c (patches 0138, 0139): the capture copy that fills every frame it is asked for.
+        row('OK' if 'q20_pcm_capture_copy' in elf.by_name else 'FAIL', 'capture copy of the speaker card',
+            'q20_pcm_capture_copy present (every frame filled, a DSP buffer given back only when read out, lengths kept within the buffer)')
         kick = [f for f, nm in start.items() if nm == 'q20_apr_kick']
         callers = sorted(start[f] for f, ts in edges.items() if any(x in ts for x in kick))
         row('OK' if callers and all(re.match(r'^(q20_apr_.*|apr_tal_write)$', c) for c in callers) else 'FAIL', 'IPC interrupt to the DSP',

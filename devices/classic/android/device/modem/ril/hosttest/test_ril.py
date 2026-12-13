@@ -502,7 +502,7 @@ class RilTest(unittest.TestCase):
         self.assertIn('e=0', self.resp(out, 'set_preferred_network'))
         self.assertIn('e=0', self.resp(out, 'initial_attach_apn'))
         expect = ('status=0 retry=-1 cid=1 active=2 type=IP ifname=rmnet0 addresses=10.123.45.17/30 '
-                  'dnses=210.220.163.82 210.220.163.83 gateways=10.123.45.18 mtu=1500')
+                  'dnses=192.0.2.82 192.0.2.83 gateways=10.123.45.18 mtu=1500')
         self.assertIn(expect, self.resp(out, 'setup_data_call'))
         self.assertIn(expect, self.resp(out, 'data_call_list'))
         self.assertIn(expect, self.resp(out, 'setup_data_call_again'))

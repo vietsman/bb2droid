@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH] usb: gadget: android: FunctionFS closed callback under the
+ device mutex
+
+Without "ffs" in the function list the closed callback cleared
+config->opened and config->data and called functionfs_unbind() without
+the device mutex.  A function list that has "ffs" again can be enabled
+at that moment: android_enable() and ffs_function_bind_config() run
+under the mutex and read config->opened and config->data.
+
+The ready callback now keeps the device it bound to in the function's
+configuration, and the closed callback takes that device's mutex when
+the function list no longer gives one.  The closed callback is only
+called after a ready callback that succeeded, so the kept pointer is
+set; the path without a mutex stays for a NULL pointer only.  Codeaurora's
+later android.c keeps the device in the same way.
+
+Not compiled and not run on a phone.
+---
+ drivers/usb/gadget/android.c | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/gadget/android.c b/drivers/usb/gadget/android.c
+index a7283fc..1406574 100644
+--- a/drivers/usb/gadget/android.c
++++ b/drivers/usb/gadget/android.c
+@@ -377,6 +377,7 @@ struct functionfs_config {
+ 	bool opened;
+ 	bool enabled;
+ 	struct ffs_data *data;
++	struct android_dev *dev;
+ };
+ 
+ static int ffs_function_init(struct android_usb_function *f,
+@@ -506,6 +507,8 @@ static int functionfs_ready_callback(struct ffs_data *ffs)
+ 
+ 	config->data = ffs;
+ 	config->opened = true;
++	/* Kept for the closed callback: the list may lose "ffs" before it. */
++	config->dev = dev;
+ 
+ 	if (config->enabled)
+ 		android_enable(dev);
+@@ -524,14 +527,21 @@ static void functionfs_closed_callback(struct ffs_data *ffs)
+ 	 * dev is NULL when the function list was rewritten without "ffs"
+ 	 * before adbd closed its endpoints.  The gadget was disabled for
+ 	 * that rewrite (functions_store needs it), which also cleared
+-	 * config->enabled, so there is nothing to disable here.
++	 * config->enabled, so there is nothing to disable here.  The
++	 * fields below and the unbind still need the mutex of the device
++	 * the ready callback bound to: a new list with "ffs" may be
++	 * enabled while this runs.
+ 	 */
++	if (!dev)
++		dev = config->dev;
++
+ 	if (dev)
+ 		mutex_lock(&dev->mutex);
+ 
+ 	if (config->enabled && dev)
+ 		android_disable(dev);
+ 
++	config->dev = NULL;
+ 	config->opened = false;
+ 	config->data = NULL;
+ 

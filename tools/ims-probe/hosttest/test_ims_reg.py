@@ -42,8 +42,9 @@ def secrets():
     """Values that must never be printed: identities, addresses, card and challenge values."""
     out = [fake_ims.IMSI, fake_ims.MSIN, fake_ims.PHONE, fake_ims.IMPI, fake_ims.IMPU_ISIM, fake_ims.IMPU_TEMP,
            fake_ims.DOMAIN, 'mnc001', '3gppnetwork', fake_ims.LOOPBACK, '192.0.2', fake_ims.OPAQUE, 'example.net',
-           'pcscf1', 'nowhere',
-           fake_ims.ISIM_AID.hex(), fake_ims.USIM_AID.hex()]
+           'pcscf1', 'nowhere', 'other.example', 'node7', fake_ims.LOOPBACK6_LONG, '::1',
+           fake_ims.ISIM_AID.hex(), fake_ims.USIM_AID.hex(),
+           fake_ims.pani_value(), 'utran', 'e-utran', fake_ims.MCC + fake_ims.MNC]
     for t in (SET1, SET2):
         for key in ('rand', 'f2', 'f3', 'f4'):
             out += [t[key].hex(), base64.b64encode(t[key]).decode()[:12]]
@@ -100,7 +101,7 @@ class RegTest(unittest.TestCase):
         cmd = [TOOL, '-d', 'unix:' + self.uim, '-e', self.env]
         if host:
             cmd += ['--dns-port', str(self.dns.port), '--xfrm-log', self.xlog, '--rtnl-log', self.rlog,
-                    '--sip-port', str(self.pcscf.port)]
+                    '-P', str(self.pcscf.port)]
         return cmd + list(args)
 
     def check_output(self, rc, out, err):
@@ -252,6 +253,7 @@ class RegTest(unittest.TestCase):
                               r'provisional=0\n')
         self.assertRegex(out, r'IMSR answer stage=protected status=200 word=ok ms=\d+ retransmits=0 provisional=0\n')
         self.assertNotIn('IMSR headers', out)
+        self.assertNotIn('IMSR pani', out)          # without -N: no NAS message, no header, no line
 
     def test_usim_only(self):
         out = self.register('-u', usim_identity=True)
@@ -359,6 +361,104 @@ class RegTest(unittest.TestCase):
         self.assertEqual([(s, t) for s, t, _ in self.pcscf.seen],
                          [('initial', 'udp'), ('initial', 'tcp'), ('protected', 'tcp'), ('deregister', 'tcp')])
 
+    # --- the TCP connection closed by the other side ------------------------------------------------
+    def check_reconnected(self, out, reason=None):
+        # The de-REGISTER arrives on a second connection to the protected server port, from the
+        # protected client port (the P-CSCF checks the source port of every protected request).
+        self.assertEqual(self.pcscf.accepted.count('protected'), 2, out)
+        self.assertEqual([(s, t) for s, t, _ in self.pcscf.seen][-2:], [('protected', 'tcp'), ('deregister', 'tcp')])
+        self.assertEqual(self.pcscf.seen[-1][2], self.pcscf.seen[-2][2])
+        # The reason depends on when the close is seen: before the write, at it or after it.
+        reason = reason or re.search(r'reason=(closed_by_peer|send_failed|receive_failed) ', out).group(1)
+        self.lines_in(out, 'IMSR reconnect stage=deregister reason=%s outcome=connected' % reason,
+                      'IMSR deregister outcome=ok', 'IMSR RESULT rc=0 registered')
+        self.assertRegex(out, r'IMSR answer stage=deregister status=200 word=ok ms=\d+ retransmits=0 provisional=0\n')
+        self.assertRegex(out, r'IMSR counts .* registered=yes deregistered=yes kept=no\n')
+        self.check_xfrm(SET1)
+        self.check_policy()
+
+    def test_tcp_closed_by_peer_after_200(self):
+        # What a P-CSCF did on the phone: the 200 to the protected REGISTER (TCP by the size rule),
+        # then the connection closed. The de-REGISTER must still be delivered.
+        out = self.register(pcscf={'tcp_close': 'after-200'})
+        self.assertRegex(out, r'IMSR send stage=protected transport=tcp tcp_because=size protected=yes ')
+        self.check_reconnected(out)
+
+    def test_tcp_closed_by_peer_after_200_all_tcp(self):
+        out = self.register('-T', 'tcp', pcscf={'tcp_close': 'after-200'})
+        self.assertEqual(self.pcscf.accepted, ['unprotected', 'protected', 'protected'])
+        self.check_reconnected(out)
+
+    def test_tcp_closed_by_peer_on_the_deregister(self):
+        # The connection is still open when the de-REGISTER is written and closed before an answer:
+        # the same request goes again on a new connection.
+        out = self.register(pcscf={'tcp_close': 'on-deregister'})
+        self.assertEqual(self.pcscf.dropped, 1)
+        self.assertRegex(out, r'IMSR reconnect stage=deregister reason=(closed_by_peer|receive_failed) '
+                              r'outcome=connected\n')
+        m = re.search(r'reason=(\w+) outcome=connected', out)
+        self.check_reconnected(out, m.group(1))
+        self.assertEqual(len(re.findall(r'IMSR send stage=deregister ', out)), 1)
+
+    def test_tcp_reconnect_refused_says_why(self):
+        # No new connection is taken: the answer line names the step and the errno.
+        out = self.register(pcscf={'tcp_close': 'gone'})
+        self.assertEqual(self.stages(), ['initial', 'protected'])
+        self.lines_in(out, 'IMSR deregister outcome=no_answer', 'IMSR RESULT rc=0 registered')
+        self.assertRegex(out, r'IMSR reconnect stage=deregister reason=(closed_by_peer|send_failed) outcome=failed\n')
+        self.assertRegex(out, r'IMSR answer stage=deregister status=send_failed step=connect error=ECONNREFUSED '
+                              r'ms=\d+ retransmits=0 provisional=0\n')
+        self.assertRegex(out, r'IMSR counts .* registered=yes deregistered=no kept=no\n')
+        self.check_xfrm(SET1)
+
+    def test_tcp_connection_kept_when_open(self):
+        out = self.register('-T', 'tcp')
+        self.assertEqual(self.pcscf.accepted, ['unprotected', 'protected'])
+        self.assertNotIn('IMSR reconnect', out)
+
+    # --- -P: the SIP port of a P-CSCF that comes without one ----------------------------------------
+    # command() gives every run -P with the P-CSCF's port, so the tests of the PCO's address and
+    # name, of EF_P-CSCF and of the A answer (port=<that port> in their pcscf line) cover -P too.
+    def test_sip_port_option_for_an_address_without_a_port(self):
+        # -p with an address only takes the port of -P (command() gives -P the P-CSCF's port).
+        self.start()
+        try:
+            rc, out = self.run_tool('-p', fake_ims.LOOPBACK)
+        finally:
+            self.stop()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.pcscf.errors, [])
+        self.lines_in(out, 'IMSR pcscf source=option found_by=option transport=udp port=%d' % self.pcscf.port)
+
+    def test_sip_port_option_loses_to_a_port_in_p(self):
+        # The last -P counts (here a port nothing listens on); the port of -p is used all the same,
+        # whichever comes first.
+        for args in (['-P', '9', '-p', '%s:%d' % (fake_ims.LOOPBACK, 0)], ['-p', '%s:%d' % (fake_ims.LOOPBACK, 0), '-P', '9']):
+            self.start()
+            try:
+                args = [a.replace(':0', ':%d' % self.pcscf.port) for a in args]
+                rc, out = self.run_tool(*args)
+            finally:
+                self.stop()
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(self.pcscf.errors, [])
+            self.lines_in(out, 'IMSR pcscf source=option found_by=option transport=udp port=%d' % self.pcscf.port)
+
+    def test_sip_port_default_is_5060(self):
+        # No -P: port 5060, where nothing answers on the loopback address (the run is cut short).
+        self.start()
+        try:
+            cmd = [a for a in self.command('-t', '5', '-p', fake_ims.LOOPBACK)]
+            at = cmd.index('-P')
+            del cmd[at:at + 2]
+            p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        finally:
+            self.stop()
+        out = p.stdout.decode('ascii')
+        self.check_output(p.returncode, out, p.stderr)
+        self.lines_in(out, 'IMSR pcscf source=option found_by=option transport=udp port=5060')
+        self.assertEqual(self.pcscf.requests, [])
+
     def test_provisional_answers(self):
         out = self.register(pcscf={'mode': 'provisional'})
         self.assertRegex(out, r'IMSR answer stage=initial status=401 word=unauthorized ms=\d+ retransmits=0 provisional=1\n')
@@ -445,6 +545,261 @@ class RegTest(unittest.TestCase):
                            'content-length',
                       'IMSR headers stage=protected names=via,from,to,call-id,cseq,contact,p-associated-uri,path,other,'
                       'authentication-info,content-length')
+
+    def test_verbose_values_of_a_refusal(self):
+        # -v on a 403: the status line and one line per header field. Values that say why print;
+        # values that could name the subscriber or a network node are hidden or print as '#'.
+        refusal = ['Warning: 399 node7.%s "ICSCF(EXAMPLE REFUSAL)", 399 192.0.2.7 "second"' % fake_ims.DOMAIN,
+                   'Reason: SIP;cause=403;text="Example refusal for %s"' % fake_ims.PHONE,
+                   'Server: ExampleCore/7 (build 12)',
+                   'Retry-After: 120 (maintenance)',
+                   'P-Associated-URI: <%s>' % fake_ims.IMPU_ISIM,
+                   'Path: <sip:node7.%s;lr>' % fake_ims.DOMAIN,
+                   'P-Charging-Vector: icid-value=abc%s' % fake_ims.PHONE,
+                   'Error-Info: <sip:help@other.example>',
+                   'WWW-Authenticate: Digest realm="%s",nonce="bm9uY2U=",algorithm=AKAv1-MD5,qop="auth,auth-int",'
+                   'stale=FALSE' % fake_ims.DOMAIN,
+                   'Security-Server: ipsec-3gpp;q=0.1;alg=hmac-sha-1-96;ealg=aes-cbc;spi-c=1234;port-c=5062, tls;q=0.2',
+                   'X/Odd: value']
+        out = self.register('-v', pcscf={'mode': 'forbidden-initial', 'refusal': refusal}, rc=7)
+        self.assertEqual(self.stages(), ['initial'])
+        got = [line for line in out.splitlines() if line.startswith(('IMSR status', 'IMSR header '))]
+        want = ['IMSR status stage=initial code=403 reason=Forbidden (Example Refusal)',
+                'IMSR header stage=initial name=via value=hidden bytes=%d',
+                'IMSR header stage=initial name=from value=hidden bytes=%d',
+                'IMSR header stage=initial name=to value=hidden bytes=%d',
+                'IMSR header stage=initial name=call-id value=hidden bytes=32',
+                'IMSR header stage=initial name=cseq value=1 REGISTER',
+                'IMSR header stage=initial name=warning value=399 # "ICSCF(EXAMPLE REFUSAL)", 399 # "second"',
+                'IMSR header stage=initial name=reason value=SIP;cause=403;text="Example refusal for #"',
+                'IMSR header stage=initial name=server value=ExampleCore/7 (build 12)',
+                'IMSR header stage=initial name=retry-after value=120 (maintenance)',
+                'IMSR header stage=initial name=p-associated-uri value=hidden bytes=%d',
+                'IMSR header stage=initial name=path value=hidden bytes=%d',
+                'IMSR header stage=initial name=p-charging-vector value=hidden bytes=%d',
+                'IMSR header stage=initial name=error-info value=hidden bytes=%d',
+                'IMSR header stage=initial name=www-authenticate scheme=Digest algorithm=AKAv1-MD5 qop=auth,auth-int '
+                'stale=FALSE bytes=%d',
+                'IMSR header stage=initial name=security-server mechanisms=ipsec-3gpp/hmac-sha-1-96/aes-cbc,tls bytes=%d',
+                'IMSR header stage=initial name=other value=hidden bytes=5',
+                'IMSR header stage=initial name=content-length value=0']
+        self.assertEqual(len(got), len(want), out)
+        for g, w in zip(got, want):
+            self.assertRegex(g, '^' + re.escape(w).replace('%d', r'\d+') + '$')
+        self.lines_in(out, 'IMSR headers stage=initial names=via,from,to,call-id,cseq,warning,reason,server,retry-after,'
+                           'p-associated-uri,path,p-charging-vector,error-info,www-authenticate,security-server,other,'
+                           'content-length', 'IMSR RESULT rc=7 rejected')
+        self.assertEqual([u for u in self.card.uim if u[0] == 0x34], [])      # no challenge was run on the card
+
+    def test_verbose_words_that_print_as_a_mark(self):
+        # Each word of a shown value that could hold an identifier prints as '#'.
+        refusal = ['Warning: 399 a.b "x" 1.2.3.4 2001:db8::5 user@host 1234567 123456 v1.2 end. '
+                   + 'w' * 65 + ' caf\u00e9']
+        out = self.register('-v', pcscf={'mode': 'forbidden-initial', 'refusal': refusal}, rc=7)
+        self.lines_in(out, 'IMSR header stage=initial name=warning value=399 # "x" # # # # 123456 # end. # #')
+
+    def test_user_agent_option(self):
+        out = self.register('-A', 'Example-UA/1.0 (test build)', pcscf={'agent': 'Example-UA/1.0 (test build)'})
+        self.assertEqual(self.stages(), ['initial', 'protected', 'deregister'])
+        self.assertNotIn('Example-UA', out)
+
+    def test_no_user_agent_by_default(self):
+        self.register()
+        self.assertTrue(all(r.get('user-agent') == [] for r in self.pcscf.requests))
+        self.assertEqual(len(self.pcscf.requests), 3)
+
+    def test_domain_option(self):
+        # -D: the Request-URI, the realm and uri of the Authorization and the domain of From and To
+        # (the fake checks each against its home and IMPU); the user part and the IMPI stay.
+        domain = 'ims.other.example'
+        impu = fake_ims.IMPU_ISIM.split('@')[0] + '@' + domain
+        self.start(pcscf={'home': domain})
+        self.pcscf.impu = impu
+        try:
+            rc, out = self.run_tool('-D', domain, '-p', '%s:%d' % (fake_ims.LOOPBACK, self.pcscf.port))
+        finally:
+            self.stop()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.pcscf.errors, [], out)
+        self.assertEqual(self.stages(), ['initial', 'protected', 'deregister'])
+        self.lines_in(out, 'IMSR domain home_domain=from_option impu=rewritten', 'IMSR RESULT rc=0 registered')
+        first = self.pcscf.requests[0]
+        self.assertEqual(first.first, 'REGISTER sip:%s SIP/2.0' % domain)
+        self.assertEqual(first.one('to'), '<%s>' % impu)
+        auth = fake_ims.params(first.one('authorization')[7:])
+        self.assertEqual((auth['username'], auth['realm'], auth['uri']), (fake_ims.IMPI, domain, 'sip:' + domain))
+
+    def test_domain_option_asks_dns_for_that_domain(self):
+        self.start(pcscf={'home': 'ims.other.example'})
+        self.pcscf.impu = fake_ims.IMPU_ISIM.split('@')[0] + '@ims.other.example'
+        try:
+            rc, out = self.run_tool('-D', 'ims.other.example', '-t', '5')
+        finally:
+            self.stop()
+        # The fake DNS knows only the card's domain: the option's domain is asked first and gives
+        # nothing, then the default domain from the IMSI gives the P-CSCF.
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.dns.queries[0], ('ims.other.example', 35))
+        self.assertIn('IMSR pcscf source=default_domain ', out)
+        self.assertEqual(self.pcscf.errors, [], out)
+
+    # --- IPv6 ---------------------------------------------------------------------------------------
+    V6_ENV = ['IPV6=' + fake_ims.LOOPBACK6_LONG, 'PREFIX6=64']
+
+    def check_policy6(self):
+        ds = fake_ims.rtnl_read(self.rlog)
+        self.assertEqual([d['type'] for d in ds], ['newentry', 'newrule', 'delrule', 'delentry'])
+        table = struct.pack('<I', 9050)
+        for d in ds:
+            if d['type'].endswith('entry'):
+                self.assertEqual(d['hdr'], bytes([10, 0, 0, 0, 0, 4, 253, 1, 0, 0, 0, 0]))
+                self.assertEqual(d['attrs'], {15: table, 4: struct.pack('<I', 7)})
+            else:
+                self.assertEqual(d['hdr'], bytes([10, 0, 128, 0, 0, 0, 0, 1, 0, 0, 0, 0]))
+                self.assertEqual(d['attrs'], {2: socket.inet_pton(socket.AF_INET6, fake_ims.LOOPBACK6), 6: table, 15: table})
+
+    def test_ipv6_pcscf_from_pco_stops_after_the_challenge(self):
+        # -6: the PCO's IPv6 P-CSCF from the call's IPv6 address, over UDP; Via and Contact carry
+        # the address in brackets (the fake checks both); the rule and table entry are IPv6; after
+        # the 401 the run stops: nothing is run on the card, no SA is made.
+        self.write_env(dns=False, pco=self.V6_ENV + ['PCSCF4=192.0.2.7', 'PCSCF6=bad,::1,2001:db8::5', 'PCSCF_FQDN='])
+        out = self.register('-6', '-T', 'udp', pcscf={'v6': True}, rc=13)
+        self.assertEqual([(s, t) for s, t, _ in self.pcscf.seen], [('initial', 'udp')])
+        req = self.pcscf.requests[0]
+        self.assertRegex(req.one('via'), r'^SIP/2\.0/UDP \[0:0:0:0:0:0:0:1\]:\d+;branch=')
+        self.assertRegex(req.one('contact'), r'^<sip:[^@>]+@\[0:0:0:0:0:0:0:1\]:\d+>;')
+        self.assertEqual(len(req.one('security-client').split(',')), 4)
+        self.lines_in(out, 'IMSR ipv6 register_over=ipv6 address=yes pcscf6=2 after_401=stops_no_sas_over_ipv6',
+                      'IMSR pco pcscf4=1 pcscf6=2 fqdn=0 ipv6=used',
+                      'IMSR pcscf source=pco entry=ipv6 found_by=direct transport=udp port=%d' % self.pcscf.port,
+                      'IMSR policy outcome=ok family=ipv6 pref=9050 table=9050',
+                      'IMSR ipv6 after_401=stopped reason=sas_over_ipv6_not_implemented',
+                      'IMSR RESULT rc=13 unsupported')
+        self.assertRegex(out, r'IMSR answer stage=initial status=401 word=unauthorized ')
+        self.assertRegex(out, r'IMSR secagree server_offers=1 chosen=ipsec-3gpp ')
+        self.assertEqual([u for u in self.card.uim if u[0] == 0x34], [])
+        self.assertEqual(fake_ims.xfrm_read(self.xlog), [])
+        self.assertEqual(self.dns.queries, [])
+        self.check_policy6()
+
+    def test_ipv6_pcscf_option_over_tcp_refused(self):
+        # -p [IPV6]:PORT, over TCP, a 403 read back with -v.
+        self.write_env(dns=False, pco=self.V6_ENV)
+        self.start(pcscf={'v6': True, 'mode': 'forbidden-initial', 'refusal': ['Warning: 399 node7.example "why"']})
+        try:
+            rc, out = self.run_tool('-v', '-T', 'tcp', '-p', '[%s]:%d' % (fake_ims.LOOPBACK6, self.pcscf.port))
+        finally:
+            self.stop()
+        self.assertEqual(rc, 7, out)
+        self.assertEqual(self.pcscf.errors, [], out)
+        self.assertEqual([(s, t) for s, t, _ in self.pcscf.seen], [('initial', 'tcp')])
+        req = self.pcscf.requests[0]
+        self.assertRegex(req.one('via'), r'^SIP/2\.0/TCP \[0:0:0:0:0:0:0:1\];branch=')
+        self.assertRegex(req.one('contact'), r'^<sip:[^@>]+@\[0:0:0:0:0:0:0:1\]:\d+;transport=tcp>;')
+        self.lines_in(out, 'IMSR pcscf source=option entry=ipv6 found_by=option transport=tcp port=%d' % self.pcscf.port,
+                      'IMSR header stage=initial name=warning value=399 # "why"', 'IMSR RESULT rc=7 rejected')
+        self.check_policy6()
+
+    def test_ipv6_registered_without_challenge(self):
+        # A bare IPv6 address for -p needs the default port, so the bracket form is used; a 200
+        # without a challenge is followed by the de-REGISTER, also over IPv6.
+        self.write_env(dns=False, pco=self.V6_ENV)
+        self.start(pcscf={'v6': True, 'mode': 'no-challenge'})
+        try:
+            rc, out = self.run_tool('-p', '[0:0:0:0:0:0:0:1]:%d' % self.pcscf.port)
+        finally:
+            self.stop()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.pcscf.errors, [], out)
+        self.assertEqual(self.stages(), ['initial', 'deregister-unprotected'])
+        self.check_policy6()
+
+    def test_ipv6_needs_address_and_pcscf(self):
+        for pco, args, word in ((['PCSCF6=::1'], ['-6'], 'no_ipv6_address_in_the_settings_file'),
+                                (self.V6_ENV + ['PCSCF6='], ['-6'], 'no_ipv6_pcscf_in_the_settings_file'),
+                                (['PCSCF4=192.0.2.7'], ['-p', '[::1]:5060'], 'no_ipv6_address_in_the_settings_file')):
+            self.write_env(pco=pco)
+            self.start()
+            try:
+                rc, out = self.run_tool(*args)
+            finally:
+                self.stop()
+            self.assertEqual(rc, 3, out)
+            self.assertIn(' stopped=%s\n' % word, out)
+            self.assertEqual(self.pcscf.seen, [])                # no falling back to IPv4
+            self.assertEqual(fake_ims.rtnl_read(self.rlog), [])
+
+    def test_ipv6_cleanup_only(self):
+        p = subprocess.run([TOOL, '-C', '-6', '--rtnl-log', self.rlog], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=10)
+        self.assertEqual(p.returncode, 0, p.stdout)
+        ds = fake_ims.rtnl_read(self.rlog)
+        self.assertEqual([(d['type'], d['hdr'][0], d['hdr'][2]) for d in ds], [('delrule', 10, 0), ('delentry', 10, 0)])
+
+    # --- P-Access-Network-Info (-N) -----------------------------------------------------------------
+    def check_pani_hidden(self, out, value, *parts):
+        """Neither the header value nor its parts in the output or in any file the run wrote."""
+        for v in (value, value.split('=')[1]) + parts:
+            self.assertNotIn(v, out)
+            self.assertNotIn(v.lower(), out.lower())
+        for name in os.listdir(self.dir):
+            with open(os.path.join(self.dir, name), 'rb') as f:
+                data = f.read()
+            for v in (value, value.split('=')[1]):
+                self.assertNotIn(v.encode(), data, name)
+                self.assertNotIn(v.encode().hex().encode(), data, name)
+
+    def nas_requests(self):
+        """(service, message) of the CTL and NAS requests of the run, in order."""
+        return [(svc, msg) for svc, _, msg in self.card.requests if svc in (0, 3)]
+
+    def test_pani_header(self):
+        tac, cell = 0x1a2b, 0x0123456
+        want = fake_ims.pani_value(tac=tac, cell=cell)
+        self.assertEqual(want, '3GPP-E-UTRAN-FDD; utran-cell-id-3gpp=' + fake_ims.MCC + fake_ims.MNC + '1a2b' + '0123456')
+        out = self.register('-N', card={'lte': fake_ims.lte_info(tac=tac, cell=cell)}, pcscf={'pani': want})
+        self.assertEqual(self.stages(), ['initial', 'protected', 'deregister'])      # each checked for the value
+        self.assertEqual(self.nas_requests(), [(0, 0x22), (0, 0x22), (3, 0x4D), (0, 0x23), (0, 0x23)])
+        self.assertEqual(self.uim_messages()[6:11], [0x21, 0x22, 0x4D, 0x23, 0x34])  # after the identity, before AKA
+        self.assertEqual(self.card.held, set())
+        self.lines_in(out, 'IMSR pani sent=yes reason=ok', 'IMSR RESULT rc=0 registered')
+        self.assertLess(out.index('IMSR pani '), out.index('IMSR send stage=initial'))
+        self.assertNotIn('IMSR nas', out)
+        self.check_xfrm(SET1)
+        self.check_pani_hidden(out, want, '1a2b', '0123456', str(cell))
+
+    def test_pani_three_digit_mnc(self):
+        tac, cell, mnc = 0x0042, 0x00000ab, '012'
+        want = fake_ims.pani_value(mnc=mnc, tac=tac, cell=cell)
+        self.assertEqual(want, '3GPP-E-UTRAN-FDD; utran-cell-id-3gpp=' + fake_ims.MCC + mnc + '0042' + '00000ab')
+        out = self.register('-N', card={'lte': fake_ims.lte_info(mnc=mnc, tac=tac, cell=cell)}, pcscf={'pani': want})
+        self.assertEqual(self.stages(), ['initial', 'protected', 'deregister'])
+        self.lines_in(out, 'IMSR pani sent=yes reason=ok', 'IMSR RESULT rc=0 registered')
+        self.check_pani_hidden(out, want, fake_ims.MCC + mnc, '00000ab')
+
+    def test_pani_field_invalid(self):
+        # A valid flag at 0, or a cell ID wider than 28 bits: no header, the run goes on.
+        for kw in ({'cell_valid': 0}, {'network_valid': 0}, {'tac_valid': 0}, {'cell': 0x10000000}):
+            with self.subTest(**kw):
+                out = self.register('-N', card={'lte': fake_ims.lte_info(**kw)})
+                self.assertEqual(self.stages(), ['initial', 'protected', 'deregister'])
+                self.assertEqual(self.nas_requests(), [(0, 0x22), (0, 0x22), (3, 0x4D), (0, 0x23), (0, 0x23)])
+                self.assertEqual(self.card.held, set())
+                self.lines_in(out, 'IMSR pani sent=no reason=field_invalid', 'IMSR RESULT rc=0 registered')
+                self.check_pani_hidden(out, fake_ims.pani_value(), '1a2b', '0123456')
+
+    def test_pani_no_lte_info(self):
+        # No TLV 0x19, or one shorter than 29 bytes.
+        for lte in (None, fake_ims.lte_info()[:28]):
+            with self.subTest(lte=lte):
+                out = self.register('-N', card={'lte': lte})
+                self.assertEqual(self.card.held, set())
+                self.lines_in(out, 'IMSR pani sent=no reason=no_lte_info', 'IMSR RESULT rc=0 registered')
+
+    def test_pani_no_nas_client(self):
+        out = self.register('-N', card={'lte': fake_ims.lte_info(), 'nas_client': False})
+        self.assertEqual(self.nas_requests(), [(0, 0x22), (0, 0x22), (0, 0x23)])   # no get system info, no release
+        self.lines_in(out, 'IMSR pani sent=no reason=no_nas_client', 'IMSR RESULT rc=0 registered')
 
     # --- where the P-CSCF comes from --------------------------------------------------------------
     def test_pcscf_from_pco_first(self):
@@ -610,7 +965,11 @@ class RegTest(unittest.TestCase):
         bad = [[], ['-t', '4'], ['-t', '601'], ['-x', '59'], ['-T', 'sctp'], ['-i', 'rmnet/1'], ['-i', ''],
                ['-p', '300.1.1.1'], ['-p', '10.0.0.1:0'], ['-p', '10.0.0.1:70000'], ['-e', 'relative.env'],
                ['-d', '/dev/smdcntl2'], ['-m', 'imei'], ['--xfrm-fail', '0'], ['-k', 'extra'], ['-t'],
-               ['--rtnl-fail', '0'], ['--sip-port', '0'], ['--rtnl-log', 'relative']]
+               ['--rtnl-fail', '0'], ['-P', '0'], ['-P', '65536'], ['-P', 'sip'], ['-P'], ['--rtnl-log', 'relative'], ['-N', 'extra'],
+               ['-p', '[::1'], ['-p', '[::1]:0'], ['-p', '[::1]x'], ['-p', '1::2::3'], ['-p', '1:2:3:4:5:6:7:8:9'],
+               ['-p', '1:2:3:4:5:6:7'], ['-p', '::'], ['-p', '12345::1'], ['-p', '::g'], ['-6', '-p', '10.0.0.1'],
+               ['-A', ''], ['-A', 'a\r\nVia: x'], ['-A', 'x' * 129], ['-A', ' lead'], ['-D', 'bad_domain'],
+               ['-D', '-v'], ['-D', 'a@b'], ['-D', 'x' * 254], ['-D']]
         for args in bad:
             p = subprocess.run([TOOL] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
             out = p.stdout.decode()
@@ -619,16 +978,21 @@ class RegTest(unittest.TestCase):
 
     # --- rules of the source -----------------------------------------------------------------
     def test_source_rules(self):
-        with open(os.path.join(TOP, 'ims-reg.c')) as f:
-            src = f.read()
+        src = ''
+        for name in ('ims-common.h', 'ims-reg.c', 'ims-call.c'):       # the programs and what they share
+            with open(os.path.join(TOP, name)) as f:
+                src += f.read()
         body = re.sub(r'//[^\n]*', '', src)
         allow = re.search(r'ALLOW\[\] = \{(.*?)\};', body, re.S).group(1)
         self.assertEqual(re.findall(r'\{ (SVC_\w+), (\w+) \}', allow),
                          [('SVC_CTL', 'CTL_GET_CLIENT_ID'), ('SVC_CTL', 'CTL_RELEASE_CLIENT_ID'),
                           ('SVC_UIM', 'UIM_GET_CARD_STATUS'), ('SVC_UIM', 'UIM_READ_TRANSPARENT'),
-                          ('SVC_UIM', 'UIM_READ_RECORD'), ('SVC_UIM', 'UIM_AUTHENTICATE')])
-        self.assertEqual(re.findall(r'#define (?:CTL|UIM)_[A-Z_]+ (0x\w+)', body),
-                         ['0x0022', '0x0023', '0x0020', '0x0021', '0x002F', '0x0034'])
+                          ('SVC_UIM', 'UIM_READ_RECORD'), ('SVC_UIM', 'UIM_AUTHENTICATE'),
+                          ('SVC_NAS', 'NAS_GET_SYS_INFO')])
+        self.assertEqual(re.findall(r'#define (?:CTL|UIM|NAS)_[A-Z_]+ (0x\w+)', body),
+                         ['0x0022', '0x0023', '0x0020', '0x0021', '0x002F', '0x0034', '0x004D'])
+        self.assertEqual(re.findall(r'#define SVC_\w+ (0x\w+)', body), ['0x00', '0x03', '0x0B'])
+        self.assertIn('return nas_sends && tl == 0;', body)                  # NAS only with -N, no TLVs
         self.assertEqual(len(re.findall(r'\bq_send\(', body)), 2)            # definition, q_ask
         self.assertEqual(len(re.findall(r'\bwrite\(q_fd', body)), 1)         # only q_send writes to the device
         self.assertEqual(len(re.findall(r'\bnl_talk\(\)', body)), 4)      # the four XFRM request builders
@@ -638,7 +1002,7 @@ class RegTest(unittest.TestCase):
         self.assertIsNone(re.search(r'\b(?:printf|fprintf|sprintf|snprintf|puts|perror)\(', body))
         for name in os.listdir(TOP) + ['hosttest/' + n for n in os.listdir(HERE)]:
             path = os.path.join(TOP, name)
-            if not os.path.isfile(path) or not name.endswith(('.c', '.py', '.sh', '.md')):
+            if not os.path.isfile(path) or not name.endswith(('.c', '.h', '.py', '.sh', '.md')):
                 continue
             with open(path, encoding='utf-8') as f:
                 text = f.read()

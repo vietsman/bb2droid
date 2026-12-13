@@ -7,11 +7,13 @@ a P-CSCF/S-CSCF, all on loopback. Never copied to a phone.
   client IDs, an unrelated indication before every answer) with the UIM messages ims-reg uses:
   card status (a USIM and, unless told otherwise, an ISIM), read transparent, read record and
   authenticate. Authenticate runs Milenage with the keys of TS 35.208 test set 1, checks MAC-A
-  and the sequence number, and answers RES, CK and IK, or AUTS, or SW 9862.
+  and the sequence number, and answers RES, CK and IK, or AUTS, or SW 9862. For -N also a NAS
+  client and NAS get system info with the LTE system info TLV 0x19 the test gives (lte_info()).
 - DNS: NAPTR, SRV and A for the test home domain (MCC 001, MNC 01), with name compression.
 - P-CSCF: answers the first REGISTER with 401 (AKAv1-MD5 challenge, Security-Server), checks the
   protected REGISTER (source port, Security-Verify, digest response, the SAs already requested)
-  and answers 200 with Authentication-Info, then answers the de-REGISTER.
+  and answers 200 with Authentication-Info, then answers the de-REGISTER. It can close the
+  protected TCP connection after the 200 or on the de-REGISTER (tcp_close).
 Identifier-shaped values are made at run time; the source holds none.
 """
 
@@ -43,6 +45,8 @@ USIM_AID = bytes.fromhex('a0000000871002') + bytes(range(1, 10))
 ISIM_AID = bytes.fromhex('a0000000871004') + bytes(range(11, 20))
 OPAQUE = 'b' + fake_modem.planted(2, 6)
 LOOPBACK = '127.0.0.1'
+LOOPBACK6 = '::1'
+LOOPBACK6_LONG = '0:0:0:0:0:0:0:1'      # as ims-reg writes it in a Via or a Contact
 
 
 def bcd(digits):
@@ -60,6 +64,19 @@ def tlv(t, value):
     return struct.pack('<BH', t, len(value)) + value
 
 
+def lte_info(mcc=MCC, mnc=MNC, tac=0x1a2b, cell=0x0123456, cell_valid=1, network_valid=1, tac_valid=1):
+    """NAS get system info TLV 0x19 (LTE system info, libqmi nas.json): in service, a registration
+    reject planted after the cell ID, MNC padded with 0xFF when it has two digits."""
+    return (bytes([1, 2, 1, 2, 1, 0, 1, 0, 1]) + struct.pack('<H', 0x0b0c) + bytes([cell_valid]) +
+            struct.pack('<I', cell) + bytes([1, 2, 15, network_valid]) + mcc.encode() +
+            mnc.encode().ljust(3, b'\xff') + bytes([tac_valid]) + struct.pack('<H', tac))
+
+
+def pani_value(mcc=MCC, mnc=MNC, tac=0x1a2b, cell=0x0123456):
+    """The P-Access-Network-Info value ims-reg -N must send for lte_info() with the same values."""
+    return '3GPP-E-UTRAN-FDD; utran-cell-id-3gpp=%s%s%04x%07x' % (mcc, mnc, tac, cell)
+
+
 def tlvs_of(body):
     out, i = [], 0
     while i + 3 <= len(body):
@@ -75,14 +92,20 @@ class Card(fake_modem.DeviceModem):
     """The modem's UIM service with a USIM (and an ISIM) and Milenage keys of TS 35.208 set 1."""
 
     def __init__(self, image, path, isim=True, sqn_ms=0, isim_files=True, kc=True, domain=DOMAIN,
-                 pcscf_records=None, ist=b'\x02\x00'):
+                 pcscf_records=None, ist=b'\x02\x00', lte=None, nas_client=True):
         super().__init__(image, path)
         self.isim, self.isim_files, self.kc = isim, isim_files, kc
         self.domain, self.pcscf_records, self.ist = domain, pcscf_records, ist
+        self.lte, self.nas_client = lte, nas_client   # TLV 0x19 of get system info (None: absent)
         self.sqn_ms = sqn_ms
         self.mil = milenage.Milenage(SET1['k'], SET1['opc'])
         self.uim = []           # (message, file or context, target type)
         self.auth_results = []  # 'ok', 'sync', 'mac'
+
+    def ctl(self, msg, body):
+        if msg == 0x0022 and body[3:4] == b'\x03' and not self.nas_client:
+            return fake_modem.result_fail(0x0005)
+        return super().ctl(msg, body)
 
     def files(self):
         imsi = bytes([8, int(IMSI[0]) << 4 | 9]) + bcd(IMSI[1:])
@@ -118,6 +141,11 @@ class Card(fake_modem.DeviceModem):
         raise AssertionError('unknown target %d' % kind)
 
     def service(self, svc, msg, body=b''):
+        if (svc, msg) == (3, 0x004D):
+            if body:
+                raise AssertionError('get system info with TLVs')
+            info = fake_modem.result_ok() + tlv(0x13, bytes([2, 2, 0])) + tlv(0x14, bytes([2, 2, 1]))
+            return info + (tlv(0x19, self.lte) if self.lte is not None else b'') + tlv(0x27, struct.pack('<I', 0))
         if svc != 11 or msg not in (0x002F, 0x0020, 0x0021, 0x0034):
             return super().service(svc, msg, body)
         if msg == 0x002F:
@@ -321,13 +349,27 @@ class Pcscf(threading.Thread):
     """The network side. mode: 'ok', 'forbidden' (403 to the protected REGISTER), 'silent' (never
     answers), 'hold' (no answer to the protected REGISTER), '423', '513', 'no-challenge',
     'provisional' (100 before each final answer), 'mac' (a challenge made with another key).
-    server: the Security-Server entries as (alg, ealg, q) tuples."""
+    server: the Security-Server entries as (alg, ealg, q) tuples. pani: the P-Access-Network-Info
+    value every REGISTER must carry once (None: none may carry it). agent: the same for User-Agent.
+    v6: listens on the IPv6 loopback address and expects IPv6 references in Via and Contact.
+    'forbidden-initial': 403 to the first REGISTER, with the header fields of refusal.
+    tcp_close: what the P-CSCF does to the protected TCP connection: 'after-200' closes it right
+    after the 200 to the protected REGISTER; 'on-deregister' reads the first de-REGISTER and closes
+    the connection without an answer; 'gone' closes it after the 200 and takes no new one."""
 
     def __init__(self, card, xfrm_log, impi, impu, mode='ok', server=(('hmac-sha-1-96', 'aes-cbc', None),),
-                 instance=None, home=DOMAIN):
+                 instance=None, home=DOMAIN, pani=None, agent=None, v6=False, refusal=(), tcp_close=None):
         super().__init__(daemon=True)
         self.card, self.xfrm_log, self.mode, self.home = card, xfrm_log, mode, home
         self.impi, self.impu, self.server, self.instance = impi, impu, server, instance
+        self.pani, self.agent, self.refusal = pani, agent, refusal
+        self.tcp_close = tcp_close
+        self.accepted = []       # 'unprotected' or 'protected', one per TCP connection taken
+        self.dropped = 0         # requests read and not answered (tcp_close 'on-deregister')
+        self.family = socket.AF_INET6 if v6 else socket.AF_INET
+        self.host = LOOPBACK6 if v6 else LOOPBACK
+        self.sent_by = re.escape('[%s]' % LOOPBACK6_LONG if v6 else LOOPBACK)
+        self.requests = []       # every request, as a Msg
         self.udp, self.tcp, self.port = self.bind_pair()
         self.ps, self.ps_tcp, self.port_ps = self.bind_pair()
         self.pc = self.bind(socket.SOCK_DGRAM, 0)
@@ -341,27 +383,29 @@ class Pcscf(threading.Thread):
         self.challenges = []     # (rand, xres, ck, ik)
         self.done_423 = False
         self.sas_at_protected = None
+        self.registered = False  # the 200 to the protected REGISTER has left
+        self.grant = None        # the expires value of that 200 (None: as asked)
+        self.extra_200 = []      # more header lines for it
+        self.extra = {}          # more sockets for run(): socket -> function called when readable
         self.halt = threading.Event()
         self.error = None
 
-    @classmethod
-    def bind_pair(cls):
+    def bind_pair(self):
         """A UDP and a TCP socket on the same free port."""
         for _ in range(50):
-            udp = cls.bind(socket.SOCK_DGRAM, 0)
+            udp = self.bind(socket.SOCK_DGRAM, 0)
             port = udp.getsockname()[1]
             try:
-                return udp, cls.bind(socket.SOCK_STREAM, port), port
+                return udp, self.bind(socket.SOCK_STREAM, port), port
             except OSError:
                 udp.close()
         raise OSError('no port free for both UDP and TCP')
 
-    @staticmethod
-    def bind(kind, port):
-        s = socket.socket(socket.AF_INET, kind)
+    def bind(self, kind, port):
+        s = socket.socket(self.family, kind)
         if kind == socket.SOCK_STREAM:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        s.bind((LOOPBACK, port))
+        s.bind((self.host, port))
         if kind == socket.SOCK_STREAM:
             s.listen(4)
         return s
@@ -387,19 +431,19 @@ class Pcscf(threading.Thread):
         nonce = base64.b64encode(rand + self.mil.autn(rand, sqn, SET1['amf']) + b'srv').decode()
         return nonce
 
-    def reply(self, req, code, reason, extra=()):
+    def reply(self, req, code, reason, extra=(), body=b'', tag='net1'):
         lines = ['SIP/2.0 %d %s' % (code, reason)]
         for name in ('via', 'from', 'to', 'call-id', 'cseq'):
             for v in req.get(name):
-                if name == 'to' and code > 100:
-                    v += ';tag=net1'
+                if name == 'to' and code > 100 and ';tag=' not in v:
+                    v += ';tag=' + tag
                 if name == 'via':
-                    v += ';received=' + LOOPBACK
+                    v += ';received=' + self.host
                 lines.append('%s: %s' % ({'via': 'Via', 'from': 'From', 'to': 'To', 'call-id': 'Call-ID',
                                           'cseq': 'CSeq'}[name], v))
         lines += list(extra)
-        lines.append('Content-Length: 0')
-        return ('\r\n'.join(lines) + '\r\n\r\n').encode()
+        lines.append('Content-Length: %d' % len(body))
+        return ('\r\n'.join(lines) + '\r\n\r\n').encode() + body
 
     def check_common(self, req, stage):
         uri = 'sip:' + self.home
@@ -411,6 +455,12 @@ class Pcscf(threading.Thread):
         self.check('path' in sup and 'sec-agree' in sup, stage + ': Supported')
         self.check(req.one('require') == 'sec-agree' and req.one('proxy-require') == 'sec-agree', stage + ': Require')
         self.check(req.one('content-length') == '0' and not req.body, stage + ': no body')
+        self.check(req.get('p-access-network-info') == ([] if self.pani is None else [self.pani]),
+                   stage + ': P-Access-Network-Info')
+        self.check(req.get('user-agent') == ([] if self.agent is None else [self.agent]), stage + ': User-Agent')
+        names = [n for n, _ in req.headers]
+        self.check('p-access-network-info' not in names or names.index('p-access-network-info') > names.index('to'),
+                   stage + ': P-Access-Network-Info after Via, From, To')
         contact = req.one('contact')
         self.check('+g.3gpp.icsi-ref="urn%3Aurn-7%3A3gpp-service.ims.icsi.mmtel"' in contact, stage + ': ICSI')
         inst = re.search(r'\+sip\.instance="<([^>]+)>"', contact)
@@ -419,6 +469,7 @@ class Pcscf(threading.Thread):
         sc = req.one('security-client')
         entries = [e.strip() for e in sc.split(',')]
         algs = set()
+        first = None
         for e in entries:
             p = dict(kv.split('=', 1) for kv in e.split(';')[1:])
             self.check(e.startswith('ipsec-3gpp;') and p.get('prot', 'esp') == 'esp' and p.get('mod', 'trans') == 'trans',
@@ -427,7 +478,16 @@ class Pcscf(threading.Thread):
             mine = {k: int(p[k]) for k in ('spi-c', 'spi-s', 'port-c', 'port-s')}
             if self.client is None:
                 self.client = mine
-            self.check(mine == self.client, stage + ': Security-Client parameters change')
+            if stage == 'deregister':
+                # inside the SAs the UE asks for a new set: new SPIs and client port, same server port
+                self.check(mine['port-s'] == self.client['port-s'] and mine['port-c'] != self.client['port-c']
+                           and not {mine['spi-c'], mine['spi-s']} & {self.client['spi-c'], self.client['spi-s']}
+                           and mine['spi-c'] != mine['spi-s'], stage + ': Security-Client repeats the set in use')
+                if first is None:
+                    first = mine
+                self.check(mine == first, stage + ': Security-Client entries differ')
+            else:
+                self.check(mine == self.client, stage + ': Security-Client parameters change')
         self.check(algs == {('hmac-sha-1-96', 'aes-cbc'), ('hmac-sha-1-96', 'null'), ('hmac-md5-96', 'aes-cbc'),
                             ('hmac-md5-96', 'null')}, stage + ': Security-Client algorithms')
         return contact
@@ -446,11 +506,25 @@ class Pcscf(threading.Thread):
         self.check(p.get('response') == want, stage + ': digest response')
         return p
 
+    def handle_other(self, req, where, transport, src_port, send):
+        """A request that is not a REGISTER, or an answer: nothing ims-reg sends."""
+        self.check(False, 'not a REGISTER: ' + req.first.split(' ')[0])
+
+    def tick(self):
+        """Called once per turn of run()."""
+
+    def after_request(self, conn, kind, req):
+        """After a request read from a TCP connection was handled. True: the connection is gone."""
+        return False
+
     def handle(self, req, where, transport, src_port, send):
+        if not req.first.startswith('REGISTER '):
+            return self.handle_other(req, where, transport, src_port, send)
         cseq = req.one('cseq')
         expires = int(req.one('expires'))
         via = req.one('via')
         contact = None
+        self.requests.append(req)
         if self.mode == 'silent':
             self.seen.append(('ignored', transport, src_port))
             return
@@ -464,8 +538,12 @@ class Pcscf(threading.Thread):
                 stage = 'initial'
             self.seen.append((stage, transport, src_port))
             contact = self.check_common(req, stage)
-            self.check(re.fullmatch(r'SIP/2\.0/%s 127\.0\.0\.1:%d;branch=z9hG4bK[0-9a-f]{16};rport'
-                                    % (transport.upper(), src_port), via) is not None or transport == 'tcp', stage + ': Via')
+            self.check(re.fullmatch(r'SIP/2\.0/%s %s:%d;branch=z9hG4bK[0-9a-f]{16};rport'
+                                    % (transport.upper(), self.sent_by, src_port), via) is not None
+                       or (transport == 'tcp' and re.fullmatch(r'SIP/2\.0/TCP %s;branch=z9hG4bK[0-9a-f]{16};rport'
+                                                               % self.sent_by, via) is not None), stage + ': Via')
+            self.check(re.match(r'<sip:([^@>]+@)?%s(:\d+)?(;transport=tcp)?>' % self.sent_by, contact) is not None,
+                       stage + ': Contact address')
             if stage == 'initial':
                 self.check(auth == {'username': self.impi, 'realm': self.home, 'uri': 'sip:' + self.home, 'nonce': '',
                                     'response': '', 'algorithm': 'AKAv1-MD5'}, stage + ': Authorization')
@@ -478,6 +556,8 @@ class Pcscf(threading.Thread):
                     self.check(expires == 3600, stage + ': Expires after 423')
                 if self.mode == '513' and transport == 'udp':
                     return send(self.reply(req, 513, 'Message Too Large'))
+                if self.mode == 'forbidden-initial':
+                    return send(self.reply(req, 403, 'Forbidden (Example Refusal)', self.refusal))
                 if self.mode == 'no-challenge':
                     return send(self.reply(req, 200, 'OK', ['Contact: %s;expires=%d' % (contact.split(';')[0], expires)]))
                 if self.mode == 'provisional':
@@ -521,8 +601,9 @@ class Pcscf(threading.Thread):
             rspauth = digest(self.impi, self.home, xres, '', 'sip:' + self.home, self.nonce, '00000001', p.get('cnonce'),
                              'auth')
             uri = contact.split(';+sip')[0]
-            return send(self.reply(req, 200, 'OK', [
-                'Contact: <sip:192.0.2.9:5060>;expires=100, %s;expires=%d' % (uri, expires),
+            self.registered = True
+            return send(self.reply(req, 200, 'OK', self.extra_200 + [
+                'Contact: <sip:192.0.2.9:5060>;expires=100, %s;expires=%d' % (uri, self.grant or expires),
                 'P-Associated-URI: <%s>, <tel:+%s>' % (self.impu, PHONE),
                 'Path: <sip:pcscf.%s;lr>' % DOMAIN,
                 'X-Net-2: odd',
@@ -533,7 +614,10 @@ class Pcscf(threading.Thread):
 
     def serve_tcp(self, conn, where):
         kind, buf = self.conns[conn]
-        data = conn.recv(65536)
+        try:
+            data = conn.recv(65536)
+        except ConnectionResetError:    # closed by the program with something unread
+            data = b''
         if not data:
             del self.conns[conn]
             conn.close()
@@ -546,24 +630,44 @@ class Pcscf(threading.Thread):
             if len(rest) < n:
                 break
             raw, buf = head + b'\r\n\r\n' + rest[:n], rest[n:]
-            self.handle(Msg(raw), kind, 'tcp', conn.getpeername()[1], lambda b, c=conn: c.sendall(b))
+            req = Msg(raw)
+            if (self.tcp_close == 'on-deregister' and kind == 'protected' and not self.dropped and
+                    req.one('expires') == '0'):
+                self.dropped += 1
+                return self.close_tcp(conn)
+            self.handle(req, kind, 'tcp', conn.getpeername()[1], lambda b, c=conn: c.sendall(b))
+            if conn not in self.conns or self.after_request(conn, kind, req):
+                return
+            if self.tcp_close in ('after-200', 'gone') and self.seen[-1][0] == 'protected':
+                if self.tcp_close == 'gone':
+                    self.ps_tcp.close()
+                return self.close_tcp(conn)
         self.conns[conn] = (kind, buf)
+
+    def close_tcp(self, conn):
+        del self.conns[conn]
+        conn.close()
 
     def run(self):
         try:
             while not self.halt.is_set():
-                socks = [self.udp, self.tcp, self.ps, self.ps_tcp, self.pc] + list(self.conns)
-                ready, _, _ = select.select(socks, [], [], 0.05)
+                socks = [self.udp, self.tcp, self.ps, self.ps_tcp, self.pc] + list(self.conns) + list(self.extra)
+                socks = [s for s in socks if s.fileno() >= 0]
+                ready, _, _ = select.select(socks, [], [], 0.01 if self.extra else 0.05)
+                self.tick()
                 for s in ready:
-                    if s in (self.tcp, self.ps_tcp):
+                    if s in self.extra:
+                        self.extra[s](s)
+                    elif s in (self.tcp, self.ps_tcp):
                         conn, _ = s.accept()
                         self.conns[conn] = ('unprotected' if s is self.tcp else 'protected', b'')
+                        self.accepted.append(self.conns[conn][0])
                     elif s in self.conns:
                         self.serve_tcp(s, self.conns[s][0])
                     else:
                         data, peer = s.recvfrom(65536)
                         where = 'unprotected' if s is self.udp else 'protected' if s is self.ps else 'client-port'
-                        self.check(where != 'client-port', 'a request on the P-CSCF client port')
+                        self.check(where != 'client-port', 'a message on the P-CSCF client port')
                         self.handle(Msg(data), where, 'udp', peer[1], lambda b, s=s, p=peer: s.sendto(b, p))
         except Exception as error:  # reported by the test
             import traceback
@@ -573,14 +677,14 @@ class Pcscf(threading.Thread):
     def stop(self):
         self.halt.set()
         self.join(5)
-        for s in [self.udp, self.tcp, self.ps, self.ps_tcp, self.pc] + list(self.conns):
+        for s in [self.udp, self.tcp, self.ps, self.ps_tcp, self.pc] + list(self.conns) + list(self.extra):
             s.close()
 
 
 # ------------------------------------------------------------------------------------------------
 # The XFRM requests ims-reg's host build writes (one hex line each)
 
-NAMES = {0x10: 'newsa', 0x11: 'delsa', 0x13: 'newpolicy', 0x14: 'delpolicy'}
+NAMES = {0x10: 'newsa', 0x11: 'delsa', 0x13: 'newpolicy', 0x14: 'delpolicy', 0x19: 'updpolicy'}
 
 
 def selector(b, o=0):
@@ -622,7 +726,7 @@ def decode(line):
         d['auth'] = (auth[:64].rstrip(b'\0').decode(),) + struct.unpack_from('<II', auth, 64) + (auth[72:],)
         d['enc'] = (crypt[:64].rstrip(b'\0').decode(),) + struct.unpack_from('<I', crypt, 64) + (crypt[68:],)
         d['attrs'] = sorted(a)
-    elif kind == 0x13:
+    elif kind in (0x13, 0x19):
         d['sel'] = selector(p)
         d['lft'] = struct.unpack_from('<8Q', p, 56)
         d['priority'], d['index'] = struct.unpack_from('<II', p, 152)

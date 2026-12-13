@@ -38,9 +38,9 @@ public final class EnvCheckTest {
             expect(EnvCheck.prefix(s, 32), false, "prefix " + s);
         }
         expect(EnvCheck.dnsList("", false), true, "dns empty");
-        expect(EnvCheck.dnsList("210.220.163.82,210.220.163.83", false), true, "dns two");
+        expect(EnvCheck.dnsList("192.0.2.82,192.0.2.83", false), true, "dns two");
         expect(EnvCheck.dnsList("2001:db8::53", true), true, "dns6 one");
-        for (String s : new String[] {"210.220.163.82,", ",1.1.1.1", "1.1.1.1;2.2.2.2", "dns.example", "1.1.1.1,2001:db8::1",
+        for (String s : new String[] {"192.0.2.82,", ",1.1.1.1", "1.1.1.1;2.2.2.2", "dns.example", "1.1.1.1,2001:db8::1",
                 "1.1.1.1,1.1.1.1,1.1.1.1,1.1.1.1,1.1.1.1"}) {
             expect(EnvCheck.dnsList(s, false), false, "dns " + s);
         }

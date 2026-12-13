@@ -13,6 +13,13 @@ are in UTC.
 
 ### Added
 
+- Q20 Camera Test (`tools/camera-test-app`, `org.bb2droid.camtest`), in every image as
+  `/vendor/app/Q20CamTest`: a camera test app for the square screen and the keyboard. It shows
+  each camera's preview with a manual rotation override, takes JPEG stills at the largest or a
+  small size, and lists what the camera service reports (facing, sensor orientation, hardware
+  level, sizes, frame rate, the result of the last capture). The stock camera app does not fit
+  the 720x720 screen.
+
 - Voice of circuit-switched calls through the audio DSP (`dev` only; on the phone a call has
   audio): the test kernel builds the voice driver; with the boot word `q20_audio_voice=on` (in
   `development.json`) the DSP's voice services take the commands of such a call, and only those,
@@ -56,6 +63,37 @@ are in UTC.
   sets up such a profile, starts the call with it, writes the P-CSCF addresses the network gives
   (`PCSCF4`, `PCSCF6`, `PCSCF_FQDN`) to the settings file only, and deletes the profile at the
   end. `ims-reg` takes those addresses first (`pcscf source=pco`), before the ISIM and DNS.
+- `qmi-query data` (`tools/modem-sim`) for IMS packet data calls: without `-f` and with `-I`,
+  `-K` or `-6` it reads the settings of both IP families once the call is up, the IPv6 ones on a
+  second WDS client bound to IPv6, and writes an IPv6 address, gateway, DNS and P-CSCF list to
+  the settings file beside the IPv4 ones. `-6` lets that second client start the network too
+  when it has no call, `-D` makes the profile of `-I` ask for IPv4v6, and `-K` writes the
+  P-CSCF lines also for a call on a stored profile. The outcome of setting the IP family is
+  always one line, and a start that fails prints the call end reason with its name where one
+  is known.
+- `ims-reg` (`tools/ims-probe`), the one-registration probe: `-P PORT` for a P-CSCF that comes
+  without a port, `-A TEXT` for a User-Agent, `-D DOMAIN` in place of the card's home domain,
+  `-N` for P-Access-Network-Info with the serving LTE cell, `-6` or an IPv6 `-p` for a first
+  REGISTER over IPv6, and `-v` with the status line and the values that explain a refusal. When
+  the P-CSCF has closed the TCP connection after its answer, the de-REGISTER goes over a new
+  connection between the protected ports instead of failing, and a request that could not be
+  sent says at which step and why. The registration code is now `ims-common.h`, shared with
+  the two programs below.
+- `ims-call` (`tools/ims-probe`): registers as `ims-reg` does, keeps the registration (REGISTER
+  again inside the SAs, with new SAs when the network asks for them; the reg event) and places
+  one voice call: INVITE with AMR-WB and AMR, PRACK, the timer of the call, RTP and RTCP in both
+  payload formats of RFC 4867. Speech comes from an AMR or AMR-WB file sent as it is or from a
+  WAV file the program encodes; what the other side sends is written as frames or decoded to a
+  WAV file; `-a` uses the phone's microphone and earpiece through the sound card (ALSA) instead.
+  The codecs are opencore-amr 0.1.6 and vo-amrwbenc 0.1.3, as source under
+  `tools/ims-probe/third_party/` (`THIRD-PARTY-NOTICES.md` A9), with one marked change: a lost
+  AMR-WB frame is decoded as a fading repeat of the last sound, where upstream gives silence.
+- `imsd` (`tools/ims-probe`): `ims-call` made to stay. It registers and registers again when the
+  registration is lost, places and takes voice calls one at a time, and is driven over a Unix
+  socket (`dial`, `answer`, `hangup`, DTMF, hold, earpiece or loudspeaker, volume, `register`
+  and `deregister`, `status`); the README section "imsd: the daemon" is the contract of that
+  socket. A developer tool like the other two: no image contains it and nothing in Android
+  talks to it yet.
 - Telephony note (`android/README.md`): on BB10, set the mobile network APN to your carrier's
   LTE APN (Settings > Network Connections > Mobile Network > APN) before starting Android. The
   modem's LTE attach uses it; with an APN the network does not know, the network refuses LTE and
@@ -228,6 +266,9 @@ are in UTC.
 - A GPU microcode file that cannot be read fails the open of `/dev/kgsl-3d0` instead of
   stopping the kernel (patch 0070), and a successful read logs the names, sizes and versions of
   the microcode. Not yet run on a phone.
+- With `q20_kbl=auto` a touch on the screen lights the keyboard as a key does, at most twice a
+  second, so the keys are lit before the first key press (patches 0140, 0141);
+  `q20_kbl_touch=off` leaves the touches out. Not yet run on a phone.
 
 ### Removed
 
@@ -238,6 +279,16 @@ are in UTC.
 
 ### Fixed
 
+- Kernel, camera (patch 0135): opening a still capture after the preview could panic the
+  kernel. The CMA allocator retried a busy range one page further on hundreds of times; each try
+  isolated and migrated pageblocks; a race in `free_one_page()` then miscounted the free pages
+  of the Normal zone until the OOM killer had nothing left to kill. Contiguous allocations of the
+  capture driver now try at most three ranges, each starting behind the last busy one, without
+  sleeping or searching again; `free_one_page()` reads the pageblock type again under the zone
+  lock; a failed allocation logs one line, and the HAL then takes the still from the preview
+  mode.
+- Camera HAL: both cameras report sensor orientation 0 (they reported 90 and 270, so apps
+  showed the preview turned by 90 degrees). Measured on the phone with the camera test app.
 - Sensors: the gyroscope feature is declared, and the magnetometer's calibration attribute
   `cal`, which holds the chip's serial number, is readable by root only (patch 0069).
 - The boot chooser reads the battery level from the object BB10 has; an unreadable level is
@@ -254,5 +305,25 @@ are in UTC.
   3.4 kernel's ION refused the buffers, so software decoders stopped at start (no ringtone,
   notification sound or media on Android 11; on 12L a wake-up loop of SoundPool's decoder
   threads, about 1500 rescheduling IPIs a second). From #71 by Lorenzo Giannoccaro.
+- `tools/host-run/serial-push.sh` checks the copy with `md5sum` where `md5` is missing (Linux),
+  and stops when the computer gives no sum instead of comparing two empty ones.
+- `tools/host-run/handoff.sh` no longer hands over with the screen off, where the panel stays
+  dark (issue #7): after the dry run it asks for a key press, waits about 20 s for the screen and
+  stops before anything is started if it stays off. It says so, and shows the display register,
+  before the wait for the watchdog as well. `BB2DROID_PANEL_OFF=go` hands over anyway.
+- The boot chooser exports the TrustZone watchdog state at the pet itself, and tries again right
+  after a failed try (six tries in all, with a cancel taken between them), instead of asking for
+  the status 2 s after the pet first. On a phone the status came 3 s after the pet, found the
+  shared buffer already reused (token `UNVERIFIED`) and the chooser waited a whole period of
+  480 s more. `tools/perf` reads both forms of the wait in the chooser's log.
+- Switching USB debugging on or off could make the android gadget's FunctionFS callbacks
+  dereference a NULL device while adb was not in the function list, and Android's
+  `panic_on_oops` would restart the phone (patches 0136, 0137). Not yet run on a phone.
+- Microphone capture through the copy callback: a read of more or less than one period got
+  one DSP buffer at most while ALSA counted every frame as read, and a short read handed the
+  rest of a buffer back to the DSP unread. The copy now fills every frame it is asked for, in
+  order, returns an error when no buffer comes within 5 s, and keeps the lengths the DSP
+  reports within the buffer (patches 0138, 0139, test configuration). Not yet run on a phone
+  with this series.
 
 [Unreleased]: https://github.com/meowingwhitey/bb2droid/commits/main

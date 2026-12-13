@@ -41,6 +41,16 @@ devices/classic/android/device/gralloc/gr.h no-header 1
 # AOSP's RIL interface headers, copied unchanged for the RIL host test (THIRD-PARTY-NOTICES.md A8).
 devices/classic/android/device/modem/ril/hosttest/include/telephony/*.h no-header 1
 devices/classic/android/device/modem/ril/hosttest/include/telephony/ril.h word:session 22
+# The AMR and AMR-WB codec sources of opencore-amr 0.1.6 and vo-amrwbenc 0.1.3 with their licence
+# and notice files (THIRD-PARTY-NOTICES.md A9); the upstream notices are kept whole. "track" there
+# is a pulse track of the algebraic codebook, and the notice of vo-amrwbenc holds two addresses of
+# the Unicode licence that end in a folder of that name.
+tools/ims-probe/third_party/opencore-amr/* no-header 1
+tools/ims-probe/third_party/vo-amrwbenc/* no-header 1
+tools/ims-probe/third_party/opencore-amr/opencore/codecs_v2/audio/gsm_amr/amr_nb/enc/src/c2_11pf.cpp word:track 16
+tools/ims-probe/third_party/opencore-amr/opencore/codecs_v2/audio/gsm_amr/amr_nb/enc/src/c2_9pf.cpp word:track 11
+tools/ims-probe/third_party/opencore-amr/opencore/codecs_v2/audio/gsm_amr/amr_nb/enc/src/c3_14pf.cpp word:track 10
+tools/ims-probe/third_party/vo-amrwbenc/NOTICE word:reports 2
 devices/classic/android/device/gralloc/gralloc.cpp no-header 1
 devices/classic/android/device/gralloc/gralloc_priv.h no-header 1
 devices/classic/android/device/gralloc/mapper.cpp no-header 1

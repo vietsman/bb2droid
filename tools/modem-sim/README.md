@@ -114,9 +114,37 @@ and `data` with `-c` end with rc 8 `kernel_owns_channel`) and `/dev/smdcntl0` is
 ### data
 
 ```
-qmi-query data [-c DATAn_CNTL | -d /dev/smdcntlN] (-p N | -a APN [-I]) [-f 4|6] [-i IFACE] [-o ENV]
-               [-l auto|keep|ip|ethernet] [-s] [-H seconds] [-P seconds] [-t ms]
+qmi-query data [-c DATAn_CNTL | -d /dev/smdcntlN] (-p N | -a APN [-I [-D]]) [-K] [-f 4|6 | -6]
+               [-i IFACE] [-o ENV] [-l auto|keep|ip|ethernet] [-s] [-H seconds] [-P seconds] [-t ms]
 ```
+
+**IP family.** `-f 4` or `-f 6` sets the WDS client's IP family preference (message 0x004D) and
+puts the same family into start network (TLV 0x19); it works with `-p N`, with `-a` of a stored
+profile and with `-a` of an APN no profile has (the call then starts by APN name). The outcome of
+0x004D is always one line: `QMIQ data ip_family=<4|6> client=<id> qmi_result=<n> qmi_error=<n>
+result=ok|failure|missing|no_answer`; the start is tried either way.
+
+Without `-f`, start network carries no family TLV and the client keeps the modem's default
+(IPv4). With `-I`, `-K` or `-6`, both families are then read once the call is up: the IPv4
+settings on the first WDS client, the IPv6 ones on a second WDS client bound to IPv6 by 0x004D.
+One line each: `QMIQ data family=<4|6> settings=read address=yes|no pcscf4=<n> pcscf6=<n>
+pcscf_names=<n>`, or `QMIQ data family=6 settings=none qmi_error=<n>` when the modem has no IPv6
+call for that client (15 on the host test's modem), `reason=no_second_client`,
+`reason=ip_family_not_set` or `reason=no_answer`. An IPv6 address, gateway, DNS and P-CSCF list
+found there go to `ENV` beside the IPv4 ones, and the address to the interface. `-6` (not with
+`-f`) goes one step further when the IPv6 client has no call: that client starts the network too
+(same profile or APN, no family TLV), is asked again for up to 10 s, and its call is stopped at
+the end (`QMIQ data family=6 start=ok|no_effect|failed`, `QMIQ data stop_call family=6`).
+Whether a modem brings the IPv6 side up without that second start is not known for the phone.
+
+`-D` (with `-I`) makes the IMS profile ask for IPv4v6 whatever `-f` says. `-K` writes the P-CSCF
+lines to `ENV` also for a call on a stored profile.
+
+**A start that fails** prints `QMIQ data start=failed call_end_reason=<n> verbose_type=<n>
+verbose_reason=<n>` with `call_end_reason_name=`, `verbose_type_name=` and `verbose_reason_name=`
+added for the values libqmi's `qmi-enums-wds.h` names (call end reasons 1 to 11; the verbose
+types; the internal reasons 201 to 211 and 228 to 231; the 3GPP reasons 8, 25 to 40, 50 to 52,
+54, 55). Any other value prints as the number alone.
 
 `-I` (IMS profile, with `-a` only) gets the P-CSCF the way stock BB10 does, without writing the
 modem's settings. It needs the kernel's boot word `q20_modem_allow=ims` (patch 0134), which lets
