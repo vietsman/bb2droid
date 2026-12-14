@@ -1,0 +1,91 @@
+From 3cce0b3f0bef8cb9c4b1160598cedf5400f28ddb Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 12:44:42 +0000
+Subject: [PATCH] ARM: msm: Q20: write the warmboot address into the TrustZone
+ record
+
+The probe showed scm_set_boot_addr() returns 0 for every flags value and
+changes neither CPU's TZ diagnostic record.  That record holds, per CPU,
+the warmboot jump address and the saved first instruction (BB10 keeps
+0x810a5414 and 0xe30f5b00 for CPU1), so it is the AP-to-TZ power-collapse
+configuration page rather than something the SCM call fills in.
+
+q20_tzpage=on writes the marker stub's physical address and first
+instruction into CPU0's record and reads them back, so one suspend shows
+whether TrustZone takes its warmboot entry from that page.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 49 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 49 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 4dc79f0..6202613 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -452,6 +452,52 @@ static int __init q20_tzprobe_setup(char *p)
+ }
+ early_param("q20_tzprobe", q20_tzprobe_setup);
+ 
++/*
++ * q20_tzpage=on: write the marker stub's physical address and first
++ * instruction into CPU0's TZ record (warmboot jump address, saved
++ * instruction) instead of relying on scm_set_boot_addr(), which the probe
++ * showed changes neither CPU's record.  If TZ reads that record on power
++ * collapse, the stub runs and writes 0x513203f3 to word 0x3f3.
++ */
++static bool q20_tzpage;
++static int __init q20_tzpage_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_tzpage = true;
++	return 0;
++}
++early_param("q20_tzpage", q20_tzpage_setup);
++
++static void __init q20_tzpage_set_stub(void)
++{
++	void __iomem *d;
++	u32 *code;
++	u32 wb, instr;
++	int i;
++
++	if (!q20_bc_phys_addr)
++		return;
++	code = (u32 *)(Q20_BC_VIRT_OF(q20_bc_phys_addr) + 0x800);
++	for (i = 0; i < ARRAY_SIZE(q20_tz_stub_words); i++)
++		code[i] = q20_tz_stub_words[i];
++	wmb();
++
++	d = ioremap(Q20_TZDIAG_PHYS, 0x1000);
++	if (!d) {
++		pr_err("q20: tzpage: ioremap failed\n");
++		return;
++	}
++	wb = q20_bc_phys_addr + 0x800;
++	instr = q20_tz_stub_words[0];
++	writel(wb, d + Q20_TZDIAG_RECORD + 0x10);
++	writel(instr, d + Q20_TZDIAG_RECORD + 0x14);
++	wmb();
++	pr_info("q20: tzpage: cpu0 wbaddr %08x instr %08x (read back %08x %08x)\n",
++		wb, instr, readl(d + Q20_TZDIAG_RECORD + 0x10),
++		readl(d + Q20_TZDIAG_RECORD + 0x14));
++	iounmap(d);
++}
++
+ static void __init q20_tzdiag_dump(const char *tag)
+ {
+ 	void __iomem *d;
+@@ -624,6 +670,9 @@ static void __init q20_suspend_deep_init(void)
+ 	if (q20_tzdiag)
+ 		q20_tzdiag_dump("boot_init");
+ 
++	if (q20_tzpage)
++		q20_tzpage_set_stub();
++
+ 	if (q20_tzprobe && q20_bc_phys_addr) {
+ 		static const u32 flags[] = {0x04, 0x02, 0x06, 0x01, 0x08, 0x10, 0x40};
+ 		char tag[16];
+-- 
+2.7.4
+

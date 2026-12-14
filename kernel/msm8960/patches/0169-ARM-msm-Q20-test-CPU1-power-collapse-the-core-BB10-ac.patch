@@ -1,0 +1,72 @@
+From fc04914cd87ed7de017d171a64ed96c30dbdbfe9 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 12:57:01 +0000
+Subject: [PATCH] ARM: msm: Q20: test CPU1 power collapse, the core BB10
+ actually collapses
+
+BB10's own power log shows its idle LPR is CPU1 (cpu_vdd1, spm_core1,
+swfi_core1.l2cache_power_collapse) and CPU0 is never collapsed at idle.
+The kernel tests so far all collapsed CPU0, which BB10 leaves alone, and
+TrustZone never returned.  q20_pc=cpu1 brings CPU1 up (q20_smp=boot)
+and enables only CPU1's power collapse for idle, so the same SPM/TZ call
+runs on the core whose warmboot path BB10 proves works.  CPU0 keeps
+running and restarts the phone when the hold timer fires, even if CPU1's
+collapse fails.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 20 ++++++++++++++++++--
+ 1 file changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 6202613..c5c4c8c 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -124,7 +124,7 @@ early_param("q20_tzstub", q20_tzstub_setup);
+  * the GDHS level); the test init then suspends once with a long timer and
+  * the solver reaches the HSFS_OPEN (L2 power-collapse) level.
+  */
+-enum { Q20_PC_BOTH, Q20_PC_IDLE, Q20_PC_SUSPEND, Q20_PC_MANUAL };
++enum { Q20_PC_BOTH, Q20_PC_IDLE, Q20_PC_SUSPEND, Q20_PC_MANUAL, Q20_PC_CPU1 };
+ static int q20_pc_mode = Q20_PC_BOTH;
+ static int __init q20_pc_setup(char *p)
+ {
+@@ -136,6 +136,8 @@ static int __init q20_pc_setup(char *p)
+ 		q20_pc_mode = Q20_PC_SUSPEND;
+ 	else if (p && !strcmp(p, "manual"))
+ 		q20_pc_mode = Q20_PC_MANUAL;
++	else if (p && !strcmp(p, "cpu1"))
++		q20_pc_mode = Q20_PC_CPU1;
+ 	else
+ 		return -EINVAL;
+ 	return 0;
+@@ -702,11 +704,25 @@ static void __init q20_suspend_deep_init(void)
+ 			    q20_pc_mode == Q20_PC_IDLE);
+ 	pc->suspend_enabled = (q20_pc_mode == Q20_PC_BOTH ||
+ 			       q20_pc_mode == Q20_PC_SUSPEND);
++
++	if (q20_pc_mode == Q20_PC_CPU1 && num_possible_cpus() > 1) {
++		struct msm_pm_platform_data *pc1 =
++			&msm_pm_sleep_modes[MSM_PM_MODE(1,
++					MSM_PM_SLEEP_MODE_POWER_COLLAPSE)];
++
++		pc1->idle_supported = 1;
++		pc1->suspend_supported = 1;
++		pc1->idle_enabled = 1;
++		pc1->suspend_enabled = 0;
++		pr_info("q20: suspend: CPU1 power collapse enabled for idle\n");
++	}
++
+ 	pr_info("q20: suspend: power collapse idle %d suspend %d (q20_pc=%s)\n",
+ 		pc->idle_enabled, pc->suspend_enabled,
+ 		q20_pc_mode == Q20_PC_BOTH ? "both" :
+ 		q20_pc_mode == Q20_PC_IDLE ? "idle" :
+-		q20_pc_mode == Q20_PC_SUSPEND ? "suspend" : "manual");
++		q20_pc_mode == Q20_PC_SUSPEND ? "suspend" :
++		q20_pc_mode == Q20_PC_CPU1 ? "cpu1" : "manual");
+ 
+ 	if (q20_rpmctl) {
+ 		struct msm_rpm_iv_pair req;
+-- 
+2.7.4
+

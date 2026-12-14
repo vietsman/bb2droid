@@ -1,0 +1,69 @@
+From d0b064bfb3f1d443a816e864552253c5f01560ee Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 16:28:28 +0000
+Subject: [PATCH] ARM: msm: Q20: send one SCM_BOOT_ADDR call per CPU
+
+QNX's IMEM warm-boot request (physical 0x2a03fc20) is an SCM_BOOT_ADDR
+command for a single CPU selector: id 0x401, flags 0x02 for CPU1, the
+wakeup assembly address.  The reference code sends one call with the
+CPU0|CPU1 mask (0x06) and one shared address.  Register each possible
+CPU separately; the Q20 TrustZone did not take CPU0's address from the
+combined call, and CPU0's collapse then has no warm-boot entry.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/pm-boot.c | 37 ++++++++++++++++++++++++++-----------
+ 1 file changed, 26 insertions(+), 11 deletions(-)
+
+diff --git a/arch/arm/mach-msm/pm-boot.c b/arch/arm/mach-msm/pm-boot.c
+index 38023e3..b57cc4f 100644
+--- a/arch/arm/mach-msm/pm-boot.c
++++ b/arch/arm/mach-msm/pm-boot.c
+@@ -43,18 +43,33 @@ static void msm_pm_write_boot_vector(unsigned int cpu, unsigned long address)
+ #ifdef CONFIG_MSM_SCM
+ static int __devinit msm_pm_tz_boot_init(void)
+ {
+-	unsigned int flag = 0;
+-	if (num_possible_cpus() == 1)
+-		flag = SCM_FLAG_WARMBOOT_CPU0;
+-	else if (num_possible_cpus() == 2)
+-		flag = SCM_FLAG_WARMBOOT_CPU0 | SCM_FLAG_WARMBOOT_CPU1;
+-	else if (num_possible_cpus() == 4)
+-		flag = SCM_FLAG_WARMBOOT_CPU0 | SCM_FLAG_WARMBOOT_CPU1 |
+-				SCM_FLAG_WARMBOOT_CPU2 | SCM_FLAG_WARMBOOT_CPU3;
+-	else
++	/*
++	 * Q20: QNX leaves one prepared SCM_BOOT_ADDR request in the IMEM
++	 * warmboot structure (id 0x401, flags 0x02 for CPU1, the wakeup
++	 * assembly address).  That is one call per CPU selector.  The
++	 * reference code sends a single call with the CPU0|CPU1 mask
++	 * (0x06), which this TrustZone does not apply to CPU0: the CPU0
++	 * power collapse then has no warm-boot address and never returns.
++	 * Register each possible CPU separately.
++	 */
++	static const unsigned int flags[] = {
++		SCM_FLAG_WARMBOOT_CPU0, SCM_FLAG_WARMBOOT_CPU1,
++		SCM_FLAG_WARMBOOT_CPU2, SCM_FLAG_WARMBOOT_CPU3,
++	};
++	unsigned int cpus = num_possible_cpus();
++	unsigned long entry = virt_to_phys(msm_pm_boot_entry);
++	int i, ret;
++
++	if (cpus < 1 || cpus > ARRAY_SIZE(flags)) {
+ 		__WARN();
+-
+-	return scm_set_boot_addr(virt_to_phys(msm_pm_boot_entry), flag);
++		return -EINVAL;
++	}
++	for (i = 0; i < cpus; i++) {
++		ret = scm_set_boot_addr(entry, flags[i]);
++		if (ret)
++			return ret;
++	}
++	return 0;
+ }
+ 
+ static void msm_pm_config_tz_before_pc(unsigned int cpu,
+-- 
+2.7.4
+

@@ -97,7 +97,7 @@ exec 0</dev/null 1>/dev/kmsg 2>&1
 
 log() { echo "Q20-INIT: $*" > /dev/kmsg; }
 
-HOLD=20 HALT=0 USB=acm SDW=0 WSCAN=0 SUS=0 IDLE=0
+HOLD=20 HALT=0 USB=acm SDW=0 WSCAN=0 SUS=0 IDLE=0 C1D=0
 for w in $(cat /proc/cmdline); do
 	case "$w" in
 	q20init.hold=*) HOLD=${w#q20init.hold=} ;;
@@ -106,6 +106,7 @@ for w in $(cat /proc/cmdline); do
 	q20init.wifiscan) WSCAN=1 ;;
 	q20init.suspend=*) SUS=${w#q20init.suspend=} ;;
 	q20init.idlecheck) IDLE=1 ;;
+	q20init.cpu1down) C1D=1 ;;
 	q20init.usb=*) USB=${w#q20init.usb=} ;;
 	esac
 done
@@ -136,8 +137,8 @@ if [ $SUS -gt 0 ]; then
 fi
 if [ $SUS -gt 0 ]; then
 	case " $(cat /proc/cmdline) " in
-	*" q20_smp=off "*) ;;
-	*) log "suspend: warning: q20_smp is not off" ;;
+	*" q20_smp=off "*|*" q20_smp=hotplug "*) ;;
+	*) log "suspend: warning: q20_smp is neither off nor hotplug" ;;
 	esac
 	case " $(cat /proc/cmdline) " in
 	*" q20_tft=off "*) ;;
@@ -150,6 +151,13 @@ if [ $SUS -gt 0 ]; then
 		echo "$SUS" > $O || log "suspend: writing $SUS to $O failed"
 	else
 		log "suspend: $O is not writable; the sleep-time override is not set"
+	fi
+	if [ "$C1D" = 1 ]; then
+		log "suspend: offlining CPU1 first (q20init.cpu1down)"
+		echo 0 > /sys/devices/system/cpu/cpu1/online 2>/dev/null && \
+			log "suspend: CPU1 offline request returned" || \
+			log "suspend: CPU1 offline request failed"
+		sleep 1
 	fi
 	log "suspend: before: state=[$(cat /sys/power/state 2>/dev/null)] override=$(cat $O 2>/dev/null) wake_lock=[$(cat /sys/power/wake_lock 2>/dev/null | tr '\n' ' ')]"
 	T=$(cut -d. -f1 /proc/uptime)

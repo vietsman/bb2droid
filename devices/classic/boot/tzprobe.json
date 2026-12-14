@@ -1,0 +1,6 @@
+{
+  "load_addr": "0x90000100",
+  "zimage": "0x92000000",
+  "trace_object": "0xBFEFB000",
+  "cmdline": "q20_smp=off q20_suspend=deep q20_rpm_mem=25 q20_rpm_levels=9 q20_tft=off q20_tz=pet q20_wdt=takeover q20_wdt_max=0 q20_charge=off q20_idle=spin q20_pc=suspend q20_tzdiag=on q20_tzprobe=on q20_modem=off q20_audio=off q20_wifi=off q20_bt=off q20_usb=off q20_sd=off q20_fb=off q20_gpu=off q20_torch=off q20_cam=off q20_cpufreq=off q20_screenoff=off q20_standby=off q20_kbd=off q20_touch=off q20_tpad=off q20_bl=off q20_batt=off q20_thermal=off q20_vib=off q20_sensors=off q20_ramcon=0x40000@0xBFF3B000 q20init.usb=off q20init.hold=20 ignore_loglevel rpm_resources.debug_mask=0 spm_v2.debug_mask=0 mpm.debug_mask=1 pm_8x60.debug_mask=2 no_console_suspend"
+}

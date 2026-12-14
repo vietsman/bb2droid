@@ -138,7 +138,7 @@ CPU that misses a round is logged and WFI goes off again.
 
 ### Deep suspend (test configuration, not run on a phone yet)
 
-`CONFIG_Q20_SUSPEND` (`arch/arm/mach-msm/board-q20-suspend.c`, patches 0146-0166) is the first step
+`CONFIG_Q20_SUSPEND` (`arch/arm/mach-msm/board-q20-suspend.c`, patches 0146-0175) is the first step
 towards the suspend path BB10 uses. BB10 does not stop at a WFI: its power manager
 (`devpm-msm8960.so` and the Qualcomm QNP library `powermgr_asic_8960.so`) puts the AP into
 RPM-assisted power collapse with SPM sequences, the RPM sleep set, the MPM wakeup map and a
@@ -174,6 +174,16 @@ keeps PXO on.  The next step is the TrustZone entry protocol, not the kernel sid
 `pwrMgrUtils_wakeup_asm` at physical 0x810A5414, L1 page tables at 0x81F03000/0x81F04000 and a
 descriptor at 0x2807F040, and the exact `scm_set_boot_addr` argument (code entry vs descriptor/page
 table) still has to be established from `powermgr_asic_8960.so`.
+
+Later on 2026-12-14 the TZ diagnostic page was located (physical 0x2a03d000, per-CPU records at
+0xa4 + 0x18*CPU; TZ-written and read-only to Linux) and BB10's own CPU0 suspend was captured: it
+collapses CPU0 through TZ (`cpu_vdd0.power_collapse_rpmhs`, `spm_core0.handshake_with_rpm`,
+`l2_cache.no_retention`, `vdd_dig_svs.svs_min_level`, `afab.afab_min_level`) and the TZ record then
+shows CPU0 at 0x810a5414 with 643 successful entries. Linux's CAF cpuidle registers Core0 states
+only, and a test mode that offlined CPU1 through its TZ die path still did not make CPU0 return.
+The IMEM warmboot structure at 0x2a03fb00 (and the prepared boot-address request at 0x2a03fc20)
+is writable from Linux, but sending that prepared command is rejected (-18) and the marker stub
+never ran. The remaining work is the exact TZ warmboot descriptor/PC-entry protocol.
 
 The voltage corners are still the reference table's 750 mV, 1.05 V and 1.15 V; the
 Classic's own corners were not read live, so they are the next check if the collapse fails. The SAW2 initialisation values are the live ones read from BB10 on the

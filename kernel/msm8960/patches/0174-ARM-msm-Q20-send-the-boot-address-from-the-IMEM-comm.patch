@@ -1,0 +1,158 @@
+From 75d201dbbe78bddb26dde05a6f5361031b854ddd Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 16:28:28 +0000
+Subject: [PATCH] ARM: msm: Q20: send the boot address from the IMEM command
+ QNX uses
+
+QNX keeps a prepared SCM_BOOT_ADDR command in the IMEM page at physical
+0x2a03fc20: id 0x401, flags 0x02 (CPU1) and the wakeup assembly address
+0x810a5414, followed by a response word.  Linux's scm_set_boot_addr()
+builds the same command in a kmalloc'd DDR buffer; if the Q20 TrustZone
+reads the boot request out of the fixed IMEM location instead, the DDR
+copy has no effect.
+
+q20_tzimem=on writes the command for CPU0 (flags 0x04) with the marker
+stub as the address into that IMEM slot, checks the page is writable,
+and sends it with scm_call_cmd_phys(), the raw SMC that points at the
+prepared command.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 52 +++++++++++++++++++++++++++++++++++
+ arch/arm/mach-msm/include/mach/scm.h  |  3 ++
+ arch/arm/mach-msm/scm.c               | 35 +++++++++++++++++++++++
+ 3 files changed, 90 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 72d845c..0eec239 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -462,6 +462,22 @@ early_param("q20_tzprobe", q20_tzprobe_setup);
+  * collapse, the stub runs and writes 0x513203f3 to word 0x3f3.
+  */
+ static bool q20_tzpage;
++
++/*
++ * q20_tzimem=on: write the prepared SCM_BOOT_ADDR command that QNX keeps
++ * at physical 0x2a03fc20 (id 0x401, flags, address) for CPU0, pointing it
++ * at the marker stub, and send it from there.  The Q20's TrustZone may read
++ * the boot address out of this IMEM request rather than out of the
++ * kmalloc'd command buffer that scm_set_boot_addr() passes in DDR.
++ */
++static bool q20_tzimem;
++static int __init q20_tzimem_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_tzimem = true;
++	return 0;
++}
++early_param("q20_tzimem", q20_tzimem_setup);
+ static int __init q20_tzpage_setup(char *p)
+ {
+ 	if (p && !strcmp(p, "on"))
+@@ -675,6 +691,42 @@ static void __init q20_suspend_deep_init(void)
+ 	if (q20_tzpage)
+ 		q20_tzpage_set_stub();
+ 
++	if (q20_tzimem && q20_bc_phys_addr) {
++		void __iomem *imem = MSM_IMEM_BASE;
++		u32 *code = (u32 *)(Q20_BC_VIRT_OF(q20_bc_phys_addr) + 0x800);
++		u32 wb = q20_bc_phys_addr + 0x800;
++		volatile u32 *p = (volatile u32 *)(imem + 0xc20);
++		u32 saved[8];
++		int i, rc;
++
++		for (i = 0; i < ARRAY_SIZE(q20_tz_stub_words); i++)
++			code[i] = q20_tz_stub_words[i];
++		wmb();
++
++		for (i = 0; i < 8; i++)
++			saved[i] = p[i];
++		writel(0x12345678, imem + 0xcf0);
++		wmb();
++		pr_info("q20: tzimem: imem %p write/read %08x -> %08x\n",
++			imem, 0x12345678, readl(imem + 0xcf0));
++		writel(saved[7], imem + 0xcf0);
++
++		p[0] = 0xc;
++		p[1] = 0xc;
++		p[2] = 1;
++		p[3] = 0x401;
++		p[4] = SCM_FLAG_WARMBOOT_CPU0;
++		p[5] = wb;
++		p[6] = saved[6];
++		p[7] = saved[7];
++		wmb();
++		pr_info("q20: tzimem: cmd %08x %08x %08x %08x %08x %08x -> %08x %08x\n",
++			p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
++		rc = scm_call_cmd_phys(0x2a03fc20);
++		pr_info("q20: tzimem: scm_call_cmd_phys rc %d, now %08x %08x\n",
++			rc, p[3], p[4]);
++	}
++
+ 	if (q20_tzprobe && q20_bc_phys_addr) {
+ 		static const u32 flags[] = {0x04, 0x02, 0x06, 0x01, 0x08, 0x10, 0x40};
+ 		char tag[16];
+diff --git a/arch/arm/mach-msm/include/mach/scm.h b/arch/arm/mach-msm/include/mach/scm.h
+index 5564b70..6c3f124 100644
+--- a/arch/arm/mach-msm/include/mach/scm.h
++++ b/arch/arm/mach-msm/include/mach/scm.h
+@@ -42,6 +42,9 @@ extern int scm_call_noalloc(u32 svc_id, u32 cmd_id, const void *cmd_buf,
+ 
+ 
+ extern s32 scm_call_atomic1(u32 svc, u32 cmd, u32 arg1);
++#ifdef CONFIG_Q20_SUSPEND
++extern s32 scm_call_cmd_phys(u32 cmd_phys);
++#endif
+ extern s32 scm_call_atomic2(u32 svc, u32 cmd, u32 arg1, u32 arg2);
+ extern s32 scm_call_atomic3(u32 svc, u32 cmd, u32 arg1, u32 arg2, u32 arg3);
+ extern s32 scm_call_atomic4_3(u32 svc, u32 cmd, u32 arg1, u32 arg2, u32 arg3,
+diff --git a/arch/arm/mach-msm/scm.c b/arch/arm/mach-msm/scm.c
+index bb752a5..2c0ef35 100644
+--- a/arch/arm/mach-msm/scm.c
++++ b/arch/arm/mach-msm/scm.c
+@@ -351,6 +351,41 @@ EXPORT_SYMBOL(scm_call_atomic1);
+ 
+ #ifdef CONFIG_Q20_SUSPEND
+ /**
++ * scm_call_cmd_phys() - send a prepared scm_command from a physical address
++ * @cmd_phys: physical address of the command structure
++ *
++ * Same entry sequence as smc() in this file, but the command buffer is
++ * already built in preserved memory (the IMEM warm-boot request QNX keeps
++ * at 0x2a03fc20).  Used by the Q20 power-collapse test only.
++ */
++s32 scm_call_cmd_phys(u32 cmd_phys)
++{
++	int context_id;
++	register u32 r0 asm("r0") = 1;
++	register u32 r1 asm("r1") = (u32)&context_id;
++	register u32 r2 asm("r2") = cmd_phys;
++
++	do {
++		asm volatile(
++			__asmeq("%0", "r0")
++			__asmeq("%1", "r0")
++			__asmeq("%2", "r1")
++			__asmeq("%3", "r2")
++#ifdef REQUIRES_SEC
++			".arch_extension sec\n"
++#endif
++			"smc	#0	@ switch to secure world\n"
++			: "=r" (r0)
++			: "r" (r0), "r" (r1), "r" (r2)
++			: "r3");
++	} while (r0 == SCM_INTERRUPTED);
++
++	return r0;
++}
++#endif
++
++#ifdef CONFIG_Q20_SUSPEND
++/**
+  * scm_call_terminate_pc_bare() - BB10's form of SCM_CMD_TERMINATE_PC
+  *
+  * BB10's powermgr_asic_8960.so enters TrustZone power collapse with
+-- 
+2.7.4
+

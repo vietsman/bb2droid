@@ -1,0 +1,83 @@
+From 2ce0cd3f8bc4daf2df1744bf25360abab94cba12 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 16:41:49 +0000
+Subject: [PATCH] ARM: msm: Q20: fix the IMEM boot-address test mapping
+
+This kernel deliberately does not map IMEM at MSM_IMEM_BASE (patch
+0008), so q20_tzimem=on oopsed at 0xfa00ac20 before it could read or
+write the prepared SCM_BOOT_ADDR command.  Map the IMEM page with
+ioremap() instead, as q20_tzdiag_dump() already does, and use readl/
+writel for the saved request, the writability check and the command.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 33 ++++++++++++++++++++-------------
+ 1 file changed, 20 insertions(+), 13 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 0eec239..23f7fe8 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -692,10 +692,9 @@ static void __init q20_suspend_deep_init(void)
+ 		q20_tzpage_set_stub();
+ 
+ 	if (q20_tzimem && q20_bc_phys_addr) {
+-		void __iomem *imem = MSM_IMEM_BASE;
++		void __iomem *imem = ioremap(0x2a03f000, 0x1000);
+ 		u32 *code = (u32 *)(Q20_BC_VIRT_OF(q20_bc_phys_addr) + 0x800);
+ 		u32 wb = q20_bc_phys_addr + 0x800;
+-		volatile u32 *p = (volatile u32 *)(imem + 0xc20);
+ 		u32 saved[8];
+ 		int i, rc;
+ 
+@@ -703,28 +702,36 @@ static void __init q20_suspend_deep_init(void)
+ 			code[i] = q20_tz_stub_words[i];
+ 		wmb();
+ 
++		if (!imem) {
++			pr_err("q20: tzimem: ioremap failed\n");
++			return;
++		}
+ 		for (i = 0; i < 8; i++)
+-			saved[i] = p[i];
++			saved[i] = readl(imem + 0xc20 + i * 4);
+ 		writel(0x12345678, imem + 0xcf0);
+ 		wmb();
+ 		pr_info("q20: tzimem: imem %p write/read %08x -> %08x\n",
+ 			imem, 0x12345678, readl(imem + 0xcf0));
+ 		writel(saved[7], imem + 0xcf0);
+ 
+-		p[0] = 0xc;
+-		p[1] = 0xc;
+-		p[2] = 1;
+-		p[3] = 0x401;
+-		p[4] = SCM_FLAG_WARMBOOT_CPU0;
+-		p[5] = wb;
+-		p[6] = saved[6];
+-		p[7] = saved[7];
++		writel(0xc, imem + 0xc20);
++		writel(0xc, imem + 0xc24);
++		writel(1, imem + 0xc28);
++		writel(0x401, imem + 0xc2c);
++		writel(SCM_FLAG_WARMBOOT_CPU0, imem + 0xc30);
++		writel(wb, imem + 0xc34);
++		writel(saved[6], imem + 0xc38);
++		writel(saved[7], imem + 0xc3c);
+ 		wmb();
+ 		pr_info("q20: tzimem: cmd %08x %08x %08x %08x %08x %08x -> %08x %08x\n",
+-			p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
++			readl(imem + 0xc20), readl(imem + 0xc24),
++			readl(imem + 0xc28), readl(imem + 0xc2c),
++			readl(imem + 0xc30), readl(imem + 0xc34),
++			readl(imem + 0xc38), readl(imem + 0xc3c));
+ 		rc = scm_call_cmd_phys(0x2a03fc20);
+ 		pr_info("q20: tzimem: scm_call_cmd_phys rc %d, now %08x %08x\n",
+-			rc, p[3], p[4]);
++			rc, readl(imem + 0xc2c), readl(imem + 0xc30));
++		iounmap(imem);
+ 	}
+ 
+ 	if (q20_tzprobe && q20_bc_phys_addr) {
+-- 
+2.7.4
+

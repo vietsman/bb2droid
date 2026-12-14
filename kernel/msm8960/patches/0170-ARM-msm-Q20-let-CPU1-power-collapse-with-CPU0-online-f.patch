@@ -1,0 +1,62 @@
+From 32bb32e439cbe769e6375a07ae55c7106c10d9c8 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 15:56:03 +0000
+Subject: [PATCH] ARM: msm: Q20: let CPU1 power collapse with CPU0 online for
+ the test
+
+The stock idle policy forbids power collapse whenever more than one CPU
+is online.  BB10 does exactly that on CPU1, and the Q20 board cannot
+hotplug CPU1, so our CPU0 suspend always ran with CPU1 still in the
+loader's WFE stub rather than in the SPM/TrustZone power-collapse state
+that BB10 has when it suspends CPU0.
+
+q20_multi_pc=on lifts the check for CPU1 only (dev->cpu == 1).  The test
+keeps CPU0 running, so a failed CPU1 collapse still recovers through the
+hold timer, and a successful one shows whether the Linux SPM/TZ call
+works on the core BB10 uses.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/pm-8x60.c | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index c8fd97f..8797739 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -483,6 +483,22 @@ static void msm_pm_restore_cpu_reg(void)
+ static void *msm_pm_idle_rs_limits;
+ static bool msm_pm_use_qtimer;
+ 
++/*
++ * q20_multi_pc=on: let CPU1 enter power collapse while CPU0 is online.
++ * The stock check below forbids any power collapse when more than one CPU
++ * is online; BB10's idle does exactly this on CPU1, and the Q20 board
++ * cannot hotplug CPU1, so a test needs the exception.  CPU0 is still
++ * excluded (dev->cpu == 0 keeps the stock behaviour).
++ */
++static bool q20_multi_pc;
++static int __init q20_multi_pc_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_multi_pc = true;
++	return 0;
++}
++early_param("q20_multi_pc", q20_multi_pc_setup);
++
+ #ifdef CONFIG_Q20_SUSPEND
+ /*
+  * q20_tzpc=bare: use BB10's bare SMC form for SCM_CMD_TERMINATE_PC instead
+@@ -852,7 +868,8 @@ int msm_pm_idle_prepare(struct cpuidle_device *dev,
+ 
+ 		switch (mode) {
+ 		case MSM_PM_SLEEP_MODE_POWER_COLLAPSE:
+-			if (num_online_cpus() > 1 || cpu_maps_is_updating()) {
++			if ((num_online_cpus() > 1 || cpu_maps_is_updating()) &&
++			    !(q20_multi_pc && dev->cpu == 1)) {
+ 				allow = false;
+ 				break;
+ 			}
+-- 
+2.7.4
+

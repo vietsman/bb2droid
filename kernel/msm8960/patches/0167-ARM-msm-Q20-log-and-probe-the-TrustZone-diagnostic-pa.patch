@@ -1,0 +1,119 @@
+From 84063a11cfcbd7c513c0ba8f669c31460f634cad Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 12:36:26 +0000
+Subject: [PATCH] ARM: msm: Q20: log and probe the TrustZone diagnostic page
+
+The TZ diag page is at physical 0x2A03D000 (libamss_asic_8960.so's
+tzdiag_pdbg_init maps 0x2A03D720, which points there).  Its per-CPU
+records at 0xa4 + 0x18*CPU hold the warmboot counters, the registered
+warmboot jump address and the saved first instruction.  BB10 leaves
+CPU0's record all zero and only CPU1 has 0x810a5414.
+
+q20_tzdiag=on logs the page right after msm_pm_boot_init(), and
+q20_tzprobe=on registers a distinct address with each candidate
+warmboot flag and logs the page again after every call.  The boot needs
+no collapse (q20_pc=suspend), so the slot each flag writes is visible
+from the kernel log, and the records persist for the post-boot pdbg
+read as a second check.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 75 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 75 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 1106d73..4dc79f0 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -420,6 +420,62 @@ static struct msm_pm_boot_platform_data q20_pm_boot_data __initdata = {
+ #define Q20_WAKE_MPM_PIN	5	/* GPIO 104, board-8960-pmic.c */
+ 
+ /*
++ * TZ diagnostic page (libamss_asic_8960.so's tzdiag_pdbg_init maps physical
++ * 0x2A03D720, whose first word points at 0x2A03D000).  The page starts with
++ * 0x747a6461 ("tzda"), then the per-CPU power-collapse records at
++ * 0xa4 + 0x18*CPU: entry counter, exit counter, PC entry, PC exit, warmboot
++ * jump address, saved first instruction.  CPU0's record is all zero in BB10
++ * (it never collapses CPU0); CPU1's holds 0x810a5414 and its counters.
++ * q20_tzdiag=on logs the page; q20_tzprobe=on registers a distinct address
++ * with each candidate warmboot flag and logs the page after every call, so
++ * the slot each flag writes is visible without collapsing anything.
++ */
++#define Q20_TZDIAG_PHYS		0x2A03D000
++#define Q20_TZDIAG_RECORD	0xA4
++#define Q20_TZDIAG_STRIDE	0x18
++#define Q20_TZDIAG_CPU_MAX	2
++
++static bool q20_tzdiag, q20_tzprobe;
++static int __init q20_tzdiag_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_tzdiag = true;
++	return 0;
++}
++early_param("q20_tzdiag", q20_tzdiag_setup);
++
++static int __init q20_tzprobe_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_tzprobe = true;
++	return 0;
++}
++early_param("q20_tzprobe", q20_tzprobe_setup);
++
++static void __init q20_tzdiag_dump(const char *tag)
++{
++	void __iomem *d;
++	int cpu;
++
++	d = ioremap(Q20_TZDIAG_PHYS, 0x1000);
++	if (!d) {
++		pr_err("q20: tzdiag %s: ioremap failed\n", tag);
++		return;
++	}
++	pr_info("q20: tzdiag %s: magic %08x version %u cpus %u\n", tag,
++		readl(d), readl(d + 4), readl(d + 8));
++	for (cpu = 0; cpu < Q20_TZDIAG_CPU_MAX; cpu++) {
++		void __iomem *r = d + Q20_TZDIAG_RECORD +
++					Q20_TZDIAG_STRIDE * cpu;
++
++		pr_info("q20: tzdiag %s: cpu%d entry %u exit %u pc_in %u pc_out %u wbaddr %08x instr %08x\n",
++			tag, cpu, readl(r), readl(r + 4), readl(r + 8),
++			readl(r + 0xc), readl(r + 0x10), readl(r + 0x14));
++	}
++	iounmap(d);
++}
++
++/*
+  * q20_rpmctl=<n>: write MSM_RPM_ID_RPM_CTL with <n> in the active set before
+  * the collapse.  BB10 keeps it at 6 (read from the live RPM request page,
+  * hardware id 18); Linux has no other writer for it besides the debug sysfs,
+@@ -565,6 +621,25 @@ static void __init q20_suspend_deep_init(void)
+ 		return;
+ 	}
+ 
++	if (q20_tzdiag)
++		q20_tzdiag_dump("boot_init");
++
++	if (q20_tzprobe && q20_bc_phys_addr) {
++		static const u32 flags[] = {0x04, 0x02, 0x06, 0x01, 0x08, 0x10, 0x40};
++		char tag[16];
++		int i;
++
++		for (i = 0; i < ARRAY_SIZE(flags); i++) {
++			unsigned long addr = q20_bc_phys_addr + 0x900 + i * 0x10;
++
++			rc = scm_set_boot_addr(addr, flags[i]);
++			scnprintf(tag, sizeof(tag), "flag %02x", flags[i]);
++			pr_info("q20: tzdiag probe: %s -> phys %#lx rc %d\n",
++				tag, addr, rc);
++			q20_tzdiag_dump(tag);
++		}
++	}
++
+ 	/*
+ 	 * board-q20-idle.c marked these unsupported at early_initcall.  Only
+ 	 * CPU0's system-suspend power collapse is enabled here; runtime idle
+-- 
+2.7.4
+

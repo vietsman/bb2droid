@@ -1,0 +1,68 @@
+From 20010364234dcea070e069cfbdc003b568546854 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 16:04:25 +0000
+Subject: [PATCH] ARM: msm: Q20: allow CPU1 to go offline through the TZ
+ power-collapse path
+
+BB10 suspends CPU0 with CPU1 already in TrustZone power collapse.  Linux
+can only power-collapse CPU1 through hotplug (the cpuidle driver registers
+Core0 states only), and the Q20 board refuses CPU1 offline.  The deep
+init now sets the SPMs up, so let a test take CPU1 down through the
+generic dynamic-hotplug path: platform_do_lowpower() calls
+msm_pm_cpu_enter_lowpower(1), i.e. the SPM sequence plus the same TZ
+call BB10 uses.
+
+q20_smp=hotplug allows that offline; q20init.cpu1down offlines CPU1 just
+before the test's echo mem.  CPU0 keeps running until the suspend, so a
+failed CPU1 collapse still recovers through the hold timer.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/platsmp-q20.c | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-msm/platsmp-q20.c b/arch/arm/mach-msm/platsmp-q20.c
+index 59d78f8..7020a7c 100644
+--- a/arch/arm/mach-msm/platsmp-q20.c
++++ b/arch/arm/mach-msm/platsmp-q20.c
+@@ -85,7 +85,7 @@ struct q20_smp_boot_words q20_smp_boot __cacheline_aligned = { 0, 0 };
+ /* hotplug.c wants this; nothing here waits on it but boot_secondary(). */
+ volatile int pen_release = -1;
+ 
+-enum { Q20_SMP_OFF, Q20_SMP_MANUAL, Q20_SMP_BOOT };
++enum { Q20_SMP_OFF, Q20_SMP_MANUAL, Q20_SMP_BOOT, Q20_SMP_HOTPLUG };
+ static int q20_smp_mode = Q20_SMP_OFF;
+ static unsigned long q20_smp_park_pa;
+ static bool q20_smp_park_given;
+@@ -112,6 +112,8 @@ static int __init q20_smp_setup(char *p)
+ 		q20_smp_mode = Q20_SMP_MANUAL;
+ 	else if (!strcmp(p, "boot"))
+ 		q20_smp_mode = Q20_SMP_BOOT;
++	else if (!strcmp(p, "hotplug"))
++		q20_smp_mode = Q20_SMP_HOTPLUG;
+ 	else
+ 		return -EINVAL;
+ 	return 0;
+@@ -541,6 +543,10 @@ static int __cpuinit q20_smp_cpu_event(struct notifier_block *nb,
+ 		}
+ 		break;
+ 	case CPU_DOWN_PREPARE:
++		if (q20_smp_mode == Q20_SMP_HOTPLUG) {
++			pr_warn("q20: smp: test: letting CPU1 go offline through the TZ power-collapse path\n");
++			return NOTIFY_OK;
++		}
+ 		pr_warn("q20: smp: CPU1 cannot be taken offline on this board\n");
+ 		return notifier_from_errno(-EPERM);
+ 	}
+@@ -554,7 +560,7 @@ static struct notifier_block __refdata q20_smp_cpu_nb = {
+ 
+ static int q20_smp_proc_show(struct seq_file *m, void *v)
+ {
+-	static const char * const modes[] = { "off", "manual", "boot" };
++	static const char * const modes[] = { "off", "manual", "boot", "hotplug" };
+ 
+ 	seq_printf(m, "mode %s\n", modes[q20_smp_mode]);
+ 	seq_printf(m, "cpu1 possible %d present %d online %d\n",
+-- 
+2.7.4
+

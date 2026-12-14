@@ -1,0 +1,52 @@
+From 48cbd6c49b78d83a933ddc266ad38984c6b2982a Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 16:15:12 +0000
+Subject: [PATCH] ARM: msm: Q20: enable CPU1's power collapse whenever CPU1 is
+ possible
+
+The dynamic-hotplug die path calls msm_pm_cpu_enter_lowpower(), which
+selects the power-collapse mode from the suspend flags, not the idle
+ones.  q20_pc=cpu1 had left CPU1's suspend_enabled at 0, so the first
+hotplug test only put CPU1 into WFI (and the CPU1 offline request
+returned in 2 ms).
+
+Enable both of CPU1's flag sets whenever CPU1 is a possible CPU, so the
+die path runs the SPM sequence and the TrustZone call, the state BB10
+has when it suspends CPU0.  CPU0's flags still follow q20_pc=.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index c5c4c8c..72d845c 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -705,7 +705,7 @@ static void __init q20_suspend_deep_init(void)
+ 	pc->suspend_enabled = (q20_pc_mode == Q20_PC_BOTH ||
+ 			       q20_pc_mode == Q20_PC_SUSPEND);
+ 
+-	if (q20_pc_mode == Q20_PC_CPU1 && num_possible_cpus() > 1) {
++	if (num_possible_cpus() > 1) {
+ 		struct msm_pm_platform_data *pc1 =
+ 			&msm_pm_sleep_modes[MSM_PM_MODE(1,
+ 					MSM_PM_SLEEP_MODE_POWER_COLLAPSE)];
+@@ -713,8 +713,12 @@ static void __init q20_suspend_deep_init(void)
+ 		pc1->idle_supported = 1;
+ 		pc1->suspend_supported = 1;
+ 		pc1->idle_enabled = 1;
+-		pc1->suspend_enabled = 0;
+-		pr_info("q20: suspend: CPU1 power collapse enabled for idle\n");
++		/*
++		 * The dynamic-hotplug die path (msm_pm_cpu_enter_lowpower)
++		 * checks the suspend flags, so both sets are enabled.
++		 */
++		pc1->suspend_enabled = 1;
++		pr_info("q20: suspend: CPU1 power collapse enabled (idle and hotplug)\n");
+ 	}
+ 
+ 	pr_info("q20: suspend: power collapse idle %d suspend %d (q20_pc=%s)\n",
+-- 
+2.7.4
+

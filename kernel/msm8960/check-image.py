@@ -980,6 +980,8 @@ def check_vmlinux(elf, cfg):
         elif kind == 'word' and not (elf.section_of(loc)['flags'] & 4) and DEAD_OK.match(nm):
             row('note', '0x%08x %s' % (v, what), desc + ': resource of a device that is not registered')
             seeds.append((a, sz, nm))
+        elif IMEM_TEST_OK.match(nm):
+            row('OK', '0x%08x %s' % (v, what), desc + ': reviewed Q20 test (q20_tzimem): writes the prepared SCM_BOOT_ADDR command QNX keeps at physical 0x2a03fc20, checks the page is writable and logs the readback; test configuration only')
         else:
             row('FAIL', '0x%08x %s' % (v, what), desc + ': code or unknown data points at IMEM')
     if seeds:
@@ -1397,6 +1399,10 @@ CALL_OK_ANDROID.update({
     ('msm_mpm_set_pin_wake', 'q20_suspend_init'): 'the same pin in the suspend wake set; q20_wake=mpm only',
     ('scm_set_boot_addr', 'q20_suspend_init'): 'q20_tzstub=on only: registers the six-instruction marker stub as the TrustZone warm-boot address instead of msm_pm_boot_init\'s msm_pm_boot_entry; test configuration only',
     ('msm_rpm_set', 'q20_suspend_init'): 'q20_rpmctl=<n> only: writes RPM_CTL in the active set before the collapse (BB10 keeps it at 6); test configuration only',
+    ('scm_call_cmd_phys', 'q20_suspend_init'): 'q20_tzimem=on only: sends the prepared SCM_BOOT_ADDR command QNX keeps at physical 0x2a03fc20 (id 0x401, CPU0 flag 0x04, marker stub address); test configuration only',
+    ('__arm_ioremap', 'q20_tzdiag_dump'): 'q20_tzdiag=on only: maps the TZ diagnostic page at physical 0x2A03D000 and reads the per-CPU warmboot records (readl only) for the log; test configuration only',
+    ('__arm_ioremap', 'q20_tzpage_set_stub'): 'q20_tzpage=on only: maps the same page and writes CPU0\'s warmboot jump address and saved first instruction (the two words BB10 keeps for CPU1) before the collapse; test configuration only',
+    ('__arm_ioremap', 'q20_suspend_init'): 'q20_tzpage=on only (inlined q20_tzpage_set_stub): maps the TZ diagnostic page at physical 0x2A03D000 to write CPU0\'s warmboot jump address and saved first instruction before the collapse; test configuration only',
 })
 CG_ROOTS = ['start_kernel', 'kernel_init', 'init_post', 'q20_map_io', 'q20_reserve', 'q20_init_irq',
             'q20_timer_init', 'msm_timer_init', 'q20_init_machine', 'q20_init_early', 'q20_wdt_timer_fn',
@@ -1733,6 +1739,7 @@ SMC_OK = {
     'scm_call_atomic4_3': 'scm.c: SCM call with register arguments',
     'scm_get_version': 'scm.c: SCM version query',
     'scm_call_terminate_pc_bare': 'scm.c (CONFIG_Q20_SUSPEND): BB10-style bare SCM_CMD_TERMINATE_PC, r0 = 0x00402000 as powermgr_asic_8960.so 0x153e8 does; idle-v7.S calls it only with q20_tzpc=bare',
+    'scm_call_cmd_phys': 'scm.c (CONFIG_Q20_SUSPEND): raw smc() for a prepared command at a given physical address (q20_tzimem sends the IMEM SCM_BOOT_ADDR request); test configuration only',
 }
 SMC_OK_ANDROID = {
     'q20_tz_smc': 'smc of the stock TZ watchdog pet (q20-tz-smc.S). Same instruction sequence as payload_smc of the payload',
@@ -1822,6 +1829,7 @@ IOMAP_OK = [
 # Accepted with --android only. In the minimal configuration these functions must not be on the init path, so they are not in the list above.
 IOMAP_OK_ANDROID = [
     ('RPM', r'^q20_suspend_init$', 'test configuration only (CONFIG_Q20_SUSPEND): reads the request, acknowledge and control words of RPM_CTL (hardware id 18) at 0x600/0xa00/0x400 for the log, and with q20_rpmctl=<n> writes that word in the active set through msm_rpm_set'),
+    ('IMEM', r'^q20_suspend_init$', 'test configuration only (q20_tzimem): reads the IMEM page at 0x2a03f000 and writes the prepared SCM_BOOT_ADDR command at 0x2a03fc20 with the marker stub address, then sends it with scm_call_cmd_phys()'),
     ('TLMM', r'^__msm_gpio_(get_inout|set_inout|set_config_direction|get_intr_cfg_enable|set_intr_cfg_enable'
              r'|set_intr_cfg_type|get_intr_status|set_intr_status|set_polarity)$',
      'gpio-msm-v2.c: only GPIO_IN_OUT, GPIO_INTR_CFG and GPIO_INTR_STATUS of the pins requested through the gpiolib and irq callbacks (79, 42, 83-88)'),
@@ -1857,6 +1865,9 @@ IOMAP_OK_ANDROID = [
      'read only: GPIO_IN_OUT bit 0 of the attention lines TLMM 67 (touch) and 7 (trackpad) (the chip is read only while the line is low), the levels of 11 and 18 for sysfs info'),
     ('CLK_CTL', r'^q20_sd_dbg_set_ios$', 'only with q20_sd=debug or rw-debug, read only: SDC3_HCLK_CTL, CLK_HALT_DFAB_STATE (the controller is read only after seeing the bus clock run), SDC3_APPS_CLK_NS'),
 ]
+
+
+IMEM_TEST_OK = re.compile(r'^q20_suspend_init$')
 
 
 def check_iomap(img, elf, reach, func_at, start):
