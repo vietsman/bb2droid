@@ -1,0 +1,78 @@
+From d02c58e7a660dd68b0f2dba2c66465affe1ce873 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 03:31:17 +0000
+Subject: [PATCH] ARM: msm: Q20: cap the RPM sleep levels for the first test
+
+The nine-level reference table ends with VDD_MEM and VDD_DIG at their
+retention corners.  The Classic uses LDO25 and its own corners were not
+read live, so add q20_rpm_levels=1..9 (default 9): 4 stops at the first
+RPM-assisted power collapse with VDD still on, and a test can deepen the
+path by changing one command-line word without rebuilding the kernel.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/Kconfig             |  2 ++
+ arch/arm/mach-msm/board-q20-suspend.c | 27 +++++++++++++++++++++++++++
+ 2 files changed, 29 insertions(+)
+
+diff --git a/arch/arm/mach-msm/Kconfig b/arch/arm/mach-msm/Kconfig
+index 9702eac..eef3d6e 100644
+--- a/arch/arm/mach-msm/Kconfig
++++ b/arch/arm/mach-msm/Kconfig
+@@ -1343,6 +1343,8 @@ config Q20_SUSPEND
+ 	  levels are the reference table (VDD_DIG on SMPS3, VDD_MEM on LDO25).
+ 	  q20_rpm_mem=24|25 selects the reference board's LDO24 or the Classic's
+ 	  LDO25 for VDD_MEM without rebuilding the kernel (default 25).
++	  q20_rpm_levels=1..9 stops at an earlier RPM sleep level (default 9;
++	  4 is the first RPM-assisted power collapse with VDD still on).
+ 	  The PMIC TFT watchdog and the TrustZone secure watchdog are not
+ 	  handled here: a test must stay below their deadlines.  Visible only
+ 	  with the test initramfs built in.
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 17693af..a0db66a 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -71,6 +71,25 @@ static int __init q20_rpm_mem_setup(char *p)
+ }
+ early_param("q20_rpm_mem", q20_rpm_mem_setup);
+ 
++/*
++ * The RPM sleep table has nine levels.  A test can stop at an earlier one
++ * with q20_rpm_levels=<n>: 4 is the first RPM-assisted power collapse with
++ * VDD still on, 9 is the full table (default).  This lets the first test
++ * avoid the deepest VDD_MEM/VDD_DIG corners without a rebuild.
++ */
++static int q20_rpm_levels = 9;
++
++static int __init q20_rpm_levels_setup(char *p)
++{
++	unsigned long v;
++
++	if (!p || kstrtoul(p, 10, &v) || v < 1 || v > 9)
++		return -EINVAL;
++	q20_rpm_levels = v;
++	return 0;
++}
++early_param("q20_rpm_levels", q20_rpm_levels_setup);
++
+ /* ------------------------------------------------------------------ */
+ /* SPM data: BB10's live SAW2 and sequence memory (C1A2, 2026-12-14)    */
+ /* ------------------------------------------------------------------ */
+@@ -402,6 +421,14 @@ static void __init q20_suspend_deep_init(void)
+ 		q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_VDD_MEM_0],
+ 		q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_VDD_MEM_1]);
+ 
++	if (q20_rpm_levels < 1)
++		q20_rpm_levels = 1;
++	if (q20_rpm_levels > ARRAY_SIZE(q20_rpmrs_levels))
++		q20_rpm_levels = ARRAY_SIZE(q20_rpmrs_levels);
++	q20_rpmrs_data.num_levels = q20_rpm_levels;
++	pr_info("q20: suspend: RPM sleep levels %d of %d\n", q20_rpm_levels,
++		(int)ARRAY_SIZE(q20_rpmrs_levels));
++
+ 	rc = msm_rpmrs_levels_init(&q20_rpmrs_data);
+ 	if (rc) {
+ 		pr_err("q20: suspend: rpm sleep levels failed: %d\n", rc);
+-- 
+2.7.4
+
