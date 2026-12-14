@@ -1,0 +1,91 @@
+From 6ee74214b7c92f4f7070ce35b240b9f5c43d14eb Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 03:21:40 +0000
+Subject: [PATCH] ARM: msm: Q20: select LDO24 or LDO25 for VDD_MEM at boot
+
+The Classic uses LDO25 for the memory PAM rail; the reference table uses
+LDO24.  Keep LDO25 as the default and add q20_rpm_mem=24|25 so a test can
+try the other resource from the command line without rebuilding the
+kernel.  Deep init logs the chosen LDO and the two RPM resource IDs.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/Kconfig             |  2 ++
+ arch/arm/mach-msm/board-q20-suspend.c | 41 +++++++++++++++++++++++++++++++++++
+ 2 files changed, 43 insertions(+)
+
+diff --git a/arch/arm/mach-msm/Kconfig b/arch/arm/mach-msm/Kconfig
+index ed2bc33..9702eac 100644
+--- a/arch/arm/mach-msm/Kconfig
++++ b/arch/arm/mach-msm/Kconfig
+@@ -1341,6 +1341,8 @@ config Q20_SUSPEND
+ 	  The SPM sequences are the Qualcomm 8960 reference ones, which are
+ 	  also the sequences found in BB10's powermgr_asic_8960.so; the RPM
+ 	  levels are the reference table (VDD_DIG on SMPS3, VDD_MEM on LDO25).
++	  q20_rpm_mem=24|25 selects the reference board's LDO24 or the Classic's
++	  LDO25 for VDD_MEM without rebuilding the kernel (default 25).
+ 	  The PMIC TFT watchdog and the TrustZone secure watchdog are not
+ 	  handled here: a test must stay below their deadlines.  Visible only
+ 	  with the test initramfs built in.
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 685a916..17693af 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -49,6 +49,28 @@
+ #include "rpm_resources.h"
+ #include "spm.h"
+ 
++/*
++ * The Classic's memory PAM rail is LDO25 (pm_pam_mem_a_ldo25 in
++ * libpmic_npa-classicna.so); the reference board-8960 table uses LDO24.
++ * The command line can select the other one for a test without rebuilding
++ * the kernel: q20_rpm_mem=24|25 (default 25).
++ */
++static int q20_rpm_mem = 25;
++
++static int __init q20_rpm_mem_setup(char *p)
++{
++	if (!p)
++		return -EINVAL;
++	if (!strcmp(p, "24"))
++		q20_rpm_mem = 24;
++	else if (!strcmp(p, "25"))
++		q20_rpm_mem = 25;
++	else
++		return -EINVAL;
++	return 0;
++}
++early_param("q20_rpm_mem", q20_rpm_mem_setup);
++
+ /* ------------------------------------------------------------------ */
+ /* SPM data: BB10's live SAW2 and sequence memory (C1A2, 2026-12-14)    */
+ /* ------------------------------------------------------------------ */
+@@ -361,6 +383,25 @@ static void __init q20_suspend_deep_init(void)
+ 		return;
+ 	}
+ 
++	switch (q20_rpm_mem) {
++	case 24:
++		q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_VDD_MEM_0] =
++			MSM_RPM_ID_PM8921_L24_0;
++		q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_VDD_MEM_1] =
++			MSM_RPM_ID_PM8921_L24_1;
++		break;
++	default:
++		q20_rpm_mem = 25;
++		q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_VDD_MEM_0] =
++			MSM_RPM_ID_PM8921_L25_0;
++		q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_VDD_MEM_1] =
++			MSM_RPM_ID_PM8921_L25_1;
++		break;
++	}
++	pr_info("q20: suspend: VDD_MEM on LDO%d (RPM %d/%d)\n", q20_rpm_mem,
++		q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_VDD_MEM_0],
++		q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_VDD_MEM_1]);
++
+ 	rc = msm_rpmrs_levels_init(&q20_rpmrs_data);
+ 	if (rc) {
+ 		pr_err("q20: suspend: rpm sleep levels failed: %d\n", rc);
+-- 
+2.7.4
+

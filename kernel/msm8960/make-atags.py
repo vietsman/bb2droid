@@ -424,6 +424,7 @@ SWITCH_OPTIONS = {
     'q20_usb': (('Q20_USB',), ('off',)),
     'q20_usb_replug': (('Q20_USB_WATCH',), ('off',)),
     'q20_suspend': (('Q20_STAY_AWAKE',), ('allow',)),
+    'q20_rpm_mem': (('Q20_SUSPEND',), ('25',)),
     'q20_batt': (('Q20_BATT',), ('off',)),
     'q20_thermal': (('Q20_BATT',), ('off',)),
     'q20_tsens_cal': (('Q20_BATT',), ()),
