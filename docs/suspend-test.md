@@ -16,14 +16,16 @@ in about ten minutes.
 
 ## What it does
 
-- Kernel: `q20_android_test_defconfig`, 156 patches, `CONFIG_Q20_SUSPEND=y`. Patch 0147 uses
+- Kernel: `q20_android_test_defconfig`, 166 patches, `CONFIG_Q20_SUSPEND=y`. Patch 0147 uses
   BB10's live SAW2 values; patch 0148 puts VDD_MEM on the Classic's LDO25 (the reference
   board's LDO24 has no node in `libpmic_npa-classicna.so`), and patch 0149
   adds `q20_rpm_mem=24|25` to try the other resource, and patch 0150 adds
   `q20_rpm_levels=1..9` to stop at a shallower RPM sleep level.  Patches 0151-0156 make the
   levels available with CPU1 parked, skip the disabled L2 resource, vote PXO off in the
   sleep set, allocate the power-collapse saved state without the EBI pool, and buffer the
-  VDD rails in the RPM sleep set. See
+  VDD rails in the RPM sleep set. Patches 0157-0166 add the CPU0 idle test, the preserved
+  PC counters and entry markers, the bare SCM form, the MPM pin-5 wake, the `q20_pc`,
+  `q20_wake`, `q20_tzstub` and `q20_rpmctl` switches, and `q20_wdt=off`. See
   [`kernel/msm8960/README.md`](../kernel/msm8960/README.md), "Deep suspend".
 - Boot configuration: [`devices/classic/boot/suspend.json`](../devices/classic/boot/suspend.json).
   It has `q20_suspend=deep q20_rpm_mem=25 q20_rpm_levels=6 q20_smp=off q20_tft=off
@@ -45,10 +47,11 @@ python3 kernel/msm8960/check-android-config.py --test
 tools/ci/kernel-series.sh
 ```
 
-The kernel output is `kernel/msm8960/out/q20_android_test_defconfig/`. Patches 0148-0156 record
-the series tree; the build record must say `tree_state=patched-7e6edb7b0a9c81b1` and
-`test_initramfs_init_sha256=e939e8d9b92acb5d327dafb54424d36e09dbdca2c528d6818a9098b63418cee1`.
-The build made while writing this branch is `zImage_sha256=eb21ac7fdb5792bb3393d8c5d1f7d6dacee9114646f0d63ed1c60ffac0b3c2a5`, 4,424,064 bytes; a rebuild with the same inputs must give the same bytes.  The test config asks for `q20_rpm_mem=25` and `q20_rpm_levels=6` (the first PXO-off/MPM level with VDD still on).  If the RAM console says the RPM refused the resource, change `q20_rpm_mem` to `24`; if the shallow level works and the full path is next, change `q20_rpm_levels` to `9`.  Both are bundle rebuilds, not kernel rebuilds.
+The kernel output is `kernel/msm8960/out/q20_android_test_defconfig/`. The series records
+`series.tree` `1521b8fc65ee6308fa45a2d2f7a290085e7ea767` (166 patches); the build record must say
+`tree_state=patched-22506e471c471867` and
+The build made at the end of this round is `zImage_sha256=eda0896a3097552b31ea571615eac0f3ffc035ceab8ea6f10f92bc8b2f2e24e5`,
+4,423,880 bytes; a rebuild with the same inputs must give the same bytes.  The test config asks for `q20_rpm_mem=25` and `q20_rpm_levels=6` (the first PXO-off/MPM level with VDD still on).  If the RAM console says the RPM refused the resource, change `q20_rpm_mem` to `24`; if the shallow level works and the full path is next, change `q20_rpm_levels` to `9`.  Both are bundle rebuilds, not kernel rebuilds.
 
 ## 2. Boot the test from BB10 over SSH
 
@@ -159,6 +162,31 @@ does not immediately suspend a second time.  If `/sys/power/wake_lock` holds oth
 write blocks or the suspend is refused; release only `q20_android_no_suspend` and read
 `/proc/msm_pm_stats` afterwards.  The Android image must already have the init property and
 wakelock support (release6 does; a build from this tree does).
+
+## Result of the 2026-12-14 tests (TrustZone does not return)
+
+The kernel reaches `msm_pm_spm_power_collapse: notify_rpm 1` on idle and on system suspend. The
+save counter in the preserved page increments, the D-cache/L2 flush runs when the level uses L2
+power collapse, and the TrustZone call never returns: the warm-boot entry counter stays 0, there
+is no post-collapse log line, and the AP watchdog is the only thing that ends the test.
+
+Every kernel-side candidate was tried: `scm_call_atomic1()` with the L2-flush argument and BB10's
+bare `0x00402000` SMC; the SPM with and without the RPM handshake; RPM levels 4, 5, 6 and 9 (GDHS
+and HSFS_OPEN/L2 power collapse, PXO on and off, all VDD corners); `RPM_CTL=6` (BB10's live value,
+request and acknowledge both 6); MPM pin 5 armed with a short power-key press; and WDT0 disabled.
+A six-instruction marker stub placed in the preserved page at `0xBFEFC800` and registered with
+`scm_set_boot_addr()` also never runs (word `0x3f3` stays 0), so TrustZone never jumps to the
+registered physical warm-boot address, independent of the kernel's `msm_pm_boot_entry`, saved
+state or resume page table.
+
+BB10's own power log (`/dev/pdbg/powerman/ulog/Sleep_Info_c1`) shows the working idle mode:
+`spm_core1.handshake_with_rpm + rpm.handshake + rpm_batch.send_handshake + cpu_vdd1.power_collapse_rpmhs
++ swfi_core1.l2cache_power_collapse` (189 entries), with `pxo.shutdown` 0. Its CPU0 never collapses
+at idle (`cpu_vdd0.*` 0), and MPM pin 5 is kept enabled. The QNX power manager builds
+`pwrMgrUtils_wakeup_asm` at physical `0x810A5414`, L1 page tables at `0x81F03000`/`0x81F04000`,
+a descriptor at `0x2807F040` and a trampoline at `0x810A564C`; its `scm_set_boot_addr()` argument
+(code entry or descriptor/page-table address) is the next thing to establish. After that, test
+CPU1 power collapse (`q20_smp=boot`) since that is the core BB10 actually collapses at idle.
 
 ## Recovery and limits
 

@@ -1,0 +1,52 @@
+From 836deeaf24cc6dcbd0882521aa614080b9ac5c28 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 08:00:18 +0000
+Subject: [PATCH] ARM: msm: Q20: keep the PC debug counters in the breadcrumb
+ page
+
+The idle-PC test hangs at the same TrustZone call as system suspend.
+msm_pm_collapse already increments a save counter and msm_pm_boot_entry a
+warm-boot counter, but the Q20 never sets msm_pc_debug_counters, so both
+are skipped.  Point them at the preserved Q20 breadcrumb page; after a
+reset, physmem-read tells whether the save and the TZ entry ran.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index f9ab90f..11dfa18 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -42,6 +42,7 @@
+ #include <mach/mpm.h>
+ #include <mach/scm.h>
+ #include <mach/q20_suspend.h>
++#include <mach/q20_breadcrumb.h>
+ 
+ #include "pm.h"
+ #include "pm-boot.h"
+@@ -437,6 +438,19 @@ static void __init q20_suspend_deep_init(void)
+ 
+ 	msm_pm_set_tz_retention_flag(1);
+ 
++	/*
++	 * Point the existing msm_pm_collapse/msm_pm_boot_entry debug counters at
++	 * a preserved breadcrumb page so a reset still shows whether the save
++	 * and the TZ warm-boot entry ran.
++	 */
++	if (q20_bc_phys_addr) {
++		msm_pc_debug_counters_phys = q20_bc_phys_addr + 0x3f0;
++		msm_pc_debug_counters =
++			(void *)Q20_BC_VIRT_OF(msm_pc_debug_counters_phys);
++		pr_info("q20: suspend: PC debug counters at phys %#lx virt %p\n",
++			msm_pc_debug_counters_phys, msm_pc_debug_counters);
++	}
++
+ 	rc = msm_spm_init(q20_spm_data, ARRAY_SIZE(q20_spm_data));
+ 	if (rc) {
+ 		pr_err("q20: suspend: SPM init failed: %d\n", rc);
+-- 
+2.7.4
+

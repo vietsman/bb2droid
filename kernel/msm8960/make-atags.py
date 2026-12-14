@@ -426,6 +426,12 @@ SWITCH_OPTIONS = {
     'q20_suspend': (('Q20_STAY_AWAKE',), ('allow',)),
     'q20_rpm_mem': (('Q20_SUSPEND',), ('25',)),
     'q20_rpm_levels': (('Q20_SUSPEND',), ('9',)),
+    'q20_wake': (('Q20_SUSPEND',), ('off',)),
+    'q20_pc': (('Q20_SUSPEND',), ('both',)),
+    'q20_tzstub': (('Q20_SUSPEND',), ('off',)),
+    'q20_rpmctl': (('Q20_SUSPEND',), ('0',)),
+    'q20_tzpc': (('Q20_SUSPEND',), ('scm',)),
+    'q20_rpmhs': (('Q20_SUSPEND',), ('on',)),
     'q20_batt': (('Q20_BATT',), ('off',)),
     'q20_thermal': (('Q20_BATT',), ('off',)),
     'q20_tsens_cal': (('Q20_BATT',), ()),
@@ -563,8 +569,8 @@ def check(blob, opt):
                     s['ramcon'] = (st, sz)
             except AtagError as e:
                 errs.append('q20_ramcon: %s' % e)
-        if w.startswith('q20_wdt=') and w.split('=', 1)[1] not in ('takeover', 'deadman'):
-            errs.append('q20_wdt must be takeover or deadman: %s' % w)
+        if w.startswith('q20_wdt=') and w.split('=', 1)[1] not in ('takeover', 'deadman', 'off'):
+            errs.append('q20_wdt must be takeover, deadman or off: %s' % w)
         if w.startswith('q20_wdt_max='):
             try:
                 parse_num(w.split('=', 1)[1])
@@ -1279,7 +1285,8 @@ def cmd_selftest(_args):
     ok(errs_of(b, load_addr=0x90008000), 'ATAG on the kernel')
     ok(errs_of(b, load_addr=0x90000102), 'unaligned ATAG')
     ok(errs_of(b, 'x' * 1024), 'long command line')
-    ok(errs_of(b, 'q20_wdt=off'), 'bad q20_wdt')
+    ok(errs_of(b, 'q20_wdt=bogus'), 'bad q20_wdt')
+    ok(errs_of(b, 'q20_wdt=off') == [], 'q20_wdt=off (WDT0 disabled)')
     # q20_park, q20_tz
     tz = dict(trace_object=0xbfefb000)
     ok(errs_of(b, 'nosmp q20_park=0xBFF7B000 q20_tz=pet', **tz) == [], 'good q20_park: %r' % errs_of(b, 'q20_park=0xBFF7B000', **tz))
@@ -1466,7 +1473,7 @@ def cmd_selftest(_args):
                zimage_work=(0x92000000, 0x311000)) == [], 'kernel without an initramfs, with the ramdisk')
     ok(errs_of(b, 'q20_sd=rw root=/dev/mmcblk0p2', kernel_cfg=release) == [], 'kernel without an initramfs, root= on the command line')
     boot = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'devices', 'classic', 'boot')
-    for name in ('default.json', 'development.json', 'suspend.json'):
+    for name in ('default.json', 'development.json', 'suspend.json', 'idle.json'):
         if os.path.exists(os.path.join(boot, name)):
             with open(os.path.join(boot, name), encoding='utf-8') as f:
                 words = json.load(f)['cmdline'].split()

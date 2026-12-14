@@ -1393,6 +1393,10 @@ CALL_OK_ANDROID.update({
     ('__arm_ioremap', 'msm_pm_boot_init'): 'pm-boot.c maps the page of the power-collapse resume vector; only q20_suspend=deep',
     ('scm_set_boot_addr', 'msm_pm_boot_init'): 'sets the TrustZone warm-boot address for power collapse; only q20_suspend=deep',
     ('scm_call', 'scm_is_call_available'): 'read-only query of the TrustZone call table in q20_suspend=survey and before the deep init',
+    ('msm_mpm_enable_pin', 'q20_suspend_init'): 'q20_wake=mpm only: arms MPM pin 5 (GPIO 104, the PM8922 IRQ) in the idle enable set so a power key can wake the AP; test configuration only',
+    ('msm_mpm_set_pin_wake', 'q20_suspend_init'): 'the same pin in the suspend wake set; q20_wake=mpm only',
+    ('scm_set_boot_addr', 'q20_suspend_init'): 'q20_tzstub=on only: registers the six-instruction marker stub as the TrustZone warm-boot address instead of msm_pm_boot_init\'s msm_pm_boot_entry; test configuration only',
+    ('msm_rpm_set', 'q20_suspend_init'): 'q20_rpmctl=<n> only: writes RPM_CTL in the active set before the collapse (BB10 keeps it at 6); test configuration only',
 })
 CG_ROOTS = ['start_kernel', 'kernel_init', 'init_post', 'q20_map_io', 'q20_reserve', 'q20_init_irq',
             'q20_timer_init', 'msm_timer_init', 'q20_init_machine', 'q20_init_early', 'q20_wdt_timer_fn',
@@ -1728,6 +1732,7 @@ SMC_OK = {
     'scm_call_atomic3': 'scm.c: SCM call with register arguments',
     'scm_call_atomic4_3': 'scm.c: SCM call with register arguments',
     'scm_get_version': 'scm.c: SCM version query',
+    'scm_call_terminate_pc_bare': 'scm.c (CONFIG_Q20_SUSPEND): BB10-style bare SCM_CMD_TERMINATE_PC, r0 = 0x00402000 as powermgr_asic_8960.so 0x153e8 does; idle-v7.S calls it only with q20_tzpc=bare',
 }
 SMC_OK_ANDROID = {
     'q20_tz_smc': 'smc of the stock TZ watchdog pet (q20-tz-smc.S). Same instruction sequence as payload_smc of the payload',
@@ -1816,6 +1821,7 @@ IOMAP_OK = [
 
 # Accepted with --android only. In the minimal configuration these functions must not be on the init path, so they are not in the list above.
 IOMAP_OK_ANDROID = [
+    ('RPM', r'^q20_suspend_init$', 'test configuration only (CONFIG_Q20_SUSPEND): reads the request, acknowledge and control words of RPM_CTL (hardware id 18) at 0x600/0xa00/0x400 for the log, and with q20_rpmctl=<n> writes that word in the active set through msm_rpm_set'),
     ('TLMM', r'^__msm_gpio_(get_inout|set_inout|set_config_direction|get_intr_cfg_enable|set_intr_cfg_enable'
              r'|set_intr_cfg_type|get_intr_status|set_intr_status|set_polarity)$',
      'gpio-msm-v2.c: only GPIO_IN_OUT, GPIO_INTR_CFG and GPIO_INTR_STATUS of the pins requested through the gpiolib and irq callbacks (79, 42, 83-88)'),

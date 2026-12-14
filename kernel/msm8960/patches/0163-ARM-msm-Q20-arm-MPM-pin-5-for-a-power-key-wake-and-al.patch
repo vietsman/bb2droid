@@ -1,0 +1,113 @@
+From bd9d2a86befa4e96d691b54d68bda0c87856977f Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 10:05:55 +0000
+Subject: [PATCH] ARM: msm: Q20: arm MPM pin 5 for a power-key wake, and allow
+ WDT0 off
+
+The idle-PC test never comes back, but with an empty MPM wake map and no
+RPM driver in the test kernel, nothing can bring the AP out of the
+collapse either; the 45 s WDT0 bite only says that the AP stopped
+responding.  QNX's power key reaches the AP through GPIO 104 (the PM8922
+interrupt line, MPM pin 5).  q20_wake=mpm arms that pin in both the idle
+enable set and the suspend wake set, so a short power key press wakes the
+AP through the MPM without any PMIC driver; the pin is level low, which
+is the reset state of the MPM polarity/detect bits.
+
+q20_wdt=off disables WDT0 (instead of taking it over or leaving the
+loader's dead-man timer) so the test has minutes rather than 45 s before
+a reset; the TrustZone watchdog is still the backstop.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 24 ++++++++++++++++++++++++
+ arch/arm/mach-msm/board-q20.c         | 11 ++++++++++-
+ 2 files changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 2ae429d..8879b98 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -91,6 +91,21 @@ static int __init q20_rpm_levels_setup(char *p)
+ }
+ early_param("q20_rpm_levels", q20_rpm_levels_setup);
+ 
++/*
++ * q20_wake=mpm: arm MPM pin 5 for the idle and suspend wake sets.  Pin 5 is
++ * GPIO 104, the PM8922 interrupt line (board-8960-pmic.c), so a short power
++ * key press brings the AP back without any PMIC driver in Linux.  The pin is
++ * level low, which is also the reset value of the MPM polarity/detect bits.
++ */
++static bool q20_wake_mpm;
++static int __init q20_wake_setup(char *p)
++{
++	if (p && !strcmp(p, "mpm"))
++		q20_wake_mpm = true;
++	return 0;
++}
++early_param("q20_wake", q20_wake_setup);
++
+ /* ------------------------------------------------------------------ */
+ /* SPM data: BB10's live SAW2 and sequence memory (C1A2, 2026-12-14)    */
+ /* ------------------------------------------------------------------ */
+@@ -351,6 +366,8 @@ static struct msm_pm_boot_platform_data q20_pm_boot_data __initdata = {
+ 	.mode = MSM_PM_BOOT_CONFIG_TZ,
+ };
+ 
++#define Q20_WAKE_MPM_PIN	5	/* GPIO 104, board-8960-pmic.c */
++
+ /* ------------------------------------------------------------------ */
+ /* Survey: read only                                                   */
+ /* ------------------------------------------------------------------ */
+@@ -487,6 +504,13 @@ static void __init q20_suspend_deep_init(void)
+ 	pc->idle_enabled = 1;
+ 	pc->suspend_enabled = 1;
+ 
++	if (q20_wake_mpm) {
++		msm_mpm_enable_pin(Q20_WAKE_MPM_PIN, 1);
++		msm_mpm_set_pin_wake(Q20_WAKE_MPM_PIN, 1);
++		pr_info("q20: suspend: MPM pin %d armed for idle and suspend (GPIO 104, PMIC IRQ)\n",
++			Q20_WAKE_MPM_PIN);
++	}
++
+ 	q20_suspend_ready = true;
+ 	pr_info("q20: suspend: deep ready (CPU0 idle and suspend power collapse); set sleep_time_override and write mem to /sys/power/state\n");
+ }
+diff --git a/arch/arm/mach-msm/board-q20.c b/arch/arm/mach-msm/board-q20.c
+index a163ce0..345df3a 100644
+--- a/arch/arm/mach-msm/board-q20.c
++++ b/arch/arm/mach-msm/board-q20.c
+@@ -109,7 +109,7 @@
+  *	Never write to the watchdog (except to restart).  Whatever the loader
+  *	left armed bites on schedule, however healthy Linux is.
+  */
+-enum { Q20_WDT_TAKEOVER, Q20_WDT_DEADMAN };
++enum { Q20_WDT_TAKEOVER, Q20_WDT_DEADMAN, Q20_WDT_OFF };
+ 
+ #ifdef CONFIG_Q20_WDT_DEFAULT_DEADMAN
+ static int q20_wdt_mode = Q20_WDT_DEADMAN;
+@@ -130,6 +130,8 @@ static int __init q20_wdt_setup(char *p)
+ 		q20_wdt_mode = Q20_WDT_DEADMAN;
+ 	else if (!strcmp(p, "takeover"))
+ 		q20_wdt_mode = Q20_WDT_TAKEOVER;
++	else if (!strcmp(p, "off"))
++		q20_wdt_mode = Q20_WDT_OFF;
+ 	else
+ 		return -EINVAL;
+ 	return 0;
+@@ -178,6 +180,13 @@ static void __init q20_wdt_start(void)
+ 	q20_breadcrumb_aux(Q20_BC_AUX_WDT_MODE, q20_wdt_mode);
+ 	q20_breadcrumb_aux(Q20_BC_AUX_WDT_MAX, q20_wdt_max_s);
+ 
++	if (q20_wdt_mode == Q20_WDT_OFF) {
++		__raw_writel(0, base + Q20_WDT0_EN);
++		mb();
++		pr_info("q20: watchdog: off (WDT0 disabled; the TZ watchdog remains)\n");
++		return;
++	}
++
+ 	if (q20_wdt_mode != Q20_WDT_TAKEOVER) {
+ 		pr_info("q20: watchdog: dead-man mode, Linux does not pet it\n");
+ 		return;
+-- 
+2.7.4
+

@@ -1,0 +1,79 @@
+From 27d9e2df1e8cc236c157225300ce9839821a0be7 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 12:02:07 +0000
+Subject: [PATCH] ARM: msm: Q20: log and optionally set the RPM control word
+
+BB10's live RPM request page keeps RPM_CTL (hardware id 18) at 6 and
+Linux never writes that resource; the RPM could refuse or never complete
+the SPM sleep handshake without it.  Read and log the request,
+acknowledge and control pages for that resource in the deep init, and
+add q20_rpmctl=<n> to write it in the active set before the collapse.
+The test config uses the value BB10 has, with q20_tzstub=on still
+answering whether TrustZone resumes.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 40 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 40 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 6ac5642..1106d73 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -419,6 +419,28 @@ static struct msm_pm_boot_platform_data q20_pm_boot_data __initdata = {
+ 
+ #define Q20_WAKE_MPM_PIN	5	/* GPIO 104, board-8960-pmic.c */
+ 
++/*
++ * q20_rpmctl=<n>: write MSM_RPM_ID_RPM_CTL with <n> in the active set before
++ * the collapse.  BB10 keeps it at 6 (read from the live RPM request page,
++ * hardware id 18); Linux has no other writer for it besides the debug sysfs,
++ * so a handshake that depends on it would never see BB10's value.
++ * Also log the request, acknowledge and control pages for that resource.
++ */
++static unsigned int q20_rpmctl;
++static int __init q20_rpmctl_setup(char *p)
++{
++	if (!p || kstrtouint(p, 0, &q20_rpmctl))
++		return -EINVAL;
++	return 0;
++}
++early_param("q20_rpmctl", q20_rpmctl_setup);
++
++static void __init q20_suspend_rpmctl_log(u32 req, u32 ack, u32 ctl)
++{
++	pr_info("q20: suspend: RPM_CTL (hw 18) request %#x ack %#x, ctrl 0x400 %#x\n",
++		req, ack, ctl);
++}
++
+ /* ------------------------------------------------------------------ */
+ /* Survey: read only                                                   */
+ /* ------------------------------------------------------------------ */
+@@ -562,6 +584,24 @@ static void __init q20_suspend_deep_init(void)
+ 		q20_pc_mode == Q20_PC_IDLE ? "idle" :
+ 		q20_pc_mode == Q20_PC_SUSPEND ? "suspend" : "manual");
+ 
++	if (q20_rpmctl) {
++		struct msm_rpm_iv_pair req;
++
++		req.id = q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_RPM_CTL];
++		req.value = q20_rpmctl;
++		rc = msm_rpm_set(MSM_RPM_CTX_SET_0, &req, 1);
++		pr_info("q20: suspend: RPM_CTL set to %#x (rc %d)\n",
++			q20_rpmctl, rc);
++	}
++	{
++		void __iomem *rpm = (void __iomem *)MSM_RPM_BASE;
++		u32 req = readl(rpm + 0x600 + 18 * 4);
++		u32 ack = readl(rpm + 0xa00 + 18 * 4);
++		u32 ctl = readl(rpm + 0x400);
++
++		q20_suspend_rpmctl_log(req, ack, ctl);
++	}
++
+ 	if (q20_tz_stub && q20_bc_phys_addr) {
+ 		unsigned long phys = q20_bc_phys_addr + 0x800;
+ 		u32 *p = (u32 *)(Q20_BC_VIRT_OF(q20_bc_phys_addr) + 0x800);
+-- 
+2.7.4
+

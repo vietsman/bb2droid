@@ -1,0 +1,87 @@
+From aba414c2c01692466502da336398ba65110d0f1d Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 11:47:09 +0000
+Subject: [PATCH] ARM: msm: Q20: register a marker stub as the TrustZone
+ warm-boot entry
+
+The deep suspend now uses the L2 power-collapse level and still never
+returns, so the next question is whether TrustZone jumps to the address
+Linux registered at all, or whether the call stalls before the resume.
+q20_tzstub=on copies a six-instruction stub into the preserved page
+(it writes 0x513203f3 to word 0x3f3 and loops) and registers that page
+as the warm-boot address instead of msm_pm_boot_entry.  The stub touches
+no saved state, boot vector or resume page table, so after the reset its
+marker alone answers whether TrustZone resumed the AP.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 39 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 39 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index efc0762..6ac5642 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -42,6 +42,7 @@
+ #include <mach/mpm.h>
+ #include <mach/scm.h>
+ #include <mach/q20_suspend.h>
++#include "scm-boot.h"
+ #include <mach/q20_breadcrumb.h>
+ 
+ #include "pm.h"
+@@ -92,6 +93,31 @@ static int __init q20_rpm_levels_setup(char *p)
+ early_param("q20_rpm_levels", q20_rpm_levels_setup);
+ 
+ /*
++ * q20_tzstub=on: register a six-instruction stub in the preserved page as the
++ * TrustZone warm-boot address instead of msm_pm_boot_entry.  The stub writes
++ * 0x513203f3 to word 0x3f3 and loops, so after the reset the marker alone
++ * says whether TrustZone resumed the AP at the registered physical address;
++ * it does not touch the saved state, the boot vector or the resume page table.
++ * The stub then spins until the AP watchdog bites.
++ */
++static const u32 q20_tz_stub_words[] = {
++	0xe30003f3,	/* movw	r0, #0x03f3		*/
++	0xe3450132,	/* movt	r0, #0x5132		*/
++	0xe3001c00,	/* movw	r1, #0xc000		*/
++	0xe34b1fef,	/* movt	r1, #0xbfef		*/
++	0xe5810fcc,	/* str	r0, [r1, #0xfcc]	*/
++	0xeafffffe,	/* 1:	b 1b			*/
++};
++static bool q20_tz_stub;
++static int __init q20_tzstub_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_tz_stub = true;
++	return 0;
++}
++early_param("q20_tzstub", q20_tzstub_setup);
++
++/*
+  * q20_pc=both|idle|suspend|manual: which power-collapse entries the deep
+  * init enables.  q20_pc=suspend keeps the idle entry off so the board does
+  * not collapse during boot (the early idle only has a ~3 ms timer and picks
+@@ -536,6 +562,19 @@ static void __init q20_suspend_deep_init(void)
+ 		q20_pc_mode == Q20_PC_IDLE ? "idle" :
+ 		q20_pc_mode == Q20_PC_SUSPEND ? "suspend" : "manual");
+ 
++	if (q20_tz_stub && q20_bc_phys_addr) {
++		unsigned long phys = q20_bc_phys_addr + 0x800;
++		u32 *p = (u32 *)(Q20_BC_VIRT_OF(q20_bc_phys_addr) + 0x800);
++		int i;
++
++		for (i = 0; i < ARRAY_SIZE(q20_tz_stub_words); i++)
++			p[i] = q20_tz_stub_words[i];
++		wmb();
++		rc = scm_set_boot_addr(phys, SCM_FLAG_WARMBOOT_CPU0);
++		pr_info("q20: suspend: TZ warm-boot stub at phys %#lx, scm %d\n",
++			phys, rc);
++	}
++
+ 	if (q20_wake_mpm) {
+ 		msm_mpm_enable_pin(Q20_WAKE_MPM_PIN, 1);
+ 		msm_mpm_set_pin_wake(Q20_WAKE_MPM_PIN, 1);
+-- 
+2.7.4
+

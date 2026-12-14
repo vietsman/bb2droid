@@ -1,0 +1,37 @@
+From e0b8b0cd3d3b7ce55328f462c18aa704e86b8ad2 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 07:44:47 +0000
+Subject: [PATCH] ARM: msm: Q20: enable CPU0 idle power collapse for the idle
+ test
+
+BB10's LPR counters show cpu_vdd0.power_collapse_rpmhs working in runtime
+idle.  Enable the same CPU0 idle power-collapse mode in the deep init so a
+boot with q20_idle=wfi, without q20init.suspend, tests the SPM/TrustZone/
+RPM return path independently of the system-suspend entry.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 1f4b5f8..f9ab90f 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -464,11 +464,11 @@ static void __init q20_suspend_deep_init(void)
+ 					     MSM_PM_SLEEP_MODE_POWER_COLLAPSE)];
+ 	pc->idle_supported = 1;
+ 	pc->suspend_supported = 1;
+-	pc->idle_enabled = 0;
++	pc->idle_enabled = 1;
+ 	pc->suspend_enabled = 1;
+ 
+ 	q20_suspend_ready = true;
+-	pr_info("q20: suspend: deep ready (CPU0 power collapse); set sleep_time_override and write mem to /sys/power/state\n");
++	pr_info("q20: suspend: deep ready (CPU0 idle and suspend power collapse); set sleep_time_override and write mem to /sys/power/state\n");
+ }
+ 
+ /*
+-- 
+2.7.4
+

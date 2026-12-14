@@ -138,7 +138,7 @@ CPU that misses a round is logged and WFI goes off again.
 
 ### Deep suspend (test configuration, not run on a phone yet)
 
-`CONFIG_Q20_SUSPEND` (`arch/arm/mach-msm/board-q20-suspend.c`, patches 0146-0156) is the first step
+`CONFIG_Q20_SUSPEND` (`arch/arm/mach-msm/board-q20-suspend.c`, patches 0146-0166) is the first step
 towards the suspend path BB10 uses. BB10 does not stop at a WFI: its power manager
 (`devpm-msm8960.so` and the Qualcomm QNP library `powermgr_asic_8960.so`) puts the AP into
 RPM-assisted power collapse with SPM sequences, the RPM sleep set, the MPM wakeup map and a
@@ -151,9 +151,31 @@ Classic's LDO25 for the RPM sleep set (default 25), and `q20_rpm_levels=1..9` st
 earlier RPM sleep level (default 9; 6 is the first PXO-off/MPM level with VDD still on), so a
 test can try the other resource or a shallower level without a rebuild.  The Q20 late init
 also updates the levels for the parked CPU1, votes PXO off, allocates the power-collapse saved
-state without the EBI pool and buffers the VDD rails.  The first tests with those fixes reached
-the SPM/TrustZone call but did not return; the TZ/RPM power-collapse return path is the next
-thing to check. The voltage corners are still the reference table's 750 mV, 1.05 V and 1.15 V; the
+state without the EBI pool and buffers the VDD rails.
+
+Further test switches: `q20_pc=both|idle|suspend|manual` chooses which power-collapse entries the
+deep init enables (`suspend` keeps the board up until the test init writes `mem`, so the solver can
+reach the HSFS_OPEN/L2-power-collapse level); `q20_wake=mpm` arms MPM pin 5 (GPIO 104, the PM8922
+IRQ); `q20_wdt=off` disables WDT0 instead of taking it over; `q20_tzpc=bare` sends BB10's bare
+`0x00402000` SCM instead of `scm_call_atomic1()`; `q20_rpmhs=off` programs the idle collapse without
+the RPM handshake; `q20_rpmctl=<n>` writes `RPM_CTL` in the active set (BB10 keeps it at 6); and
+`q20_tzstub=on` puts a six-instruction marker stub in the preserved page and registers it as the
+TrustZone warm-boot address, so the marker alone shows whether TZ resumed.
+
+The 2026-12-14 tests reached the SPM/TrustZone call on idle and on system suspend, with the
+D-cache flush, the L2 power collapse, PXO on and off, VDD rails at every level, `RPM_CTL=6`, both
+SCM forms and the RPM handshake on and off.  None returned: the save counter increments, the
+warm-boot counter stays 0, and the marker stub is never reached, so TrustZone never jumps to the
+registered physical address.  An armed MPM pin 5 and a short power-key press did not bring the AP
+back either.  BB10's own counters show why the target matters: its idle collapse is CPU1
+(`cpu_vdd1.power_collapse_rpmhs`, `spm_core1.handshake_with_rpm`,
+`swfi_core1.l2cache_power_collapse`, 189 entries), CPU0 is never collapsed at idle, and its mode
+keeps PXO on.  The next step is the TrustZone entry protocol, not the kernel side: QNX builds
+`pwrMgrUtils_wakeup_asm` at physical 0x810A5414, L1 page tables at 0x81F03000/0x81F04000 and a
+descriptor at 0x2807F040, and the exact `scm_set_boot_addr` argument (code entry vs descriptor/page
+table) still has to be established from `powermgr_asic_8960.so`.
+
+The voltage corners are still the reference table's 750 mV, 1.05 V and 1.15 V; the
 Classic's own corners were not read live, so they are the next check if the collapse fails. The SAW2 initialisation values are the live ones read from BB10 on the
 phone with
 `physmem-read` (`SPM_CTL 0x00`, `PMIC_DLY 0x02000204`, `PMIC_DATA_0 0x00600090`,
@@ -165,7 +187,7 @@ test configuration builds it; the release kernels do not.
 | `never` (default) | the wakelock is taken and suspend is refused |
 | `allow` | the old, unsafe mode: no wakelock and no notifier, so a bare `echo mem` would enter the path BB10 left behind |
 | `survey` | early in the boot, reads and logs the RPM firmware version, the MPM request/status/IPC registers and the SCM version and whether the TrustZone boot-address and power-collapse calls exist. Writes nothing; suspend stays refused |
-| `deep` | `survey`'s reads, then takes over the RPM driver, the RPM sleep levels, both SPMs and the L2 SPM, the MPM interrupt and the TrustZone warm-boot address, and enables CPU0 power collapse for system suspend. Suspend stays refused until every step succeeded; a failed step leaves it refused and logs why |
+| `deep` | `survey`'s reads, then takes over the RPM driver, the RPM sleep levels, both SPMs and the L2 SPM, the MPM interrupt and the TrustZone warm-boot address, and enables CPU0 power collapse for system suspend. Suspend stays refused until every step succeeded; a failed step leaves it refused and logs why. The current test kernel has reached this path but not returned from the TrustZone call (see above) |
 
 With `deep` the stock `msm_pm_enter()` runs: `msm_rpmrs_enter_sleep()` sends the RPM sleep set,
 `msm_pm_power_collapse()` programs the SPM and the TrustZone boot address, and the RPM brings

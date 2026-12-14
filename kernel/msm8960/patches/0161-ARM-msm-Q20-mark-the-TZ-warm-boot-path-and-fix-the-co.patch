@@ -1,0 +1,143 @@
+From edd53f3ad6447b71a4ce8abc0c3947f17f26cd8b Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 09:11:50 +0000
+Subject: [PATCH] ARM: msm: Q20: mark the TZ warm-boot path and fix the counter
+ address
+
+The last idle-PC marker before the SCM call is 0x3ea and the console is
+full exactly at the SPM write, so it is not known whether TrustZone ever
+resumed the AP or whether the SCM call returned.  Add preserved-slot
+markers after the SCM call (0x3eb), at msm_pm_boot_entry (0x3ee), before
+the warm-boot jump (0x3ef, vector in 0x3d0), in msm_pm_collapse_exit
+(0x3ed) and after the final TLB flush (0x3f2); the first three run with
+the MMU off and store through the page's physical address.
+
+Q20_BC_VIRT_OF() keeps only bits 12-19, so adding 0x3f0 before the macro
+put both PC debug counters on the stage-breadcrumb line.  Add the offset
+after the macro instead.  Drop the SPM, RPM and MPM register dumps from
+the idle test so the console has room for the resume lines.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c |  8 ++++-
+ arch/arm/mach-msm/idle-v7.S           | 55 +++++++++++++++++++++++++++++++++++
+ 2 files changed, 62 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 11dfa18..2ae429d 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -445,8 +445,14 @@ static void __init q20_suspend_deep_init(void)
+ 	 */
+ 	if (q20_bc_phys_addr) {
+ 		msm_pc_debug_counters_phys = q20_bc_phys_addr + 0x3f0;
++		/*
++		 * Q20_BC_VIRT_OF() keeps only bits 12-19 of the physical
++		 * address, so the page offset has to be added here; with the
++		 * offset inside the macro both counters would land on word 0
++		 * and word 1 of the stage-breadcrumb line.
++		 */
+ 		msm_pc_debug_counters =
+-			(void *)Q20_BC_VIRT_OF(msm_pc_debug_counters_phys);
++			(void *)(Q20_BC_VIRT_OF(q20_bc_phys_addr) + 0x3f0);
+ 		pr_info("q20: suspend: PC debug counters at phys %#lx virt %p\n",
+ 			msm_pc_debug_counters_phys, msm_pc_debug_counters);
+ 	}
+diff --git a/arch/arm/mach-msm/idle-v7.S b/arch/arm/mach-msm/idle-v7.S
+index c61fa0f..f42096a 100644
+--- a/arch/arm/mach-msm/idle-v7.S
++++ b/arch/arm/mach-msm/idle-v7.S
+@@ -150,6 +150,11 @@ skip_pc_debug1:
+ 	ldr	r2, =msm_pm_flush_l2_flag
+ 	ldr	r2, [r2]
+ 	bl	scm_call_atomic1
++#ifdef CONFIG_Q20_BREADCRUMB
++	/* TZ returned without collapsing. */
++	q20_bc_virt_of r4, r5
++	q20_bc_store 0x3eb, r4, r5
++#endif
+ #else
+ 	mrc     p15, 0, r4, c1, c0, 0    /* read current CR    */
+ 	bic     r0, r4, #(1 << 2)        /* clear dcache bit   */
+@@ -203,6 +208,19 @@ skip_pc_debug2:
+ 	bx      lr
+ 
+ ENTRY(msm_pm_collapse_exit)
++#ifdef CONFIG_Q20_BREADCRUMB
++	/* MMU off, running at the physical address: use the page's phys. */
++	ldr	r4, =q20_bc_phys_addr
++	ldr	r5, =msm_pm_collapse_exit
++	adr	r6, msm_pm_collapse_exit
++	add	r4, r4, r6
++	sub	r4, r4, r5
++	ldr	r4, [r4]
++	movw	r5, #0x3ed
++	movt	r5, #0x5132
++	teq	r4, #0
++	strne	r5, [r4, #0xfb4]
++#endif
+ #if 0 /* serial debug */
+ 	mov     r0, #0x80000016
+ 	mcr     p15, 0, r0, c15, c2, 4
+@@ -267,6 +285,14 @@ msm_pm_pa_to_va:
+ 	dsb
+ 	isb
+ 
++#ifdef CONFIG_Q20_BREADCRUMB
++	/* Fully resumed: caches on, kernel page tables back. */
++	stmfd	sp!, {r4, r5}
++	q20_bc_virt_of r4, r5
++	q20_bc_store 0x3f2, r4, r5
++	ldmfd	sp!, {r4, r5}
++#endif
++
+ #ifdef CONFIG_ARCH_MSM_KRAIT
+ 	mrc	p15, 0, r1, c0, c0, 0
+ 	ldr	r3, =0xff00fc00
+@@ -296,6 +322,19 @@ msm_pm_pa_to_va:
+ 1:	b       1b
+ 
+ ENTRY(msm_pm_boot_entry)
++#ifdef CONFIG_Q20_BREADCRUMB
++	/* TZ jumped to the warm-boot entry; MMU off, so store by phys. */
++	ldr	r4, =q20_bc_phys_addr
++	ldr	r5, =msm_pm_boot_entry
++	adr	r6, msm_pm_boot_entry
++	add	r4, r4, r6
++	sub	r4, r4, r5
++	ldr	r4, [r4]
++	movw	r5, #0x3ee
++	movt	r5, #0x5132
++	teq	r4, #0
++	strne	r5, [r4, #0xfb8]
++#endif
+ 	mrc     p15, 0, r0, c0, c0, 5    /* MPIDR                          */
+ 	and     r0, r0, #15              /* what CPU am I                  */
+ 
+@@ -322,7 +361,23 @@ skip_pc_debug3:
+ 	sub     r1, r1, r2
+ 
+ 	add     r1, r1, r0, LSL #2       /* locate boot vector for our cpu */
++#ifdef CONFIG_Q20_BREADCRUMB
++	ldr	r2, [r1]
++	ldr	r4, =q20_bc_phys_addr
++	ldr	r5, =msm_pm_boot_entry
++	adr	r6, msm_pm_boot_entry
++	add	r4, r4, r6
++	sub	r4, r4, r5
++	ldr	r4, [r4]
++	movw	r5, #0x3ef
++	movt	r5, #0x5132
++	teq	r4, #0
++	strne	r5, [r4, #0xfbc]	/* about to jump */
++	strne	r2, [r4, #0xf40]	/* boot vector, raw */
++	mov	pc, r2
++#else
+ 	ldr     pc, [r1]                 /* jump                           */
++#endif
+ 
+ ENTRY(msm_pm_set_l2_flush_flag)
+ 	ldr     r1, =msm_pm_flush_l2_flag
+-- 
+2.7.4
+

@@ -1,0 +1,153 @@
+From ab6fafc235d03716417cfda092248fc49de7614f Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 09:32:49 +0000
+Subject: [PATCH] ARM: msm: Q20: test BB10's bare SCM terminate form, and an
+ idle run without the RPM handshake
+
+BB10's powermgr_asic_8960.so enters TrustZone power collapse with a bare
+call: r0 = 0x00402000, which is service 1 and command 2 with no class,
+IRQ-mask or argument-count bits, and no argument.  Linux's
+scm_call_atomic1() uses class 2, masks IRQs and passes the L2-flush flag.
+The Q20's idle-PC test never returns from the class-2 call and TrustZone
+never reaches the warm-boot entry, so the call shape is a candidate.
+
+Add scm_call_terminate_pc_bare() next to the other atomic calls.
+q20_tzpc=bare selects it in msm_pm_collapse.  q20_rpmhs=off also programs
+CPU0's idle power collapse without the RPM handshake, to separate an RPM
+stall from a TrustZone one.  Both default off; the test command line asks
+for one of them.  The extra SMC is reviewed in check-image.py.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/idle-v7.S | 13 +++++++++++++
+ arch/arm/mach-msm/pm-8x60.c | 31 +++++++++++++++++++++++++++++++
+ arch/arm/mach-msm/scm.c     | 35 +++++++++++++++++++++++++++++++++++
+ 3 files changed, 79 insertions(+)
+
+diff --git a/arch/arm/mach-msm/idle-v7.S b/arch/arm/mach-msm/idle-v7.S
+index f42096a..1079cdf 100644
+--- a/arch/arm/mach-msm/idle-v7.S
++++ b/arch/arm/mach-msm/idle-v7.S
+@@ -145,11 +145,24 @@ skip_pc_debug1:
+ 	q20_bc_store 0x3ea, r4, r5
+ #endif
+ #ifdef CONFIG_ARCH_MSM_KRAIT
++#ifdef CONFIG_Q20_SUSPEND
++	ldr	r4, =q20_tzpc_bare
++	ldr	r4, [r4]
++	cmp	r4, #0
++	beq	1f
++	/* BB10's form (powermgr_asic_8960.so, 0x153e8). */
++	bl	scm_call_terminate_pc_bare
++	b	2f
++1:
++#endif
+ 	ldr	r0, =SCM_SVC_BOOT
+ 	ldr	r1, =SCM_CMD_TERMINATE_PC
+ 	ldr	r2, =msm_pm_flush_l2_flag
+ 	ldr	r2, [r2]
+ 	bl	scm_call_atomic1
++#ifdef CONFIG_Q20_SUSPEND
++2:
++#endif
+ #ifdef CONFIG_Q20_BREADCRUMB
+ 	/* TZ returned without collapsing. */
+ 	q20_bc_virt_of r4, r5
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index b797189..c8fd97f 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -483,6 +483,34 @@ static void msm_pm_restore_cpu_reg(void)
+ static void *msm_pm_idle_rs_limits;
+ static bool msm_pm_use_qtimer;
+ 
++#ifdef CONFIG_Q20_SUSPEND
++/*
++ * q20_tzpc=bare: use BB10's bare SMC form for SCM_CMD_TERMINATE_PC instead
++ * of scm_call_atomic1()'s class-2, one-argument form (idle-v7.S).
++ */
++int q20_tzpc_bare;
++static int __init q20_tzpc_setup(char *p)
++{
++	if (p && !strcmp(p, "bare"))
++		q20_tzpc_bare = 1;
++	return 0;
++}
++early_param("q20_tzpc", q20_tzpc_setup);
++#endif
++
++/*
++ * q20_rpmhs=off: program the SPM's power-collapse mode without the RPM
++ * handshake in the idle path, to tell an RPM stall from a TrustZone one.
++ */
++static int q20_idle_no_rpmhs;
++static int __init q20_rpmhs_setup(char *p)
++{
++	if (p && !strcmp(p, "off"))
++		q20_idle_no_rpmhs = 1;
++	return 0;
++}
++early_param("q20_rpmhs", q20_rpmhs_setup);
++
+ static void msm_pm_swfi(void)
+ {
+ 	msm_pm_config_hw_before_swfi();
+@@ -935,6 +963,9 @@ int msm_pm_idle_enter(enum msm_pm_sleep_mode sleep_mode)
+ 			(sleep_mode == MSM_PM_SLEEP_MODE_POWER_COLLAPSE);
+ 		int collapsed = 0;
+ 
++		if (q20_idle_no_rpmhs)
++			notify_rpm = 0;
++
+ 		timer_expiration = msm_pm_timer_enter_idle();
+ 
+ 		sleep_delay = (uint32_t) msm_pm_convert_and_cap_time(
+diff --git a/arch/arm/mach-msm/scm.c b/arch/arm/mach-msm/scm.c
+index 920fa06..bb752a5 100644
+--- a/arch/arm/mach-msm/scm.c
++++ b/arch/arm/mach-msm/scm.c
+@@ -349,6 +349,41 @@ s32 scm_call_atomic1(u32 svc, u32 cmd, u32 arg1)
+ }
+ EXPORT_SYMBOL(scm_call_atomic1);
+ 
++#ifdef CONFIG_Q20_SUSPEND
++/**
++ * scm_call_terminate_pc_bare() - BB10's form of SCM_CMD_TERMINATE_PC
++ *
++ * BB10's powermgr_asic_8960.so enters TrustZone power collapse with
++ *     r0 = 0x00402000 = ((SCM_SVC_BOOT << 10) | SCM_CMD_TERMINATE_PC) << 12
++ * and no class, IRQ-mask or argument-count bits, and no argument.
++ * scm_call_atomic1() adds SCM_CLASS_REGISTER, SCM_MASK_IRQS and one
++ * register argument (the L2 flush flag).  The Q20's TrustZone never
++ * returns from that form and never takes the warm-boot entry, so the test
++ * kernel can send the bare form instead (idle-v7.S, q20_tzpc=bare).
++ */
++s32 scm_call_terminate_pc_bare(void)
++{
++	int context_id;
++	register u32 r0 asm("r0") = 0x00402000;
++	register u32 r1 asm("r1") = (u32)&context_id;
++	register u32 r2 asm("r2") = 0;
++
++	asm volatile(
++		__asmeq("%0", "r0")
++		__asmeq("%1", "r0")
++		__asmeq("%2", "r1")
++		__asmeq("%3", "r2")
++#ifdef REQUIRES_SEC
++			".arch_extension sec\n"
++#endif
++		"smc	#0	@ switch to secure world\n"
++		: "=r" (r0)
++		: "r" (r0), "r" (r1), "r" (r2)
++		: "r3");
++	return r0;
++}
++#endif
++
+ /**
+  * scm_call_atomic2() - Send an atomic SCM command with two arguments
+  * @svc_id: service identifier
+-- 
+2.7.4
+

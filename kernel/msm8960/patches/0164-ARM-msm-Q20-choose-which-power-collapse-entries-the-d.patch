@@ -1,0 +1,79 @@
+From d8b42ddeb0bbae47294523eed9240d4633f83990 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 11:35:29 +0000
+Subject: [PATCH] ARM: msm: Q20: choose which power-collapse entries the deep
+ init enables
+
+The early idle has only a ~3 ms timer, so the RPM level solver always
+picks the GDHS L2 mode; the HSFS_OPEN (L2 power-collapse) level that
+BB10's working core LPR uses is never reached from that path.  The
+system-suspend path has the long timer and does reach it.
+
+q20_pc=both keeps the old behaviour, q20_pc=suspend leaves the idle
+entry off so the board stays up until the test init writes mem, and
+q20_pc=idle/manual are the other two combinations.  The test config uses
+q20_pc=suspend with all nine RPM levels, so msm_pm_enter() picks the
+deepest level (PXO off, L2 power collapse, VDD min).
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 36 +++++++++++++++++++++++++++++++++--
+ 1 file changed, 34 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 8879b98..efc0762 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -92,6 +92,31 @@ static int __init q20_rpm_levels_setup(char *p)
+ early_param("q20_rpm_levels", q20_rpm_levels_setup);
+ 
+ /*
++ * q20_pc=both|idle|suspend|manual: which power-collapse entries the deep
++ * init enables.  q20_pc=suspend keeps the idle entry off so the board does
++ * not collapse during boot (the early idle only has a ~3 ms timer and picks
++ * the GDHS level); the test init then suspends once with a long timer and
++ * the solver reaches the HSFS_OPEN (L2 power-collapse) level.
++ */
++enum { Q20_PC_BOTH, Q20_PC_IDLE, Q20_PC_SUSPEND, Q20_PC_MANUAL };
++static int q20_pc_mode = Q20_PC_BOTH;
++static int __init q20_pc_setup(char *p)
++{
++	if (p && !strcmp(p, "both"))
++		q20_pc_mode = Q20_PC_BOTH;
++	else if (p && !strcmp(p, "idle"))
++		q20_pc_mode = Q20_PC_IDLE;
++	else if (p && !strcmp(p, "suspend"))
++		q20_pc_mode = Q20_PC_SUSPEND;
++	else if (p && !strcmp(p, "manual"))
++		q20_pc_mode = Q20_PC_MANUAL;
++	else
++		return -EINVAL;
++	return 0;
++}
++early_param("q20_pc", q20_pc_setup);
++
++/*
+  * q20_wake=mpm: arm MPM pin 5 for the idle and suspend wake sets.  Pin 5 is
+  * GPIO 104, the PM8922 interrupt line (board-8960-pmic.c), so a short power
+  * key press brings the AP back without any PMIC driver in Linux.  The pin is
+@@ -501,8 +526,15 @@ static void __init q20_suspend_deep_init(void)
+ 					     MSM_PM_SLEEP_MODE_POWER_COLLAPSE)];
+ 	pc->idle_supported = 1;
+ 	pc->suspend_supported = 1;
+-	pc->idle_enabled = 1;
+-	pc->suspend_enabled = 1;
++	pc->idle_enabled = (q20_pc_mode == Q20_PC_BOTH ||
++			    q20_pc_mode == Q20_PC_IDLE);
++	pc->suspend_enabled = (q20_pc_mode == Q20_PC_BOTH ||
++			       q20_pc_mode == Q20_PC_SUSPEND);
++	pr_info("q20: suspend: power collapse idle %d suspend %d (q20_pc=%s)\n",
++		pc->idle_enabled, pc->suspend_enabled,
++		q20_pc_mode == Q20_PC_BOTH ? "both" :
++		q20_pc_mode == Q20_PC_IDLE ? "idle" :
++		q20_pc_mode == Q20_PC_SUSPEND ? "suspend" : "manual");
+ 
+ 	if (q20_wake_mpm) {
+ 		msm_mpm_enable_pin(Q20_WAKE_MPM_PIN, 1);
+-- 
+2.7.4
+

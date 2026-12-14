@@ -55,7 +55,13 @@ nap 18
 for s in "prep $BB2DROID_LOADER_CKSUM" info mmucycle1 dry-mmucycle "mmucycle5 force"; do
 	"$RSSH" "sh -s $s" < $D/loader-stage.sh 2>&1 | grep -E "VERDICT" | grep -v PASS | cut -c1-60
 done
-"$RSSH" "cd /var/rootdata/bb2droid; for f in pmem-object:r$NP tzwdt-state:r$NB physmem-read:r$NH; do b=\${f%%:*}; n=\$b.\${f##*:}; s=\$b.up; [ -f \$s ] || s=\$b; cp \$s \$n; chmod 755 \$n; /proc/boot/pathtrust \"!/var/rootdata/bb2droid/\$n\"; done; P=\"./pmem-object.r$NP -l /var/rootdata/bb2droid/pmem-object.log\"; \$P reserve bb2droid_trace 80000; \$P reserve bb2droid_park 1000" </dev/null 2>&1 | grep -c "RESERVED"
+# Copy the trusted tools.  A first copy has been seen to fault (SIGSEGV) in the
+# QNX loader until the same bytes are written under the same name again (the
+# path-trust record and the mapped file disagree); copy twice.
+TOOLS="cd /var/rootdata/bb2droid; for f in pmem-object:r$NP tzwdt-state:r$NB physmem-read:r$NH; do b=\${f%%:*}; n=\$b.\${f##*:}; s=\$b.up; [ -f \$s ] || s=\$b; cp \$s \$n; chmod 755 \$n; /proc/boot/pathtrust \"!/var/rootdata/bb2droid/\$n\"; done"
+"$RSSH" "$TOOLS" </dev/null >/dev/null 2>&1
+"$RSSH" "$TOOLS" </dev/null >/dev/null 2>&1
+"$RSSH" "cd /var/rootdata/bb2droid; P=\"./pmem-object.r$NP -l /var/rootdata/bb2droid/pmem-object.log\"; \$P reserve bb2droid_trace 80000; \$P reserve bb2droid_park 1000" </dev/null 2>&1 | grep -c "RESERVED"
 
 # The kernel takes the panel over as BB10 left it: with the screen off (BB10's screen timeout
 # during the wait below) the panel stays dark after the handoff (issue #7). 0x00000003 in the
