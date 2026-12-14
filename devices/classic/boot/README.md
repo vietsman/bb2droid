@@ -5,15 +5,17 @@
 
 A boot configuration is the input from which `kernel/msm8960/make-atags.py` makes the boot
 parameters (the ATAG list: memory banks, kernel command line, ramdisk location) that the
-payload hands to the Linux kernel after the handoff. There are two:
+payload hands to the Linux kernel after the handoff. The Android configurations are two,
+and one more exists for the deep-suspend test:
 
 | File | What it is |
 |---|---|
 | `default.json` | The configuration the tools use unless told otherwise. No shell on the USB port |
 | `development.json` | The same with `androidboot.q20.usb=acm` added: Android offers a root shell on the USB port **without any authentication**. For a phone that is only used for development |
 | `default-emmc.json`, `development-emmc.json` | Fork: the same two for the installation on the internal storage ([docs/emmc-install.md](../../../docs/emmc-install.md)): `q20_sd=off q20_emmc=rw` in place of `q20_sd=rw q20_sd_dma=on`, so the kernel registers the eMMC behind its write fence and not the card. For a boot bundle whose ramdisk carries `android/emmc-init` and the map |
+| `suspend.json` | The deep-suspend test alone: no Android ramdisk, so the test kernel's built-in initramfs runs one suspend to RAM with `q20init.suspend=15`, then returns to BB10. `q20_smp=off q20_suspend=deep q20_tft=off q20_charge=off q20_idle=spin q20_modem=off q20_audio=off`, with the other devices off; see "Deep suspend" below |
 
-The two files differ in that one switch and in nothing else (and the eMMC pair from them only in the
+The two Android files differ in that one switch and in nothing else (and the eMMC pair from them only in the
 storage switches). Both are written for the kernel
 built from `q20_android_defconfig` (`kernel/msm8960`): every switch in them is read by that
 kernel. The test configuration `q20_android_test_defconfig` reads them all too. Both are JSON and
@@ -237,7 +239,14 @@ echo 20 > /sys/module/pm_8x60/parameters/sleep_time_override
 echo mem > /sys/power/state
 ```
 
-Not run on a phone.
+`suspend.json` is the tested-from-the-host variant: it has those words and
+`q20init.suspend=15`, and it names no Android ramdisk. The test kernel's built-in initramfs
+runs one suspend three seconds after it starts, with the kernel's sleep-time override as the
+only wakeup source, then lets the hold timer restart into BB10 so that the resume lines are in
+the RAM console. The AP watchdog bites at about 27 s and the PMIC TFT watchdog at about 53 s,
+so the test initramfs caps the value at 20 s. With Android, `q20_suspend=deep` alone is not
+enough: `androidboot.q20.suspend=allow` is also needed, or init writes
+`q20_android_no_suspend` to `/sys/power/wake_lock` for good. Not run on a phone.
 
 ### Torch (test kernel only)
 

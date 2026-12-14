@@ -126,7 +126,7 @@ telephony and the test kernel. No other row needs a SIM.
 | Low-voltage and over-temperature shutdown | untested | not verified | Implemented in the battery and thermal board code; never triggered |
 | Thermal sensors | partly | device | Values are read; the calibration offsets are guesses |
 | CPU frequency scaling | not working | device | Both cores stay at the clock BB10 left, measured at about 1.5 GHz |
-| Suspend | not working | | The kernel holds a wakelock and refuses suspend. The power key turns the screen off and locks. A test configuration has a deep-suspend path (`q20_suspend=survey` reads the RPM/MPM/TrustZone state; `q20_suspend=deep` takes over the RPM, both SPMs, the MPM and the TrustZone boot address), not run on a phone |
+| Suspend | not working | | The kernel holds a wakelock and refuses suspend. The power key turns the screen off and locks. A test configuration has a deep-suspend path (`q20_suspend=survey` reads the RPM/MPM/TrustZone state; `q20_suspend=deep` takes over the RPM, both SPMs, the MPM and the TrustZone boot address), not run on a phone. The first controlled test is [suspend-test.md](suspend-test.md) |
 
 ## Storage
 

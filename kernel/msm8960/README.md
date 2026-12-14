@@ -167,6 +167,16 @@ echo 20 > /sys/module/pm_8x60/parameters/sleep_time_override
 echo mem > /sys/power/state
 ```
 
+`devices/classic/boot/suspend.json` is the no-Android test: a bundle made from it carries no
+ramdisk, so this test kernel's built-in initramfs runs one suspend. Add
+`q20init.suspend=<s>` to the command line (1 to 20; `suspend.json` has 15); the initramfs
+waits three seconds, writes the sleep-time override, writes `mem`, logs the result and the
+suspend statistics to the kernel log (and so to the RAM console), and lets `q20init.hold`
+restart into BB10. Nothing takes a wakelock, and there is no autosleep, so the system stays
+up after the resume. The AP watchdog bites at about 27 s and the PMIC TFT watchdog at about
+53 s, hence the 20 s ceiling. (`q20_tft=off` clears the PMIC watchdog's enable bit; the test
+initramfs also refuses to run when `q20_suspend=deep` is not on the command line.)
+
 The value is seconds and is cleared after one suspend. The PMIC TFT watchdog (53 s) and the
 TrustZone secure watchdog (about 600 s) are not handled by this file: a test must stay below
 their deadlines, or boot with `q20_tft=off`. CPU1 cannot be taken offline yet

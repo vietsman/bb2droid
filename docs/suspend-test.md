@@ -1,0 +1,101 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright The bb2droid Authors -->
+
+# First deep-suspend test (Q20, test kernel only)
+
+This is the controlled first test of the RPM-assisted power-collapse path. It changes no
+Android image, no `/data`, no card and no eMMC: only a kernel and a boot bundle are sent to
+BB10, and the test runs from the kernel's built-in initramfs, without Android.
+
+Use the Classic whose BB10 is reachable as `bb10wireless` (**BLACKBERRY-C1A2**, `ClassicNA`)
+first. Leave `bb10webkit` (**BLACKBERRY-9395**) and the phone on the internal storage alone.
+The test is expected to either resume after 15 s or reset through the TrustZone watchdog in
+about ten minutes; it cannot wipe user data.
+
+## What it does
+
+- Kernel: `q20_android_test_defconfig`, 147 patches, `CONFIG_Q20_SUSPEND=y`. Patch 0147 uses
+  BB10's live SAW2 values; see [`kernel/msm8960/README.md`](../kernel/msm8960/README.md),
+  "Deep suspend".
+- Boot configuration: [`devices/classic/boot/suspend.json`](../devices/classic/boot/suspend.json).
+  It has `q20_suspend=deep q20_smp=off q20_tft=off q20_charge=off q20_idle=spin
+  q20_modem=off q20_audio=off`, the other devices off and `q20init.suspend=15`.
+- The bundle has **no Android ramdisk**. The test initramfs runs one `echo mem`, with the
+  kernel's sleep-time override (`15` s) as the only wakeup source, logs everything to
+  `/dev/kmsg`, then restarts into BB10 after `q20init.hold=20`. The AP watchdog bites at
+  about 27 s and the PMIC TFT watchdog at about 53 s, so the initramfs caps the value at 20 s.
+- Nothing takes a wakelock and the initramfs does not enable autosleep, so the system stays
+  up after the resume.
+
+## 1. Build and check (host only)
+
+```sh
+kernel/msm8960/build.sh q20_android_test_defconfig
+python3 kernel/msm8960/check-image.py --android --test
+python3 kernel/msm8960/check-android-config.py --test
+tools/ci/kernel-series.sh
+```
+
+The kernel output is `kernel/msm8960/out/q20_android_test_defconfig/`. Patch 0147 records
+the series tree; the build record must say `tree_state=patched-8734ab0d74b48676` and
+`test_initramfs_init_sha256=e84a88234cc028de0b3896e04bee48408fdc8bdc7309cfdcad7c0f14ab3e9479`.
+The build made while writing this branch is `zImage_sha256=c96efe145b440ffdca85869fcba7281f400419518cf6b9a16552b06ba1f0946e`, 4,423,016 bytes; a rebuild with the same inputs must give the same bytes.
+
+## 2. Boot the test from BB10 over SSH
+
+The host-side handoff scripts need a root SSH helper in `BB2DROID_SSH` (a program that runs
+its first argument on BB10 and forwards standard input; see
+[`tools/host-run/README.md`](../tools/host-run/README.md)). With the phone on BB10:
+
+```sh
+export BB2DROID_SSH=/path/to/bb10-root-ssh-helper
+unset BB2DROID_BUNDLE_RAMDISK
+KOUT=kernel/msm8960/out/q20_android_test_defconfig \
+  sh tools/host-run/handoff.sh 21 21 21 devices/classic/boot/suspend.json \
+  /tmp/suspend-run 0x121402 /tmp/suspend-serial.log
+```
+
+Use suffix numbers (`21 21 21`) that were not used in this BB10 boot. The eighth argument
+(a ramdisk) is deliberately omitted. `handoff.sh` makes the bundle, uploads it, waits for the
+TrustZone watchdog to have just been petted, and starts it; the wait can take eight minutes.
+It writes nothing outside `/var/rootdata/bb2droid`.
+
+The phone then runs the built-in initramfs with no Android: it waits 3 s, logs
+`Q20-INIT: suspend: test in 3 s`, writes the sleep-time override, writes `mem`, and logs the
+return and `/sys/power/suspend_stats`. A resume is followed by a restart into BB10 after 20 s;
+a hang is ended by the TrustZone watchdog in about ten minutes, or by holding the power key.
+
+## 3. Read the result from BB10
+
+After BB10 is back and reachable (unlock it if SSH is not root yet):
+
+```sh
+sh tools/host-run/ramconsole.sh /tmp/suspend-ramconsole.txt 22
+```
+
+Look for:
+
+```
+Q20-INIT: suspend: before: ... override=15 ...
+Q20-INIT: suspend: mem returned rc=0 after 15 s ...
+Q20-INIT: suspend: stats: success: 1
+```
+
+`success: 1` and an uptime gap of about 15 s mean the AP went through the RPM-assisted power
+collapse and came back. A returned `mem` with `success: 0`, a `q20: suspend: ... failed`
+line, or a reset without post-resume lines is the next thing to diagnose; the lines before
+the reset name the deep-init step that failed.
+
+## Recovery and limits
+
+- A test that hangs resets through the TrustZone watchdog in about 600 s. Holding the power
+  key for about 15 s is the manual way back to BB10.
+- Do not extend the value past 20 s until the AP and PMIC watchdogs are handled by the
+  suspend path. `q20_tft=off` clears the PMIC watchdog enable bit; the TrustZone watchdog
+  cannot be turned off and is not petted during the suspend.
+- CPU1 is still parked (`q20_smp=off`), charging is off (`q20_charge=off`) and the charger
+  supervisor's wakelock is therefore absent. Those, and the power-key wakeup, are the next
+  steps after this test.
+- The Android variant of the same kernel needs both `q20_suspend=deep` and
+  `androidboot.q20.suspend=allow`: init otherwise writes `q20_android_no_suspend` to
+  `/sys/power/wake_lock` for good.
