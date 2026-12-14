@@ -1,0 +1,60 @@
+From 5f3f5eed51ff77fe6e16e1b68103a926d3549f48 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 03:18:17 +0000
+Subject: [PATCH] ARM: msm: Q20: the Classic puts VDD_MEM on LDO25
+
+The Classic PMIC NPA library (libpmic_npa-classicna.so) defines the
+memory PAM rail as pm_pam_mem_a_ldo25, with the RPM node
+/pmic/device/rpm/ldo/A/ldo25/vec, and has no ldo24 node at all.  The
+reference board-8960 table used LDO24, and patch 0146 copied it.
+
+Use LDO25 (MSM_RPM_ID_PM8921_L25_0/1) for the RPM sleep set.  The
+voltage corners and the rest of the reference table stay as they are;
+the SPM PMIC data was already read live from BB10.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/Kconfig             | 2 +-
+ arch/arm/mach-msm/board-q20-suspend.c | 6 +++---
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm/mach-msm/Kconfig b/arch/arm/mach-msm/Kconfig
+index 233592b..ed2bc33 100644
+--- a/arch/arm/mach-msm/Kconfig
++++ b/arch/arm/mach-msm/Kconfig
+@@ -1340,7 +1340,7 @@ config Q20_SUSPEND
+ 
+ 	  The SPM sequences are the Qualcomm 8960 reference ones, which are
+ 	  also the sequences found in BB10's powermgr_asic_8960.so; the RPM
+-	  levels are the reference table (VDD_DIG on SMPS3, VDD_MEM on LDO24).
++	  levels are the reference table (VDD_DIG on SMPS3, VDD_MEM on LDO25).
+ 	  The PMIC TFT watchdog and the TrustZone secure watchdog are not
+ 	  handled here: a test must stay below their deadlines.  Visible only
+ 	  with the test initramfs built in.
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index a470637..685a916 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -7,7 +7,7 @@
+  * BB10 does not stop at a WFI.  Its power manager (devpm-msm8960.so + the
+  * Qualcomm QNP library powermgr_asic_8960.so) puts the AP into RPM-assisted
+  * power collapse: the SPM sequences of this file, the RPM sleep set with
+- * VDD_DIG on SMPS3 and VDD_MEM on LDO24, the MPM wakeup map and a TrustZone
++ * VDD_DIG on SMPS3 and VDD_MEM on LDO25, the MPM wakeup map and a TrustZone
+  * warm-boot address.  The board data below is the Qualcomm 8960 reference
+  * (board-8960.c); the SPM byte sequences are the ones found in BB10's
+  * powermgr_asic_8960.so, and the RPM rails are the ones its
+@@ -299,8 +299,8 @@ static struct msm_rpmrs_platform_data q20_rpmrs_data __initdata = {
+ 		[MSM_RPMRS_ID_L2_CACHE_CTL]	= MSM_RPM_ID_LAST,
+ 		[MSM_RPMRS_ID_VDD_DIG_0]	= MSM_RPM_ID_PM8921_S3_0,
+ 		[MSM_RPMRS_ID_VDD_DIG_1]	= MSM_RPM_ID_PM8921_S3_1,
+-		[MSM_RPMRS_ID_VDD_MEM_0]	= MSM_RPM_ID_PM8921_L24_0,
+-		[MSM_RPMRS_ID_VDD_MEM_1]	= MSM_RPM_ID_PM8921_L24_1,
++		[MSM_RPMRS_ID_VDD_MEM_0]	= MSM_RPM_ID_PM8921_L25_0,
++		[MSM_RPMRS_ID_VDD_MEM_1]	= MSM_RPM_ID_PM8921_L25_1,
+ 		[MSM_RPMRS_ID_RPM_CTL]		= MSM_RPM_ID_RPM_CTL,
+ 	},
+ };
+-- 
+2.7.4
+

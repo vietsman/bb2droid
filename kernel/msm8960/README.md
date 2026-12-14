@@ -144,7 +144,9 @@ towards the suspend path BB10 uses. BB10 does not stop at a WFI: its power manag
 RPM-assisted power collapse with SPM sequences, the RPM sleep set, the MPM wakeup map and a
 TrustZone warm-boot address. The file adds the same board data for the Classic: the SPM byte
 sequences are the ones found in BB10's `powermgr_asic_8960.so`, and the RPM rails are the ones
-its `libpmic_npa-classicna.so` defines (VDD_DIG on SMPS3, VDD_MEM on LDO24). The SAW2
+its `libpmic_npa-classicna.so` defines (VDD_DIG on SMPS3, VDD_MEM on LDO25; the reference
+board uses LDO24, but the Classic library has no LDO24 node and names the memory PAM rail
+`pm_pam_mem_a_ldo25`). The SAW2
 initialisation values are the live ones read from BB10 on the phone with
 `physmem-read` (`SPM_CTL 0x00`, `PMIC_DLY 0x02000204`, `PMIC_DATA_0 0x00600090`,
 `PMIC_DATA_1 0x00000010`, and zeros in the L2 SPM), not the PM8921 reference values. Only the
