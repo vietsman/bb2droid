@@ -1464,7 +1464,7 @@ def cmd_selftest(_args):
                zimage_work=(0x92000000, 0x311000)) == [], 'kernel without an initramfs, with the ramdisk')
     ok(errs_of(b, 'q20_sd=rw root=/dev/mmcblk0p2', kernel_cfg=release) == [], 'kernel without an initramfs, root= on the command line')
     boot = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'devices', 'classic', 'boot')
-    for name in ('default.json', 'development.json'):
+    for name in ('default.json', 'development.json', 'suspend.json'):
         if os.path.exists(os.path.join(boot, name)):
             with open(os.path.join(boot, name), encoding='utf-8') as f:
                 words = json.load(f)['cmdline'].split()

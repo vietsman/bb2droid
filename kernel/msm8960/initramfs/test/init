@@ -11,6 +11,15 @@
 #   q20init.hold=<s>      restart (reboot -f -> watchdog bite -> BB10) this many
 #                         seconds after /init started.  Default 20, as in q20-init.
 #   q20init.halt          never restart from here.
+#   q20init.suspend=<s>   run one system suspend to RAM after 3 s and arm the
+#                         kernel's sleep-time override for <s> seconds (1 to
+#                         20; default 0 = off).  Run before USB is set up, so
+#                         that no gadget or shell can keep the AP awake.  The
+#                         test needs q20_suspend=deep; it refuses without it.
+#                         The AP watchdog bites at about 27 s and the PMIC TFT
+#                         watchdog at about 53 s (q20_tft=off), so 20 s is the
+#                         ceiling.  Whatever the resume logs is in the RAM
+#                         console after the next boot.
 #   q20init.sdwtest       run /bin/sdwtest once, right after the "sd:" report
 #                         (see below; it refuses without q20_sd=rw).
 #   q20init.wifiscan      run /bin/wifiscan once, 12 s after the start (see
@@ -85,23 +94,68 @@ exec 0</dev/null 1>/dev/kmsg 2>&1
 
 log() { echo "Q20-INIT: $*" > /dev/kmsg; }
 
-HOLD=20 HALT=0 USB=acm SDW=0 WSCAN=0
+HOLD=20 HALT=0 USB=acm SDW=0 WSCAN=0 SUS=0
 for w in $(cat /proc/cmdline); do
 	case "$w" in
 	q20init.hold=*) HOLD=${w#q20init.hold=} ;;
 	q20init.halt) HALT=1 ;;
 	q20init.sdwtest) SDW=1 ;;
 	q20init.wifiscan) WSCAN=1 ;;
+	q20init.suspend=*) SUS=${w#q20init.suspend=} ;;
 	q20init.usb=*) USB=${w#q20init.usb=} ;;
 	esac
 done
 case "$HOLD" in ''|*[!0-9]*) HOLD=20 ;; esac
+case "$SUS" in ''|*[!0-9]*) SUS=0 ;; esac
+[ $SUS -gt 20 ] && SUS=20
 
-log "start: $(uname -r), hold=$HOLD halt=$HALT usb=$USB sdwtest=$SDW wifiscan=$WSCAN"
+log "start: $(uname -r), hold=$HOLD halt=$HALT usb=$USB sdwtest=$SDW wifiscan=$WSCAN suspend=$SUS"
 
 # No devtmpfs in this kernel: mdev fills /dev from sysfs, now and on hotplug.
 mdev -s
 [ -e /proc/sys/kernel/hotplug ] && echo /bin/mdev > /proc/sys/kernel/hotplug
+
+# One deep-suspend test, before USB is set up.  The kernel's
+# sleep_time_override is the only wakeup source; the AP watchdog (about 27 s)
+# and the PMIC TFT watchdog (about 53 s, q20_tft=off) bound the test, hence
+# the 20 s ceiling.  Nothing here takes a wakelock, and the test initramfs
+# does not enable autosleep, so the system stays up after the resume.
+if [ $SUS -gt 0 ]; then
+	case " $(cat /proc/cmdline) " in
+	*" q20_suspend=deep "*)
+		;;
+	*)
+		log "suspend: q20_suspend=deep is not on the command line; refusing the test"
+		SUS=0
+		;;
+	esac
+fi
+if [ $SUS -gt 0 ]; then
+	case " $(cat /proc/cmdline) " in
+	*" q20_smp=off "*) ;;
+	*) log "suspend: warning: q20_smp is not off" ;;
+	esac
+	case " $(cat /proc/cmdline) " in
+	*" q20_tft=off "*) ;;
+	*) log "suspend: warning: q20_tft is not off (the PMIC watchdog bites at about 53 s)" ;;
+	esac
+	log "suspend: test in 3 s: sleep_time_override=$SUS"
+	sleep 3
+	O=/sys/module/pm_8x60/parameters/sleep_time_override
+	if [ -w $O ]; then
+		echo "$SUS" > $O || log "suspend: writing $SUS to $O failed"
+	else
+		log "suspend: $O is not writable; the sleep-time override is not set"
+	fi
+	log "suspend: before: state=[$(cat /sys/power/state 2>/dev/null)] override=$(cat $O 2>/dev/null) wake_lock=[$(cat /sys/power/wake_lock 2>/dev/null | tr '\n' ' ')]"
+	T=$(cut -d. -f1 /proc/uptime)
+	echo mem > /sys/power/state
+	RC=$?
+	log "suspend: mem returned rc=$RC after $(( $(cut -d. -f1 /proc/uptime) - T )) s (uptime $(cut -d. -f1 /proc/uptime))"
+	if [ -r /sys/power/suspend_stats ]; then
+		while read -r l; do log "suspend: stats: $l"; done < /sys/power/suspend_stats
+	fi
+fi
 
 A=/sys/class/android_usb/android0
 TFT=/sys/devices/platform/msm_ssbi.0/q20-tft-wdt

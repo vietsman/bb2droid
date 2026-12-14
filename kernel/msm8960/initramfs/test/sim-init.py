@@ -24,6 +24,11 @@ import os, pty, subprocess, sys, time, select, re
 T = '/t'
 src = open('/tool/initramfs/test/init').read()
 os.makedirs(T + '/bin'); os.makedirs(T + '/sysA/f_acm'); os.makedirs(T + '/tft'); os.makedirs(T + '/tz'); os.makedirs(T + '/tty')
+os.makedirs(T + '/power')
+open(T + '/power/state', 'w').write('freeze mem disk\n')
+open(T + '/power/wake_lock', 'w').write('')
+open(T + '/power/suspend_stats', 'w').write('success: 0\nfail: 0\nfailed_freeze: 0\nfailed_prepare: 0\nfailed_suspend: 0\nfailed_resume: 0\nlast_failed_dev:\nlast_failed_errno: 0\nlast_failed_step:\n')
+open(T + '/sleep_time_override', 'w').write('0\n')
 os.makedirs(T + '/gadget'); os.makedirs(T + '/block/mmcblk0/mmcblk0p1'); os.makedirs(T + '/block/mmcblk0/device'); os.makedirs(T + '/mmc_host/mmc0/mmc0:aaaa'); os.makedirs(T + '/dev'); os.makedirs(T + '/debug/mmc0/mmc0:aaaa')
 m, s = pty.openpty()
 os.symlink(os.ttyname(s), T + '/ttyGS0')
@@ -70,6 +75,9 @@ subs = [
  ('$BB mount -t proc proc /proc\n', ''), ('$BB mount -t sysfs sysfs /sys\n', ''),
  ('--install -s /bin', '--install -s /t/bin'), ('export PATH=/bin', 'export PATH=/t/bin'),
  ('/dev/kmsg', '/t/kmsg'), ('/proc/cmdline', '/t/cmdline'),
+ ('/sys/power/state', '/t/power/state'), ('/sys/power/wake_lock', '/t/power/wake_lock'),
+ ('/sys/power/suspend_stats', '/t/power/suspend_stats'),
+ ('/sys/module/pm_8x60/parameters/sleep_time_override', '/t/sleep_time_override'),
  ('[ -e /proc/sys/kernel/hotplug ] && echo /bin/mdev > /proc/sys/kernel/hotplug\n', ''),
  ('mdev -s', 'true'), ('/sys/class/android_usb/android0', '/t/sysA'),
  ('/sys/devices/platform/msm_ssbi.0/q20-tft-wdt', '/t/tft'),
@@ -130,7 +138,8 @@ print('fake card unchanged:', open(T + '/dev/mmcblk0', 'rb').read() == CARD)
 print('cid or serial printed:', 'MUST-NOT-BE-PRINTED' in open(T + '/kmsg').read())
 print('scratch file left:', os.path.exists(T + '/sd.tmp'))
 for f in ('enable', 'idVendor', 'idProduct', 'bDeviceClass', 'functions', 'f_acm/acm_transports', 'iProduct'):
-    print('sysfs', f, '=', repr(open(T + '/sysA/' + f).read()))
+    p = T + '/sysA/' + f
+    print('sysfs', f, '=', repr(open(p).read()) if os.path.exists(p) else 'absent')
 # The band user space draws: rows 684-715, 16 blocks of 45 pixels, magenta and white (B G R x).
 fbd = open(T + '/dev/fb0', 'rb').read()
 band = (b'\xff\x00\xff\x00' * 45 + b'\xff\xff\xff\x00' * 45) * 8 * 32
@@ -271,4 +280,7 @@ def sdw_sim():
     finally:
         subprocess.call(['losetup', '-d', lo])
         os.remove(img)
+print('suspend: /sys/power/state=%r sleep_time_override=%r wake_lock=%r'
+      % (open(T + '/power/state').read(), open(T + '/sleep_time_override').read(),
+         open(T + '/power/wake_lock').read()))
 sdw_sim()
