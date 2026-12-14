@@ -7,10 +7,12 @@ This is the controlled first test of the RPM-assisted power-collapse path. It ch
 Android image, no `/data`, no card and no eMMC: only a kernel and a boot bundle are sent to
 BB10, and the test runs from the kernel's built-in initramfs, without Android.
 
-Use the Classic whose BB10 is reachable as `bb10wireless` (**BLACKBERRY-C1A2**, `ClassicNA`)
-first. Leave `bb10webkit` (**BLACKBERRY-9395**) and the phone on the internal storage alone.
-The test is expected to either resume after 15 s or reset through the TrustZone watchdog in
-about ten minutes; it cannot wipe user data.
+Use the **eMMC phone** (**BLACKBERRY-976E**, the one that runs Android from the internal
+storage) for the test.  `bb10wireless` (**BLACKBERRY-C1A2**) and `bb10webkit`
+(**BLACKBERRY-9395**) stay on BB10 and are not test or install targets.  The first test is
+kernel-only and runs without Android; it does not mount, format or write the eMMC or its
+userdata.  It is expected to either resume after 15 s or reset through the TrustZone watchdog
+in about ten minutes.
 
 ## What it does
 
@@ -49,10 +51,12 @@ The build made while writing this branch is `zImage_sha256=dce5ed1fc2382b5964e5e
 
 The host-side handoff scripts need a root SSH helper in `BB2DROID_SSH` (a program that runs
 its first argument on BB10 and forwards standard input; see
-[`tools/host-run/README.md`](../tools/host-run/README.md)). With the phone on BB10:
+[`tools/host-run/README.md`](../tools/host-run/README.md)).  The eMMC phone must be on **BB10**
+for this step; after the test it restarts into BB10, and the boot chooser can start Android
+again.  Use the eMMC phone's BB10 access, not `bb10wireless`:
 
 ```sh
-export BB2DROID_SSH=/path/to/bb10-root-ssh-helper
+export BB2DROID_SSH=/path/to/emmc-bb10-root-ssh-helper
 unset BB2DROID_BUNDLE_RAMDISK
 KOUT=kernel/msm8960/out/q20_android_test_defconfig \
   sh tools/host-run/handoff.sh 21 21 21 devices/classic/boot/suspend.json \
@@ -62,7 +66,8 @@ KOUT=kernel/msm8960/out/q20_android_test_defconfig \
 Use suffix numbers (`21 21 21`) that were not used in this BB10 boot. The eighth argument
 (a ramdisk) is deliberately omitted. `handoff.sh` makes the bundle, uploads it, waits for the
 TrustZone watchdog to have just been petted, and starts it; the wait can take eight minutes.
-It writes nothing outside `/var/rootdata/bb2droid`.
+It writes nothing outside `/var/rootdata/bb2droid`; the test initramfs has no eMMC or
+userdata code at all.
 
 The phone then runs the built-in initramfs with no Android: it waits 3 s, logs
 `Q20-INIT: suspend: test in 3 s`, writes the sleep-time override, writes `mem`, and logs the
@@ -106,6 +111,8 @@ the reset name the deep-init step that failed.
 - CPU1 is still parked (`q20_smp=off`), charging is off (`q20_charge=off`) and the charger
   supervisor's wakelock is therefore absent. Those, and the power-key wakeup, are the next
   steps after this test.
-- The Android variant of the same kernel needs both `q20_suspend=deep` and
-  `androidboot.q20.suspend=allow`: init otherwise writes `q20_android_no_suspend` to
-  `/sys/power/wake_lock` for good.
+- The Android variant of the same kernel can be put into a new eMMC boot bundle without
+  rebuilding `system.img`, `vendor.img` or userdata; that is a separate step after this
+  kernel-only test.  With Android the init-side `q20_android_no_suspend` wakelock must be
+  released for the test and taken again after the resume; `androidboot.q20.suspend=allow`
+  alone lets Android suspend as soon as it goes idle.
