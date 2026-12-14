@@ -174,7 +174,6 @@ void ui_status(const char *t, int svc)
 {
     char cfg[200], info[300], v[64], steps[600];
     int old_left = M.left, old_ch_left = M.ch_left;
-    long old_tw = M.tw;
     char snapshot[sizeof M];
     memcpy(snapshot, &M, sizeof M);
     memset(&M, 0, sizeof M);
@@ -240,8 +239,11 @@ void ui_status(const char *t, int svc)
     attr(t, "chdef", M.ch_def, sizeof M.ch_def);
     attr(t, "chwhy", M.ch_why, sizeof M.ch_why);
 
-    if (M.left != old_left || M.tw != old_tw) left_at_ms = now_ms;
-    if (M.ch_left != old_ch_left || M.tw != old_tw) ch_left_at_ms = now_ms;
+    /* Only a changed value restarts a countdown.  The status heartbeat ("t") changes every
+     * 20 s while the app is in front (seen fg), and resetting on it made "Wait for a safe
+     * window" jump back to the same value every 20 s (380 s -> 360 s -> 380 s). */
+    if (M.left != old_left) left_at_ms = now_ms;
+    if (M.ch_left != old_ch_left) ch_left_at_ms = now_ms;
     if (memcmp(snapshot, &M, sizeof M) != 0) dirty = 1;
 
     /* screen changes driven by the boot chooser */
