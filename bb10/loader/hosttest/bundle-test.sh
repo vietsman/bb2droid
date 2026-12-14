@@ -113,6 +113,11 @@ t "development.json named explicitly, test kernel" 0 '^BUNDLE OK ' 'BUNDLE FAIL'
     BB2DROID_BUNDLE_KERNEL="$work/test" BB2DROID_BUNDLE_CONFIG="$boot/development.json"
 grep -q 'androidboot.q20.usb=acm' "$work/bundle/atags.txt" && pass=$((pass + 1)) ||
     { fail=$((fail + 1)); echo "FAIL development.json: androidboot.q20.usb=acm is not in the ATAG list"; }
+t "suspend.json, test kernel, no ramdisk" 0 '^BUNDLE OK ' 'BUNDLE FAIL' \
+    BB2DROID_BUNDLE_KERNEL="$work/test" BB2DROID_BUNDLE_CONFIG="$boot/suspend.json" BB2DROID_BUNDLE_RAMDISK=
+grep -q 'q20_suspend=deep' "$work/bundle/atags.txt" && grep -q 'q20init.suspend=15' "$work/bundle/atags.txt" &&
+    pass=$((pass + 1)) ||
+    { fail=$((fail + 1)); echo "FAIL suspend.json: q20_suspend=deep or q20init.suspend=15 is not in the ATAG list"; }
 rm -f "$work/bundle/boot.bundle"
 # development.json carries words of the test configuration: the release kernel has no code for them.
 t "development.json with the release kernel is refused (test words)" 1 \
