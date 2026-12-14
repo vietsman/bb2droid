@@ -14,7 +14,7 @@ and one more exists for the deep-suspend test:
 | `development.json` | The same with `androidboot.q20.usb=acm` added: Android offers a root shell on the USB port **without any authentication**. For a phone that is only used for development |
 | `default-emmc.json`, `development-emmc.json` | Fork: the same two for the installation on the internal storage ([docs/emmc-install.md](../../../docs/emmc-install.md)): `q20_sd=off q20_emmc=rw` in place of `q20_sd=rw q20_sd_dma=on`, so the kernel registers the eMMC behind its write fence and not the card. For a boot bundle whose ramdisk carries `android/emmc-init` and the map |
 | `suspend.json` | The deep-suspend test alone: no Android ramdisk, so the test kernel's built-in initramfs runs one suspend to RAM with `q20init.suspend=15`, then returns to BB10. `q20_smp=off q20_suspend=deep q20_tft=off q20_charge=off q20_idle=spin q20_modem=off q20_audio=off`, with the other devices off; see "Deep suspend" below |
-| `suspend-emmc.json` | The Android eMMC variant: `development-emmc.json` with `q20_smp=off q20_suspend=deep q20_rpm_mem=25 q20_rpm_levels=4 q20_tft=off q20_charge=off q20_idle=spin`, keeping the Android devices and the USB root shell. It is a boot bundle change only; `system.img`/userdata are not rebuilt |
+| `suspend-emmc.json` | The Android eMMC variant: `development-emmc.json` with `q20_smp=off q20_suspend=deep q20_rpm_mem=25 q20_rpm_levels=6 q20_tft=off q20_charge=off q20_idle=spin`, keeping the Android devices and the USB root shell. It is a boot bundle change only; `system.img`/userdata are not rebuilt |
 
 The two Android files differ in that one switch and in nothing else (and the eMMC pair from them only in the
 storage switches). Both are written for the kernel
@@ -242,7 +242,7 @@ echo mem > /sys/power/state
 
 `q20_rpm_mem=24|25` selects the RPM resource for VDD_MEM: the Classic's LDO25
 (default) or the reference board's LDO24.  `q20_rpm_levels=1..9` stops at an earlier RPM
-sleep level; 4 is the first RPM-assisted power collapse with VDD still on, 9 the full table.
+sleep level; 6 is the first PXO-off/MPM level with VDD still on, 9 the full table.
 `suspend.json` carries `25` and `4`, and a test can change either word without rebuilding
 the kernel.
 

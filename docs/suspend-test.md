@@ -16,14 +16,16 @@ in about ten minutes.
 
 ## What it does
 
-- Kernel: `q20_android_test_defconfig`, 150 patches, `CONFIG_Q20_SUSPEND=y`. Patch 0147 uses
+- Kernel: `q20_android_test_defconfig`, 154 patches, `CONFIG_Q20_SUSPEND=y`. Patch 0147 uses
   BB10's live SAW2 values; patch 0148 puts VDD_MEM on the Classic's LDO25 (the reference
   board's LDO24 has no node in `libpmic_npa-classicna.so`), and patch 0149
   adds `q20_rpm_mem=24|25` to try the other resource, and patch 0150 adds
-  `q20_rpm_levels=1..9` to stop at a shallower RPM sleep level. See
+  `q20_rpm_levels=1..9` to stop at a shallower RPM sleep level.  Patches 0151-0154 make the
+  levels available with CPU1 parked, skip the disabled L2 resource, and vote PXO off in the
+  sleep set so the first MPM level is usable. See
   [`kernel/msm8960/README.md`](../kernel/msm8960/README.md), "Deep suspend".
 - Boot configuration: [`devices/classic/boot/suspend.json`](../devices/classic/boot/suspend.json).
-  It has `q20_suspend=deep q20_rpm_mem=25 q20_rpm_levels=4 q20_smp=off q20_tft=off
+  It has `q20_suspend=deep q20_rpm_mem=25 q20_rpm_levels=6 q20_smp=off q20_tft=off
   q20_charge=off q20_idle=spin q20_modem=off q20_audio=off`, the other devices off
   and `q20init.suspend=15`.
 - The bundle has **no Android ramdisk**. The test initramfs runs one `echo mem`, with the
@@ -42,10 +44,10 @@ python3 kernel/msm8960/check-android-config.py --test
 tools/ci/kernel-series.sh
 ```
 
-The kernel output is `kernel/msm8960/out/q20_android_test_defconfig/`. Patches 0148-0150 record
-the series tree; the build record must say `tree_state=patched-40e6a3ae6b44c91c` and
+The kernel output is `kernel/msm8960/out/q20_android_test_defconfig/`. Patches 0148-0154 record
+the series tree; the build record must say `tree_state=patched-52de4000c6dadb6b` and
 `test_initramfs_init_sha256=e939e8d9b92acb5d327dafb54424d36e09dbdca2c528d6818a9098b63418cee1`.
-The build made while writing this branch is `zImage_sha256=dce5ed1fc2382b5964e5ec1d0452cce919751eb8907d6a3b674266c2d3329ee7`, 4,422,968 bytes; a rebuild with the same inputs must give the same bytes.  The test config asks for `q20_rpm_mem=25` and `q20_rpm_levels=4` (the first RPM-assisted power collapse with VDD still on).  If the RAM console says the RPM refused the resource, change `q20_rpm_mem` to `24`; if the shallow level works and the full path is next, change `q20_rpm_levels` to `9`.  Both are bundle rebuilds, not kernel rebuilds.
+The build made while writing this branch is `zImage_sha256=12d84eb7e4f9ce38aa487a8a4342c24f516bf173678aceb70e5c59d7933821f1`, 4,423,888 bytes; a rebuild with the same inputs must give the same bytes.  The test config asks for `q20_rpm_mem=25` and `q20_rpm_levels=6` (the first PXO-off/MPM level with VDD still on).  If the RAM console says the RPM refused the resource, change `q20_rpm_mem` to `24`; if the shallow level works and the full path is next, change `q20_rpm_levels` to `9`.  Both are bundle rebuilds, not kernel rebuilds.
 
 ## 2. Boot the test from BB10 over SSH
 
@@ -107,6 +109,23 @@ with `success: 0`, a `failed-suspend` count instead of `suspend`, a `q20: suspen
 line, or a reset without post-resume lines is the next thing to diagnose; the lines before
 the reset name the deep-init step that failed.
 
+
+## Result of the first tests (eMMC phone)
+
+- With the next level available (`q20_rpm_levels=4`), `msm_pm_enter()` reached power collapse
+  but returned `cannot find the lowest power limit`; the diagnostic build showed level 3
+  available 0 because the disabled L2-cache resource vetoed it. Patch 0153 fixes that.
+- With level 3 available, `PM: suspend entry` happened and the phone did not resume; the
+  TrustZone watchdog reset it after about 600 s.
+- Level 3/4 are PXO-on levels and do not arm the MPM wake. Patch 0154 votes PXO off in the
+  sleep set; level 5 (the first PXO-off/MPM level) is now available. The latest test with
+  level 6 still entered suspend and did not resume, so the remaining problem is the wake
+  source (RPM timer/MPM), not the level selection.
+
+The next test should keep the phone attended and press the power key briefly during the
+15 s suspend. If that resumes, the RPM timer/MPM wake path is what needs fixing; if it does
+not, the AP is not returning through TrustZone at all.  The eMMC phone and userdata are not
+written by this test.
 
 ## Android on the eMMC phone (after the kernel-only test)
 
