@@ -76,6 +76,36 @@ Android Open Source Project
   Every third-party component is listed with its licence and notice in
   THIRD-PARTY-NOTICES.md.
 
+PacketVideo, VisualOn
+
+  tools/ims-probe/third_party/ holds the AMR and AMR-WB speech codecs of
+  opencore-amr 0.1.6 and vo-amrwbenc 0.1.3, which the developer tools
+  ims-call and imsd of tools/ims-probe are built with. One file is modified
+  and says so where it was changed:
+  opencore-amr/opencore/codecs_v2/audio/gsm_amr/amr_wb/dec/src/dec_gain2_amr_wb.cpp.
+  The notices of these files:
+
+    Copyright (C) 1998-2009 PacketVideo
+    Copyright (C) 1998-2010 PacketVideo
+    (C) 2004, 3GPP Organizational Partners (ARIB, ATIS, CCSA, ETSI, TTA, TTC)
+    (C) 2007, 3GPP Organizational Partners (ARIB, ATIS, CCSA, ETSI, TTA, TTC)
+    Copyright (C) 2009 Martin Storsjo
+    Copyright 2003-2010, VisualOn, Inc.
+    Copyright (C) 2010 Martin Storsjo
+
+    Licensed under the Apache License, Version 2.0.
+
+  The NOTICE files of the two packages are kept whole in
+  tools/ims-probe/third_party/opencore-amr/opencore/NOTICE and
+  tools/ims-probe/third_party/vo-amrwbenc/NOTICE; the second begins:
+
+    Additional Codecs
+    These files are Copyright 2003-2010 VisualOn, but released under
+    the Apache2 License.
+
+  Both packages carry a patent_disclaimer.txt ("THIS IS NOT A GRANT OF
+  PATENT RIGHTS"), kept beside the sources.
+
 The Linux Foundation
 
   devices/classic/android/device/gralloc-ion/gralloc_priv.h and gralloc.cpp

@@ -18,7 +18,7 @@ program runs as `/init` of the ramdisk, before Android's own init (`/init.androi
    no two extents overlapping. A map slot that the installer never filled (below) is named as such.
 4. It checks that `system` and `vendor` start with an ext4 superblock.
 5. It writes the extents of `userdata`, and nothing else, into the kernel's write fence
-   (`/proc/q20_emmc`, patches 0116 and 0118 of `kernel/msm8960`, `q20_emmc=rw`) and seals it.
+   (`/proc/q20_emmc`, patches 0142 and 0144 of `kernel/msm8960`, `q20_emmc=rw`) and seals it.
 6. It creates the device-mapper devices `system`, `vendor`, `userdata` and `firmware`, in that
    order, so that they are `dm-0` to `dm-3`: `userdata` writable, the others read-only. The eMMC
    fstab of the Android 11 tree (`devices/classic/android-11/device/rootdir/etc/fstab.classic.emmc`,

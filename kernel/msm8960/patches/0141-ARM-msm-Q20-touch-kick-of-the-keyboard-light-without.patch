@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ARM: msm: Q20: touch kick of the keyboard light without the
+ keypad lock
+
+Two faults of the touch kick of the keyboard's light:
+
+ - q20_kbl_touch_next started at 0, while jiffies start at
+   INITIAL_JIFFIES, five minutes before they wrap.  time_before(jiffies,
+   0) was true for those five minutes, so no touch lit the keys until
+   five minutes after boot.  It now starts at INITIAL_JIFFIES.
+
+ - q20_kbl_touch() took q20_kbd_lock.  With the touch interrupt its
+   caller is the interrupt's thread, and the keypad's poll holds that
+   lock while it scans, so a touch report could wait for a scan.  The
+   function now takes no lock: like q20_kbl_screen() it notes the time
+   and queues q20_kbl_work, which takes the lock on the input work queue
+   and switches the light.  It also returns early while the light is not
+   set up or the screen is off.
+
+Not compiled and not run on a phone.
+---
+ arch/arm/mach-msm/board-q20-input.c | 23 ++++++++++++++---------
+ 1 file changed, 14 insertions(+), 9 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-input.c b/arch/arm/mach-msm/board-q20-input.c
+index 1cc5144..4e880d9 100644
+--- a/arch/arm/mach-msm/board-q20-input.c
++++ b/arch/arm/mach-msm/board-q20-input.c
+@@ -3145,7 +3145,8 @@ static int q20_kbl_mode = Q20_KBL_OFF;
+ static bool q20_kbl_cold_ok = true;	/* false with q20_kbl=<mode>,warm */
+ static int q20_kbl_secs = 5;
+ static bool q20_kbl_touch_on = true;	/* q20_kbl_touch=off */
+-static unsigned long q20_kbl_touch_next, q20_kbl_touches;
++/* jiffies start at INITIAL_JIFFIES: with 0 the first five minutes had no kick */
++static unsigned long q20_kbl_touch_next = INITIAL_JIFFIES, q20_kbl_touches;
+ static bool q20_kbl_ready, q20_kbl_screen_on = true;
+ static bool q20_kbl_block_on, q20_kbl_found_valid, q20_kbl_led_done;
+ static const char *q20_kbl_why = "q20_kbl=off";
+@@ -3369,21 +3370,25 @@ static void q20_kbl_activity(void)
+ }
+ 
+ /*
+- * The touch screen reported (the touch work, on the input work queue, with
+- * q20_touch_lock released): the same as a key, at most twice a second.  Only
+- * this function takes q20_kbd_lock on the touch side, and no holder of
+- * q20_kbd_lock waits for the touch work, so the order cannot deadlock.
++ * The touch screen reported: the same as a key, at most twice a second.
++ * The caller is the thread of the touch interrupt or, when the pin is
++ * polled, the touch work on the input work queue, with q20_touch_lock
++ * released.  It takes no lock: like q20_kbl_screen() it notes the time and
++ * leaves the rest to q20_kbl_work, so a touch report never waits for the
++ * keypad's poll, which holds q20_kbd_lock.
+  */
+ static void q20_kbl_touch(void)
+ {
+-	if (!q20_kbl_touch_on || q20_kbl_mode != Q20_KBL_AUTO ||
++	if (!q20_kbl_touch_on || !q20_kbl_ready ||
++	    q20_kbl_mode != Q20_KBL_AUTO || !q20_kbl_screen_on ||
+ 	    time_before(jiffies, q20_kbl_touch_next))
+ 		return;
+ 	q20_kbl_touch_next = jiffies + HZ / 2;
+ 	q20_kbl_touches++;
+-	mutex_lock(&q20_kbd_lock);
+-	q20_kbl_activity();
+-	mutex_unlock(&q20_kbd_lock);
++	q20_kbl_last = jiffies;
++	/* a timer still pending would hold the new request back */
++	cancel_delayed_work(&q20_kbl_work);
++	queue_delayed_work(q20_in_wq, &q20_kbl_work, 0);
+ }
+ 
+ /* The screen's backlight went to 0 or came back (input work queue). */

@@ -632,8 +632,8 @@ index 4d64c7d..225e0f4 100644
  #include <mach/socinfo.h>
  #include <mach/mpm.h>
  #include <mach/q20_breadcrumb.h>
+ #include <mach/q20_modem.h>
 +#include <mach/q20_suspend.h>
- 
  #include "timer.h"
  
 @@ -557,6 +558,7 @@ static void __init q20_init_machine(void)

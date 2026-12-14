@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ASoC: msm: qdsp6: Q20: capture copy bounded by the buffer's
+ room
+
+q20_pcm_capture_copy() kept the length and the offset of a read-done
+within the size q6asm_is_cpu_buf_avail() returns.  For a capture buffer
+that size is audio_buffer.actual_size, which the read-done itself
+sets: a length the DSP reports, not the room the buffer has.  A
+read-done with a length beyond the room made the copy read past the
+buffer into user space, and one with an offset lost the end of its
+data.
+
+Both are now kept within audio_buffer.size, the room the buffer was
+allocated with.  A read-done without a length still takes the size the
+DSP reported, within the same room.
+
+Not compiled and not run on a phone.
+---
+ sound/soc/msm/msm-pcm-q6.c | 20 ++++++++++++++------
+ 1 file changed, 14 insertions(+), 6 deletions(-)
+
+diff --git a/sound/soc/msm/msm-pcm-q6.c b/sound/soc/msm/msm-pcm-q6.c
+index b2ecad5..231eab4 100644
+--- a/sound/soc/msm/msm-pcm-q6.c
++++ b/sound/soc/msm/msm-pcm-q6.c
+@@ -833,7 +833,7 @@ static noinline int q20_pcm_capture_copy(struct snd_pcm_substream *substream,
+ 	struct q20_pcm *q = q20_pcm(prtd);
+ 	char __user *dst = buf;
+ 	int fbytes = frames_to_bytes(runtime, frames);
+-	uint32_t idx = 0, size = 0, offset, len;
++	uint32_t idx = 0, size = 0, offset, len, room;
+ 	char *data;
+ 	int xfer;
+ 
+@@ -849,13 +849,21 @@ static noinline int q20_pcm_capture_copy(struct snd_pcm_substream *substream,
+ 				pr_err("%s: no filled DSP buffer (index %u)\n", __func__, idx);
+ 				return -EIO;
+ 			}
+-			/* What the DSP wrote: its length and offset from the read-done. */
++			/*
++			 * What the DSP wrote: its length and offset from the
++			 * read-done.  size is a length the DSP reported as
++			 * well, so all three are kept within the room the
++			 * buffer was allocated with.
++			 */
+ 			len = in_frame_info[idx][0];
+ 			offset = in_frame_info[idx][1];
+-			if (offset > size)
+-				offset = size;
+-			if (!len || len > size - offset)
+-				len = size - offset;
++			room = prtd->audio_client->port[OUT].buf[idx].size;
++			if (offset > room)
++				offset = room;
++			if (!len)
++				len = size;
++			if (len > room - offset)
++				len = room - offset;
+ 			q->cap = data + offset;
+ 			q->cap_left = len;
+ 			q->cap_idx = idx;

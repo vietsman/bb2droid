@@ -19,6 +19,10 @@ Exceptions inside those folders:
 
 - Files adapted from the Android Open Source Project, the Qualcomm display HAL or the Linux
   kernel keep the copyright and licence notice they came with. [`NOTICE`](../NOTICE) lists them.
+- `tools/ims-probe/third_party/` holds the AMR and AMR-WB speech codecs of opencore-amr and
+  vo-amrwbenc (Apache-2.0) with the copyright notices, licence files, notice files and patent
+  disclaimers they came with; `tools/ims-probe/third_party/README.md` says what was taken and
+  which one file is changed.
 - `artwork/boot-picture/gen-logo-header.py` is Apache-2.0. The C header it writes goes into the
   kernel series and is marked GPL-2.0-only.
 - The bitmap font of the boot chooser app is rendered from the DejaVu fonts. Their licence is in
