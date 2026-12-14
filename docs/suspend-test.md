@@ -69,6 +69,12 @@ TrustZone watchdog to have just been petted, and starts it; the wait can take ei
 It writes nothing outside `/var/rootdata/bb2droid`; the test initramfs has no eMMC or
 userdata code at all.
 
+The eMMC phone's boot chooser keeps its trusted copies in `/var/addons/bb2droid/data`.
+`handoff.sh` looks in `/var/rootdata/bb2droid`, so before the first run copy
+`handoff-loader`, `pmem-object`, `tzwdt-state` and `physmem-read` there and register the
+copies with `/proc/boot/pathtrust` (or upload them with `bb10/loader/push.sh` and the other
+tools' upload scripts).
+
 The phone then runs the built-in initramfs with no Android: it waits 3 s, logs
 `Q20-INIT: suspend: test in 3 s`, writes the sleep-time override, writes `mem`, and logs the
 return and `/sys/power/suspend_stats`. A resume is followed by a restart into BB10 after 20 s;
