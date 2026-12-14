@@ -182,7 +182,7 @@ index 00000000..05985f1a
 +
 +/* ---- user0, measured on the phone (docs/research/emmc.md) --------------- */
 +#define Q20_USER0_FIRST		2883584u	/* sectors from the start of the user area */
-+#define Q20_USER0_SECTORS	27893760u
++#define Q20_USER0_SECTORS	27652096u
 +#define Q20_USER0_END		(Q20_USER0_FIRST + Q20_USER0_SECTORS)
 +#define Q20_EMMC_MAX_EXTENTS	64
 +

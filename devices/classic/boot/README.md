@@ -213,6 +213,31 @@ watchdogs were all served as before.
 any check. [`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "WFI in the idle loop",
 says what the kernel reads and writes.
 
+### Deep suspend (test kernel only)
+
+`CONFIG_Q20_SUSPEND` adds the board data for the path BB10 uses: RPM-assisted power collapse with
+the SPMs, the MPM and a TrustZone warm-boot address. See
+[`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "Deep suspend". The switch is
+only read by the test kernel; the release configurations do not build the code.
+
+| Switch | What it does |
+|---|---|
+| `q20_suspend=never` | The default: a wakelock is taken and suspend is refused |
+| `q20_suspend=allow` | No wakelock and no notifier; the old, unsafe mode |
+| `q20_suspend=survey` | Early in the boot, reads and logs the RPM firmware version, the MPM registers and the TrustZone call table. Writes nothing; suspend stays refused |
+| `q20_suspend=deep` | Takes over the RPM driver, the RPM sleep levels, both SPMs, the MPM interrupt and the TrustZone boot address, and enables CPU0 power collapse for system suspend. Suspend stays refused until every step succeeded |
+
+A test also needs `q20_smp=off` (CPU1 cannot be taken offline yet), `q20_charge=off` (the charge
+supervisor holds a wakelock) and either a suspend shorter than the PMIC TFT watchdog's 53 s or
+`q20_tft=off`. With no wakeup IRQ armed, set the maximum sleep time before suspending:
+
+```sh
+echo 20 > /sys/module/pm_8x60/parameters/sleep_time_override
+echo mem > /sys/power/state
+```
+
+Not run on a phone.
+
 ### Torch (test kernel only)
 
 `development.json` carries `q20_torch=on`; `default.json` does not. The word needs `CONFIG_Q20_TORCH`

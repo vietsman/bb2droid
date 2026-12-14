@@ -17,6 +17,11 @@ are in UTC.
   app; the MSM8960 kernel patch series with its build and check scripts; the LineageOS 19.1
   build environment, source patches and device tree for the BlackBerry Classic; the SD-card
   writer; developer tools; documentation.
+- Kernel: a test-configuration deep-suspend path for the Classic (`q20_suspend=survey|deep`).
+  `survey` only reads the RPM firmware version, the MPM registers and the TrustZone calls;
+  `deep` then takes over the RPM driver, the RPM sleep levels, both SPMs, the MPM interrupt and
+  the TrustZone boot address, and enables CPU0 power collapse for system suspend. Suspend stays
+  refused until every step succeeded. Not run on a phone.
 - An installer and uninstaller, `installer/bb2droid` (`install`, `uninstall`, `status`, `logs`).
   They run on a computer and do their work through the phone over SSH: they check a release
   folder, lay out the microSD card that is in the phone and write `system` and `vendor` to it

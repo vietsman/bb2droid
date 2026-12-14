@@ -1156,7 +1156,14 @@ def check_vmlinux(elf, cfg):
         a, insns = body(fn)
         # mov r0, #0 (or mvn r0, #18) ; bx lr
         ok = len(insns) <= 4 and 0xe12fff1e in insns and not any((v & 0x0f000000) == 0x0b000000 for v in insns)
-        row('OK' if ok else 'FAIL', fn + '() returns without doing anything', '%d words' % len(insns))
+        if TEST and fn == 'msm_mpm_init':
+            # The test configuration can take the RPM's MPM interrupt when
+            # q20_suspend=deep is given; the release configurations stay the
+            # stub checked above (CONFIG_Q20_SUSPEND depends on the test initramfs).
+            ok = len(insns) > 4
+            row('OK' if ok else 'FAIL', fn + '() has the deep-suspend body (test)', '%d words' % len(insns))
+        else:
+            row('OK' if ok else 'FAIL', fn + '() returns without doing anything', '%d words' % len(insns))
     return img
 
 
@@ -1334,6 +1341,15 @@ for _c in ('clk_enable', 'clk_disable', 'clk_prepare', 'clk_unprepare'):
 for _fn in ('msm_otg_probe', 'msm_otg_remove', 'msm_hsusb_ldo_enable', 'msm_hsusb_ldo_init', 'msm_hsusb_config_vddcx'):
     for _c in ('regulator_enable', 'regulator_disable', 'regulator_set_voltage'):
         CALL_OK_ANDROID[(_c, _fn)] = _RAIL_WHY
+CALL_OK_ANDROID.update({
+    # Deep suspend (board-q20-suspend.c, patches 0122).  Only the test configuration builds it and
+    # only q20_suspend=deep reaches any write; q20_suspend=survey performs the SCM query alone.
+    ('msm_spm_init', 'q20_suspend_init'): 'test configuration only (CONFIG_Q20_SUSPEND): q20_suspend=deep writes the reference SPM sequences after the RPM firmware version matched',
+    ('msm_spm_l2_init', 'q20_suspend_init'): 'the same for the L2 SPM',
+    ('__arm_ioremap', 'msm_pm_boot_init'): 'pm-boot.c maps the page of the power-collapse resume vector; only q20_suspend=deep',
+    ('scm_set_boot_addr', 'msm_pm_boot_init'): 'sets the TrustZone warm-boot address for power collapse; only q20_suspend=deep',
+    ('scm_call', 'scm_is_call_available'): 'read-only query of the TrustZone call table in q20_suspend=survey and before the deep init',
+})
 CG_ROOTS = ['start_kernel', 'kernel_init', 'init_post', 'q20_map_io', 'q20_reserve', 'q20_init_irq',
             'q20_timer_init', 'msm_timer_init', 'q20_init_machine', 'q20_init_early', 'q20_wdt_timer_fn',
             'q20_restart', 'q20_power_off', 'q20_die_event', 'q20_panic_event', 'gic_handle_irq',

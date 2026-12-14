@@ -114,6 +114,41 @@ power collapse modes are marked unsupported in the sleep-mode table at every boo
 GPIO (default 104) every 20 ms for 10 s. While WFI is on, each other CPU gets an IPI every 10 s; a
 CPU that misses a round is logged and WFI goes off again.
 
+### Deep suspend (test configuration, not run on a phone yet)
+
+`CONFIG_Q20_SUSPEND` (`arch/arm/mach-msm/board-q20-suspend.c`, patch 0122) is the first step
+towards the suspend path BB10 uses. BB10 does not stop at a WFI: its power manager
+(`devpm-msm8960.so` and the Qualcomm QNP library `powermgr_asic_8960.so`) puts the AP into
+RPM-assisted power collapse with SPM sequences, the RPM sleep set, the MPM wakeup map and a
+TrustZone warm-boot address. The file adds the same board data for the Classic: the SPM byte
+sequences are the ones found in BB10's `powermgr_asic_8960.so`, and the RPM rails are the ones
+its `libpmic_npa-classicna.so` defines (VDD_DIG on SMPS3, VDD_MEM on LDO24). Only the test
+configuration builds it; the release kernels do not.
+
+| `q20_suspend=` | What happens |
+|---|---|
+| `never` (default) | the wakelock is taken and suspend is refused |
+| `allow` | the old, unsafe mode: no wakelock and no notifier, so a bare `echo mem` would enter the path BB10 left behind |
+| `survey` | early in the boot, reads and logs the RPM firmware version, the MPM request/status/IPC registers and the SCM version and whether the TrustZone boot-address and power-collapse calls exist. Writes nothing; suspend stays refused |
+| `deep` | `survey`'s reads, then takes over the RPM driver, the RPM sleep levels, both SPMs and the L2 SPM, the MPM interrupt and the TrustZone warm-boot address, and enables CPU0 power collapse for system suspend. Suspend stays refused until every step succeeded; a failed step leaves it refused and logs why |
+
+With `deep` the stock `msm_pm_enter()` runs: `msm_rpmrs_enter_sleep()` sends the RPM sleep set,
+`msm_pm_power_collapse()` programs the SPM and the TrustZone boot address, and the RPM brings
+the AP back through the MPM. A test must set the maximum sleep time before suspending, because
+no wakeup IRQ is armed yet:
+
+```sh
+echo 20 > /sys/module/pm_8x60/parameters/sleep_time_override
+echo mem > /sys/power/state
+```
+
+The value is seconds and is cleared after one suspend. The PMIC TFT watchdog (53 s) and the
+TrustZone secure watchdog (about 600 s) are not handled by this file: a test must stay below
+their deadlines, or boot with `q20_tft=off`. CPU1 cannot be taken offline yet
+(`platsmp-q20.c` refuses `CPU_DOWN_PREPARE`), so a first test uses `q20_smp=off`; the second
+core can be taken offline only after it has a power-collapse return path. `q20_charge=on` holds
+a wakelock, so a test also needs `q20_charge=off`. Not run on a phone.
+
 ### Torch through the MAX77387 (test configuration)
 
 The Classic's flash and torch LED driver is a Maxim MAX77387 at 0x4A on the I2C bus of GSBI8,
