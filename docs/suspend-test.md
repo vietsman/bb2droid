@@ -78,6 +78,7 @@ sh tools/host-run/ramconsole.sh /tmp/suspend-ramconsole.txt 22
 Look for:
 
 ```
+q20: suspend: VDD_MEM on LDO25 (RPM 171/172)
 Q20-INIT: suspend: before: ... override=15 ...
 Q20-INIT: suspend: mem returned rc=0 after 15 s ...
 Q20-INIT: suspend: stats: success: 1
