@@ -138,7 +138,7 @@ CPU that misses a round is logged and WFI goes off again.
 
 ### Deep suspend (test configuration, not run on a phone yet)
 
-`CONFIG_Q20_SUSPEND` (`arch/arm/mach-msm/board-q20-suspend.c`, patches 0146-0154) is the first step
+`CONFIG_Q20_SUSPEND` (`arch/arm/mach-msm/board-q20-suspend.c`, patches 0146-0156) is the first step
 towards the suspend path BB10 uses. BB10 does not stop at a WFI: its power manager
 (`devpm-msm8960.so` and the Qualcomm QNP library `powermgr_asic_8960.so`) puts the AP into
 RPM-assisted power collapse with SPM sequences, the RPM sleep set, the MPM wakeup map and a
@@ -150,9 +150,10 @@ board uses LDO24, but the Classic library has no LDO24 node and names the memory
 Classic's LDO25 for the RPM sleep set (default 25), and `q20_rpm_levels=1..9` stops at an
 earlier RPM sleep level (default 9; 6 is the first PXO-off/MPM level with VDD still on), so a
 test can try the other resource or a shallower level without a rebuild.  The Q20 late init
-also updates the levels for the parked CPU1 and votes PXO off; the first tests with those
-fixes reached `PM: suspend entry` but did not resume, so the wake source is the next thing
-to check. The voltage corners are still the reference table's 750 mV, 1.05 V and 1.15 V; the
+also updates the levels for the parked CPU1, votes PXO off, allocates the power-collapse saved
+state without the EBI pool and buffers the VDD rails.  The first tests with those fixes reached
+the SPM/TrustZone call but did not return; the TZ/RPM power-collapse return path is the next
+thing to check. The voltage corners are still the reference table's 750 mV, 1.05 V and 1.15 V; the
 Classic's own corners were not read live, so they are the next check if the collapse fails. The SAW2 initialisation values are the live ones read from BB10 on the
 phone with
 `physmem-read` (`SPM_CTL 0x00`, `PMIC_DLY 0x02000204`, `PMIC_DATA_0 0x00600090`,

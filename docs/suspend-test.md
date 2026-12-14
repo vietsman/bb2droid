@@ -16,13 +16,14 @@ in about ten minutes.
 
 ## What it does
 
-- Kernel: `q20_android_test_defconfig`, 154 patches, `CONFIG_Q20_SUSPEND=y`. Patch 0147 uses
+- Kernel: `q20_android_test_defconfig`, 156 patches, `CONFIG_Q20_SUSPEND=y`. Patch 0147 uses
   BB10's live SAW2 values; patch 0148 puts VDD_MEM on the Classic's LDO25 (the reference
   board's LDO24 has no node in `libpmic_npa-classicna.so`), and patch 0149
   adds `q20_rpm_mem=24|25` to try the other resource, and patch 0150 adds
-  `q20_rpm_levels=1..9` to stop at a shallower RPM sleep level.  Patches 0151-0154 make the
-  levels available with CPU1 parked, skip the disabled L2 resource, and vote PXO off in the
-  sleep set so the first MPM level is usable. See
+  `q20_rpm_levels=1..9` to stop at a shallower RPM sleep level.  Patches 0151-0156 make the
+  levels available with CPU1 parked, skip the disabled L2 resource, vote PXO off in the
+  sleep set, allocate the power-collapse saved state without the EBI pool, and buffer the
+  VDD rails in the RPM sleep set. See
   [`kernel/msm8960/README.md`](../kernel/msm8960/README.md), "Deep suspend".
 - Boot configuration: [`devices/classic/boot/suspend.json`](../devices/classic/boot/suspend.json).
   It has `q20_suspend=deep q20_rpm_mem=25 q20_rpm_levels=6 q20_smp=off q20_tft=off
@@ -44,10 +45,10 @@ python3 kernel/msm8960/check-android-config.py --test
 tools/ci/kernel-series.sh
 ```
 
-The kernel output is `kernel/msm8960/out/q20_android_test_defconfig/`. Patches 0148-0154 record
-the series tree; the build record must say `tree_state=patched-52de4000c6dadb6b` and
+The kernel output is `kernel/msm8960/out/q20_android_test_defconfig/`. Patches 0148-0156 record
+the series tree; the build record must say `tree_state=patched-7e6edb7b0a9c81b1` and
 `test_initramfs_init_sha256=e939e8d9b92acb5d327dafb54424d36e09dbdca2c528d6818a9098b63418cee1`.
-The build made while writing this branch is `zImage_sha256=12d84eb7e4f9ce38aa487a8a4342c24f516bf173678aceb70e5c59d7933821f1`, 4,423,888 bytes; a rebuild with the same inputs must give the same bytes.  The test config asks for `q20_rpm_mem=25` and `q20_rpm_levels=6` (the first PXO-off/MPM level with VDD still on).  If the RAM console says the RPM refused the resource, change `q20_rpm_mem` to `24`; if the shallow level works and the full path is next, change `q20_rpm_levels` to `9`.  Both are bundle rebuilds, not kernel rebuilds.
+The build made while writing this branch is `zImage_sha256=eb21ac7fdb5792bb3393d8c5d1f7d6dacee9114646f0d63ed1c60ffac0b3c2a5`, 4,424,064 bytes; a rebuild with the same inputs must give the same bytes.  The test config asks for `q20_rpm_mem=25` and `q20_rpm_levels=6` (the first PXO-off/MPM level with VDD still on).  If the RAM console says the RPM refused the resource, change `q20_rpm_mem` to `24`; if the shallow level works and the full path is next, change `q20_rpm_levels` to `9`.  Both are bundle rebuilds, not kernel rebuilds.
 
 ## 2. Boot the test from BB10 over SSH
 
@@ -118,9 +119,16 @@ the reset name the deep-init step that failed.
 - With level 3 available, `PM: suspend entry` happened and the phone did not resume; the
   TrustZone watchdog reset it after about 600 s.
 - Level 3/4 are PXO-on levels and do not arm the MPM wake. Patch 0154 votes PXO off in the
-  sleep set; level 5 (the first PXO-off/MPM level) is now available. The latest test with
-  level 6 still entered suspend and did not resume, so the remaining problem is the wake
-  source (RPM timer/MPM), not the level selection.
+  sleep set; level 5 (the first PXO-off/MPM level) is now available.
+- The next test showed the AP panicked in `msm_pm_collapse` because the Q20 has no EBI pool and
+  `msm_pm_setup_saved_state()` left `msm_saved_state` NULL. Patch 0155 allocates one page and
+  uses its linear mapping.
+- With that fixed, the AP reaches the SPM write and the TrustZone call. The RPM sleep set
+  contained only PXO and the timer; patch 0156 adds VDD_MEM/VDD_DIG at their active levels.
+- The latest run (`no_console_suspend`) still does not return: the AP writes the SPM PC
+  sequence, enters `scm_call_atomic1(SCM_CMD_TERMINATE_PC)`, and the AP watchdog resets after
+  ~45 s. The power key also did not wake it. The remaining issue is the TrustZone/RPM
+  power-collapse return path, not the RPM level selection.
 
 The next test should keep the phone attended and press the power key briefly during the
 15 s suspend. If that resumes, the RPM timer/MPM wake path is what needs fixing; if it does

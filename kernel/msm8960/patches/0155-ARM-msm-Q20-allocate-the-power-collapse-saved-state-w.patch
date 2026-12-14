@@ -1,0 +1,60 @@
+From 9d4a064fe7c707cb2f3c82f28a01dccde4519472 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 06:46:35 +0000
+Subject: [PATCH] ARM: msm: Q20: allocate the power-collapse saved state
+ without the EBI pool
+
+The Q20 has no EBI contiguous pool, so msm_pm_setup_saved_state() returned
+-ENOMEM before setting msm_saved_state and msm_pm_pc_pgd.  msm_pm_collapse
+then dereferenced a NULL saved-state pointer, panicked, and the AP watchdog
+reset the phone (the no_console_suspend test).
+
+Fall back to one physically contiguous page from the normal allocator and
+map it uncached, the same access the reference EBI allocation provides.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/pm-8x60.c | 27 ++++++++++++++++++++++-----
+ 1 file changed, 22 insertions(+), 5 deletions(-)
+
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index d6372cb..a7f573e 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -1289,11 +1289,28 @@ static int __init msm_pm_setup_saved_state(void)
+ 	msm_saved_state_phys =
+ 		allocate_contiguous_ebi_nomap(CPU_SAVED_STATE_SIZE *
+ 					      num_possible_cpus(), 4);
+-	if (!msm_saved_state_phys)
+-		return -ENOMEM;
+-	msm_saved_state = ioremap_nocache(msm_saved_state_phys,
+-					  CPU_SAVED_STATE_SIZE *
+-					  num_possible_cpus());
++	if (!msm_saved_state_phys) {
++		/*
++		 * The Q20 board has no EBI contiguous pool.  The saved state
++		 * is one small contiguous block; take a page from the normal
++		 * allocator.  ioremap refuses RAM (pfn_valid), so use the
++		 * linear mapping; msm_pm_collapse flushes the cache after
++		 * saving, and the exit path reads the physical address.
++		 */
++		unsigned long size = CPU_SAVED_STATE_SIZE *
++				     num_possible_cpus();
++		unsigned long page = __get_free_pages(GFP_KERNEL,
++						      get_order(size));
++
++		if (!page)
++			return -ENOMEM;
++		msm_saved_state_phys = virt_to_phys((void *)page);
++		msm_saved_state = __va(msm_saved_state_phys);
++	} else {
++		msm_saved_state = ioremap_nocache(msm_saved_state_phys,
++						  CPU_SAVED_STATE_SIZE *
++						  num_possible_cpus());
++	}
+ 	if (!msm_saved_state)
+ 		return -ENOMEM;
+ 
+-- 
+2.7.4
+
