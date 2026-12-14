@@ -239,6 +239,10 @@ echo 20 > /sys/module/pm_8x60/parameters/sleep_time_override
 echo mem > /sys/power/state
 ```
 
+`q20_rpm_mem=24|25` selects the RPM resource for VDD_MEM: the Classic's LDO25
+(default) or the reference board's LDO24; `suspend.json` carries `25` and a test can
+change that word without rebuilding the kernel if the RPM refuses it.
+
 `suspend.json` is the tested-from-the-host variant: it has those words and
 `q20init.suspend=15`, and it names no Android ramdisk. The test kernel's built-in initramfs
 runs one suspend three seconds after it starts, with the kernel's sleep-time override as the
