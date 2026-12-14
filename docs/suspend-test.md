@@ -107,6 +107,32 @@ with `success: 0`, a `failed-suspend` count instead of `suspend`, a `q20: suspen
 line, or a reset without post-resume lines is the next thing to diagnose; the lines before
 the reset name the deep-init step that failed.
 
+
+## Android on the eMMC phone (after the kernel-only test)
+
+If the test is to run inside Android instead, no system image is rebuilt either: only the
+eMMC boot bundle is replaced.  Assemble a `dev` release with the test kernel and
+[`devices/classic/boot/suspend-emmc.json`](../devices/classic/boot/suspend-emmc.json) as
+`--emmc-boot-config`, keeping the existing `system.img`, `vendor-emmc.img` and userdata.  The
+bundle carries the eMMC ramdisk, so Android boots normally; the test kernel is the only change.
+
+The config keeps the init-side `q20_android_no_suspend` wakelock (`androidboot.q20.suspend` is
+not set), so Android does not suspend before the shell is ready.  On the USB root shell:
+
+```sh
+cat /sys/power/wake_lock
+echo 15 > /sys/module/pm_8x60/parameters/sleep_time_override
+echo q20_android_no_suspend > /sys/power/wake_unlock
+echo mem > /sys/power/state
+echo q20_android_no_suspend > /sys/power/wake_lock
+```
+
+The `echo mem` returns after the resume; the last line takes the wakelock again so Android
+does not immediately suspend a second time.  If `/sys/power/wake_lock` holds other names, the
+write blocks or the suspend is refused; release only `q20_android_no_suspend` and read
+`/proc/msm_pm_stats` afterwards.  The Android image must already have the init property and
+wakelock support (release6 does; a build from this tree does).
+
 ## Recovery and limits
 
 - A test that hangs resets through the TrustZone watchdog in about 600 s. Holding the power
