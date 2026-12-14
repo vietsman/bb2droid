@@ -29,6 +29,7 @@ open(T + '/power/state', 'w').write('freeze mem disk\n')
 open(T + '/power/wake_lock', 'w').write('')
 open(T + '/power/suspend_stats', 'w').write('success: 0\nfail: 0\nfailed_freeze: 0\nfailed_prepare: 0\nfailed_suspend: 0\nfailed_resume: 0\nlast_failed_dev:\nlast_failed_errno: 0\nlast_failed_step:\n')
 open(T + '/sleep_time_override', 'w').write('0\n')
+open(T + '/msm_pm_stats', 'w').write('[cpu 0] suspend:\n  count:       1\n  total_time: 15.000000000\n[cpu 0] failed-suspend:\n  count:       0\n  total_time: 0.000000000\n')
 os.makedirs(T + '/gadget'); os.makedirs(T + '/block/mmcblk0/mmcblk0p1'); os.makedirs(T + '/block/mmcblk0/device'); os.makedirs(T + '/mmc_host/mmc0/mmc0:aaaa'); os.makedirs(T + '/dev'); os.makedirs(T + '/debug/mmc0/mmc0:aaaa')
 m, s = pty.openpty()
 os.symlink(os.ttyname(s), T + '/ttyGS0')
@@ -76,7 +77,7 @@ subs = [
  ('--install -s /bin', '--install -s /t/bin'), ('export PATH=/bin', 'export PATH=/t/bin'),
  ('/dev/kmsg', '/t/kmsg'), ('/proc/cmdline', '/t/cmdline'),
  ('/sys/power/state', '/t/power/state'), ('/sys/power/wake_lock', '/t/power/wake_lock'),
- ('/sys/power/suspend_stats', '/t/power/suspend_stats'),
+ ('/sys/power/suspend_stats', '/t/power/suspend_stats'), ('/proc/msm_pm_stats', '/t/msm_pm_stats'),
  ('/sys/module/pm_8x60/parameters/sleep_time_override', '/t/sleep_time_override'),
  ('[ -e /proc/sys/kernel/hotplug ] && echo /bin/mdev > /proc/sys/kernel/hotplug\n', ''),
  ('mdev -s', 'true'), ('/sys/class/android_usb/android0', '/t/sysA'),

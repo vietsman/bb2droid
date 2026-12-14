@@ -155,6 +155,14 @@ if [ $SUS -gt 0 ]; then
 	if [ -r /sys/power/suspend_stats ]; then
 		while read -r l; do log "suspend: stats: $l"; done < /sys/power/suspend_stats
 	fi
+	# msm_pm_add_stat() counts a suspend only when msm_pm_power_collapse()
+	# says the AP collapsed; a failed-suspend counter with suspend at 0 is a
+	# return through WFI or retention instead.
+	if [ -r /proc/msm_pm_stats ]; then
+		grep -A2 'suspend:' /proc/msm_pm_stats | while read -r l; do
+			log "suspend: pm: $l"
+		done
+	fi
 fi
 
 A=/sys/class/android_usb/android0

@@ -38,8 +38,8 @@ tools/ci/kernel-series.sh
 
 The kernel output is `kernel/msm8960/out/q20_android_test_defconfig/`. Patch 0147 records
 the series tree; the build record must say `tree_state=patched-8734ab0d74b48676` and
-`test_initramfs_init_sha256=e84a88234cc028de0b3896e04bee48408fdc8bdc7309cfdcad7c0f14ab3e9479`.
-The build made while writing this branch is `zImage_sha256=c96efe145b440ffdca85869fcba7281f400419518cf6b9a16552b06ba1f0946e`, 4,423,016 bytes; a rebuild with the same inputs must give the same bytes.
+`test_initramfs_init_sha256=e939e8d9b92acb5d327dafb54424d36e09dbdca2c528d6818a9098b63418cee1`.
+The build made while writing this branch is `zImage_sha256=13cf8cf046a3abd56c7f20026a8bf5bcdbd658e1d54caac6cf4698903b383b79`, 4,422,816 bytes; a rebuild with the same inputs must give the same bytes.
 
 ## 2. Boot the test from BB10 over SSH
 
@@ -79,10 +79,14 @@ Look for:
 Q20-INIT: suspend: before: ... override=15 ...
 Q20-INIT: suspend: mem returned rc=0 after 15 s ...
 Q20-INIT: suspend: stats: success: 1
+Q20-INIT: suspend: pm: [cpu 0] suspend:
+Q20-INIT: suspend: pm:   count:       1
 ```
 
-`success: 1` and an uptime gap of about 15 s mean the AP went through the RPM-assisted power
-collapse and came back. A returned `mem` with `success: 0`, a `q20: suspend: ... failed`
+`success: 1`, the `pm: suspend:` count of 1 and an uptime gap of about 15 s mean the AP went
+through the RPM-assisted power collapse (`msm_pm_add_stat(MSM_PM_STAT_SUSPEND)` is reached
+only when `msm_pm_power_collapse()` reports the collapse) and came back. A returned `mem`
+with `success: 0`, a `failed-suspend` count instead of `suspend`, a `q20: suspend: ... failed`
 line, or a reset without post-resume lines is the next thing to diagnose; the lines before
 the reset name the deep-init step that failed.
 
