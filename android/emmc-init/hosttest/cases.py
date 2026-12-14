@@ -6,7 +6,7 @@ import subprocess
 import sys
 import zlib
 
-USER0, USER0_SIZE, MIB = 2883584, 27893760, 2048          # sectors
+USER0, USER0_SIZE, MIB = 2883584, 27652096, 2048          # sectors
 FIRMWARE = 3145728
 
 

@@ -2047,7 +2047,7 @@ class Emmc(Case):
         area = read_area(phone.root, (EMMC_DIR + '/firmware.img', 0))
         self.assertEqual(area, radio(*SLOTS), 'the Wi-Fi, Bluetooth and GPU files are in firmware.img')
         text = phone.read(ADDON + '/state/emmc.map')
-        self.assertTrue(text.startswith(b'BB2DROID-EMMC-MAP 1\ndevice /dev/emmc/user0 offset 2883584 size 27893760\n'))
+        self.assertTrue(text.startswith(b'BB2DROID-EMMC-MAP 1\ndevice /dev/emmc/user0 offset 2883584 size 27652096\n'))
         self.assertEqual(emmclib.map_sizes(text), {'system': len(phone.read(EMMC_DIR + '/system.img')),
                                                    'vendor': len(phone.read(EMMC_DIR + '/vendor.img')),
                                                    'userdata': userdata, 'firmware': 3 * MIB})

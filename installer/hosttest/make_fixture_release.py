@@ -84,7 +84,7 @@ exit 0
 # position, as if the file system had moved the files), emmc-verify-fails (verify finds a difference).
 EMMC_MAP = r'''#!@PYTHON@
 import os, sys, zlib
-USER0, SIZE, PIECE = 2883584, 27893760, 253952
+USER0, SIZE, PIECE = 2883584, 27652096, 253952
 ORDER = ('system.img', 'vendor.img', 'userdata.img', 'firmware.img')
 fake = os.path.join(os.environ.get('B2D_FAKE_ROOT', '/nonexistent'), '.fake')
 def knob(name):

@@ -19,7 +19,7 @@ MIB = 1 << 20
 FILES = ('system', 'vendor', 'userdata', 'firmware')
 FIRMWARE_BYTES = 3 * MIB
 # user0, BB10's data partition: first sector and size (docs/research/emmc.md); emmc-map verify proves the first sector
-USER0 = (2883584, 27893760)
+USER0 = (2883584, 27652096)
 MAP_HEADER = 'BB2DROID-EMMC-MAP 1'
 MAP_SLOT_LINE = b'BB2DROID-EMMC-MAP-SLOT 1\n'
 MAP_SLOT_BYTES = 16384

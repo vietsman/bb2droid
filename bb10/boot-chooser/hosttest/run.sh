@@ -213,7 +213,7 @@ navst() { # lock state object. No argument = no attribute (unknown)
 # the boot chooser compares bytes, so the crc32 value is not computed here). $1 = eMMC sector of vendor.img's extent (line 8)
 emmc_map_text() {
 	echo "BB2DROID-EMMC-MAP 1"
-	echo "device /dev/emmc/user0 offset 2883584 size 27893760"
+	echo "device /dev/emmc/user0 offset 2883584 size 27652096"
 	for f in system vendor userdata firmware; do echo "file $f.img bytes 4096 inplace 1"; done
 	echo "extent system.img 0 19398656 8"
 	echo "extent vendor.img 0 $1 8"

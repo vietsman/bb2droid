@@ -6,6 +6,11 @@
 > tools and raw results point to that repository at that commit. Where bb2droid's own
 > documentation says otherwise, bb2droid's is the newer finding.
 
+> **CLASSICNA note (this fork's phone).** The phone this fork runs on reports **30535680**
+> sectors and user0 at **2883584+27652096**. The code, installer and tests use those values.
+> The layout below is the original CLASSICROW research; the CLASSICROW chip has 30777344
+> sectors and user0 27893760.
+
 # eMMC
 
 Phone: BlackBerry Classic SQC100-1, OS 10.3.3.3216, platform `MSM8960_V3.2.1.1_F_CLASSICROW`.

@@ -61,7 +61,7 @@ Printed between `MAP BEGIN` and `MAP END`:
 
 ```
 BB2DROID-EMMC-MAP 1
-device /dev/emmc/user0 offset 2883584 size 27893760
+device /dev/emmc/user0 offset 2883584 size 27652096
 file system.img bytes 4194304 inplace 1
 extent system.img 0 19398656 4096
 extent system.img 4096 19529728 4096

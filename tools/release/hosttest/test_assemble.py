@@ -584,7 +584,7 @@ class Accepted(unittest.TestCase):
         # The installer can put a phone's map into the bundle; only the slot and the checksums change.
         bundle = chosen.data('boot-emmc.bundle')
         self.assertIn(made, bundle)
-        text = b'BB2DROID-EMMC-MAP 1\ndevice /dev/emmc/user0 offset 2883584 size 27893760\ncrc32 00000000\n'
+        text = b'BB2DROID-EMMC-MAP 1\ndevice /dev/emmc/user0 offset 2883584 size 27652096\ncrc32 00000000\n'
         filled = emmclib.fill_slot(bundle, text)
         self.assertEqual(len(filled), len(bundle))
         self.assertLess(sum(1 for a, b in zip(filled, bundle) if a != b), len(text) + 8)

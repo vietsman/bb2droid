@@ -37,8 +37,8 @@
 #include <unistd.h>
 
 #define USER0_FIRST 2883584u
-#define USER0_SECTORS 27893760u
-#define EMMC_SECTORS 30777344u      /* the whole user area: /sys/block/mmcblk0/size */
+#define USER0_SECTORS 27652096u
+#define EMMC_SECTORS 30535680u      /* the whole user area: /sys/block/mmcblk0/size */
 #define MAX_EXTENTS 256
 #ifndef MAP_PATH
 #define MAP_PATH "/emmc.map"       /* hosttest/ gives its own */

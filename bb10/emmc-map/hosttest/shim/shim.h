@@ -58,7 +58,7 @@ struct partition_entry {
 };
 
 #define SHIM_TRUE_OFFSET 2883584ull   /* sectors: where the fake user0 really starts */
-#define SHIM_PART_SIZE 27893760ull    /* sectors */
+#define SHIM_PART_SIZE 27652096ull    /* sectors */
 #define SHIM_DEVICE "/tmp/fake-user0"
 static int shim_whole[256];           /* fds opened as /dev/emmc/uda0 */
 
