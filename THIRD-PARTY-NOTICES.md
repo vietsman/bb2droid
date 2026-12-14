@@ -820,7 +820,7 @@ that are already on the user's own phone.
 | File on the phone (BlackBerry 10 OS 10.3.3) | Used as | What it is |
 |---|---|---|
 | `firmware_bcm4334.bin` | `vendor/etc/wifi/bcmdhd_sta.bin`, `bcmdhd_apsta.bin` | firmware of the BCM4334 Wi-Fi chip |
-| `bcm_cfg_bcm4334_classicrow_7.ini` | `vendor/etc/wifi/nvram_net.txt` | Wi-Fi calibration data of the board |
+| `bcm_cfg_bcm4334_classicna_7.ini` | `vendor/etc/wifi/nvram_net.txt` | Wi-Fi calibration data of the board |
 | `BCM_BCM4334_R044_Nevada.hcd` | `vendor/firmware/BCM4334B0.hcd` | firmware patch of the Bluetooth part of the same chip |
 
 - **Rights holders:** BlackBerry Limited and Broadcom.

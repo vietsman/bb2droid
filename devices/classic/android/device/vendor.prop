@@ -19,14 +19,13 @@ ro.kernel.ebpf.supported=false
 # (DisplayMetrics.java getDeviceDensity and SurfaceFlinger.cpp read it before ro.sf.lcd_density).
 ro.sf.lcd_density=240
 
-# No on-screen navigation bar. The physical keys of the top row do back, recents and home. It means
-# the same as config_showNavigationBar=false of the overlay. That overlay is a vendor RRO whose
-# effect on the phone is not confirmed, so this property, which works without RROs, is set as well
-# (DisplayPolicy.java, SystemUI StatusBar.java; vendor_init may write qemu_hw_prop: vendor_init.te).
-# To show the bar again (without a reboot; the value persists): LineageSettings.System.FORCE_SHOW_NAVBAR=1
-# (DisplayPolicy.hasNavigationBar ORs it in).
-# To choose at boot: androidboot.q20.navbar=1 on the command line → init.classic.rc overrides qemu.hw.mainkeys with 0.
-qemu.hw.mainkeys=1
+# On-screen navigation bar, on by default. The physical keys of the top row also do back, recents and
+# home. It is the same as config_showNavigationBar=true of the overlay; that overlay is a vendor RRO
+# whose effect on the phone is not confirmed, so this property, which works without RROs, is set as
+# well (DisplayPolicy.java, SystemUI StatusBar.java; vendor_init may write qemu_hw_prop: vendor_init.te).
+# To hide the bar, set this property to 1 (and config_showNavigationBar to false in the overlay) and
+# rebuild. LineageSettings.System.FORCE_SHOW_NAVBAR=1 still forces it on at run time.
+qemu.hw.mainkeys=0
 
 # --- Graphics ------------------------------------------------------------------------------------
 # Graphics properties are kept in one place and not here: gfx-sw.prop

@@ -45,7 +45,7 @@ FIRMWARE = {
 # A slot is added at the end only, so that the files before it keep their places in the area.
 RADIO = {
     'wifi-fw': (('-', 402240, '88b544951be2bbea9c50177ef8cb86480235301d1015e1e63ac14ddd4360b48a'),),
-    'wifi-cal': (('classicrow_7', 1831, '87f76029ea4899fdf42819d473dad524ba968a509c17cff8f040a30c1c942225'),),
+    'wifi-cal': (('classicna_7', 1831, 'a427484a5bca7ec09e8ce5907b2c0094e48b9e82506afe09697276b3bf5a25df'),),
     'bt-patch': (('-', 55295, '99856a92be72df50df6bf67a675073ed1a7eb950de1f2b5ef33fd6635db5d460'),),
     'gpu-pm4p5': (('-', 9220, '096a8abaf484e74a4f084d3cdd396cc2809d7f89cee3f25645a629a845ea37cf'),),
 }

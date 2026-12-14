@@ -17,7 +17,7 @@ they are done before bcmdhd (a late_initcall) looks for its files.
 
     /vendor/etc/wifi/bcmdhd_sta.bin   CONFIG_BCMDHD_FW_PATH. --fw stock: stock firmware_bcm4334.bin (6.20.177.32)
                                       --fw alt: linux-firmware brcmfmac4334-sdio.bin (6.10.0.0, for comparison)
-    /vendor/etc/wifi/nvram_net.txt    CONFIG_BCMDHD_NVRAM_PATH. Stock bcm_cfg_bcm4334_classicrow_7.ini unchanged
+    /vendor/etc/wifi/nvram_net.txt    CONFIG_BCMDHD_NVRAM_PATH. Stock bcm_cfg_bcm4334_classicna_7.ini unchanged
                                       (its macaddr line is the placeholder of the stock image, not the
                                       address of a phone)
     /bin/iw                           static iw from build-iw.sh (libnl with --disable-pthreads; with
@@ -64,7 +64,7 @@ TOOLS_DIR = os.path.join(HERE, 'out')
 STOCK_FW = ('stock/firmware_bcm4334.bin', '88b544951be2bbea9c50177ef8cb86480235301d1015e1e63ac14ddd4360b48a')
 ALT_FW = ('alt/linux-firmware/brcmfmac4334-sdio.bin', '7b4eebe4d3bbc9a8bf3c2d55d9404cf0ed9cce3388b3d5708d2352d0af89eeb3')
 # No checksum for the NVRAM: it is board calibration text, and stage-wifi-firmware.sh already compares it.
-NVRAM = 'stock/bcm_cfg_bcm4334_classicrow_7.ini'
+NVRAM = 'stock/bcm_cfg_bcm4334_classicna_7.ini'
 IW = 'iw'
 WPA = 'wpa_supplicant'
 SCRIPTS = os.path.join(HERE, 'initrd')

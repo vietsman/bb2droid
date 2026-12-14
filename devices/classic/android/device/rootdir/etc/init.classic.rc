@@ -89,9 +89,10 @@ import /vendor/etc/init/hw/init.classic.usb.rc
 #   androidboot.q20.gltest=1        run /vendor/bin/q20-gltest -k once during boot (early-boot,
 #                                   before SurfaceFlinger). Its result line "Q20-GLTEST RESULT: …"
 #                                   goes to logcat and /dev/kmsg (→ ram_console). dev only
-#   androidboot.q20.navbar=1        show the on-screen navigation bar. Off by default
-#                                   (qemu.hw.mainkeys=1 in vendor.prop). For when the physical keys
-#                                   do not respond; at run time FORCE_SHOW_NAVBAR does the same
+#   androidboot.q20.navbar=1        show the on-screen navigation bar (it is on by default now;
+#                                   qemu.hw.mainkeys=0 in vendor.prop). The trigger remains for
+#                                   command lines that set it explicitly. At run time
+#                                   FORCE_SHOW_NAVBAR=1 does the same
 # ---------------------------------------------------------------------------------------------------
 on early-init
     # sd when ro.boot.q20.data is absent. The two late-fs actions branch on this copy (an init
@@ -164,11 +165,19 @@ on early-init && property:ro.vendor.q20.flavour=standard
 on early-init && property:ro.boot.q20.density=*
     setprop qemu.sf.lcd_density ${ro.boot.q20.density}
 
-# Navigation bar (optional). Override qemu.hw.mainkeys before system_server (DisplayPolicy) and
-# SystemUI start. vendor/build.prop is read before this action (qemu.* is not ro. and can be
+# Navigation bar (on by default; qemu.hw.mainkeys=0 in vendor.prop). This action keeps
+# androidboot.q20.navbar=1 working: override qemu.hw.mainkeys before system_server (DisplayPolicy)
+# and SystemUI start. vendor/build.prop is read before this action (qemu.* is not ro. and can be
 # overridden).
 on early-init && property:ro.boot.q20.navbar=1
     setprop qemu.hw.mainkeys 0
+
+# AOSP's init.rc starts the serial console shell when ro.debuggable=1 (the dev ramdisk sets it),
+# and ActivityManagerService then posts "Serial console enabled / Performance is impacted. To
+# disable, check bootloader." The phone's root shell is q20-acm-shell on USB, not this one, and
+# the notification is wrong for this setup. Stop the AOSP console service after it was started.
+on boot
+    stop console
 
 # Suspend prevention (Android side). This kernel does not support system suspend: once entered, the
 # watchdog is no longer petted and the USB shell freezes.

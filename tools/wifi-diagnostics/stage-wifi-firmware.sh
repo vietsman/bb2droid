@@ -22,7 +22,7 @@
 # The script does not touch the phone and does not change file contents.
 # The firmware and Bluetooth patch files are checked against the sha256 of the 10.3.3.3216
 # image; a different file stops the script. The NVRAM calibration text
-# (bcm_cfg_bcm4334_classicrow_7.ini) is board data: its checksum is compared with the one seen
+# (bcm_cfg_bcm4334_classicna_7.ini) is board data: its checksum is compared with the one seen
 # in that image, but a difference only prints a notice. Its macaddr line in the stock image is
 # a placeholder shared by all phones; the real address is passed on the Linux command line
 # (androidboot.wifimacaddr=) at boot and is never written into the repository.
@@ -46,13 +46,13 @@ sha() { shasum -a 256 "$1" | awk '{print $1}'; }
 LIST='
 lib/firmware/bcm/firmware_bcm4334.bin|88b544951be2bbea9c50177ef8cb86480235301d1015e1e63ac14ddd4360b48a|must|firmware_bcm4334.bin|vendor/etc/wifi/bcmdhd_sta.bin
 lib/firmware/bcm/firmware_bcm4334.bin|88b544951be2bbea9c50177ef8cb86480235301d1015e1e63ac14ddd4360b48a|must|firmware_bcm4334.bin|vendor/etc/wifi/bcmdhd_apsta.bin
-lib/firmware/bcm/bcm_cfg_bcm4334_classicrow_7.ini|87f76029ea4899fdf42819d473dad524ba968a509c17cff8f040a30c1c942225|note|bcm_cfg_bcm4334_classicrow_7.ini|vendor/etc/wifi/nvram_net.txt
+lib/firmware/bcm/bcm_cfg_bcm4334_classicna_7.ini|a427484a5bca7ec09e8ce5907b2c0094e48b9e82506afe09697276b3bf5a25df|note|bcm_cfg_bcm4334_classicna_7.ini|vendor/etc/wifi/nvram_net.txt
 lib/firmware/bluetooth/BCM_BCM4334_R044_Nevada.hcd|99856a92be72df50df6bf67a675073ed1a7eb950de1f2b5ef33fd6635db5d460|must|BCM_BCM4334_R044_Nevada.hcd|vendor/firmware/BCM4334B0.hcd
 lib/firmware/bcm/firmware-plt_bcm4334.bin|4c43146ff23a8e7249625a933e2e0d0f90a48a19f4514b71269e584aa16732c0|must|firmware-plt_bcm4334.bin|-
 lib/firmware/bcm/bcm_cfg_bcm4334.ini|-|none|bcm_cfg_bcm4334.ini|-
-lib/firmware/bcm/wlan_sar_classicrow.cfg|-|none|wlan_sar_classicrow.cfg|-
-lib/firmware/bcm/lte_coex/lte_coex_classicrow.cfg|-|none|lte_coex_classicrow.cfg|-
-lib/firmware/bcm/wlan_performance/wlan_performance_classicrow.cfg|-|none|wlan_performance_classicrow.cfg|-
+lib/firmware/bcm/wlan_sar_classicna.cfg|-|none|wlan_sar_classicna.cfg|-
+lib/firmware/bcm/lte_coex/lte_coex_classicna.cfg|-|none|lte_coex_classicna.cfg|-
+lib/firmware/bcm/wlan_performance/wlan_performance_classicna.cfg|-|none|wlan_performance_classicna.cfg|-
 '
 
 mkdir -p "$OUT/stock" "$OUT/android"
@@ -93,4 +93,4 @@ for f in "$OUT/stock/firmware_bcm4334.bin" "$OUT/stock/firmware-plt_bcm4334.bin"
 done
 printf 'BCM_BCM4334_R044_Nevada.hcd: '
 strings -n 10 "$OUT/stock/BCM_BCM4334_R044_Nevada.hcd" | sed -n 1p
-echo "== macaddr lines in the NVRAM (value not printed): $(grep -c -i '^macaddr=' "$OUT/stock/bcm_cfg_bcm4334_classicrow_7.ini")"
+echo "== macaddr lines in the NVRAM (value not printed): $(grep -c -i '^macaddr=' "$OUT/stock/bcm_cfg_bcm4334_classicna_7.ini")"

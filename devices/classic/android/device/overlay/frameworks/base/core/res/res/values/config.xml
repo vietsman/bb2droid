@@ -11,20 +11,18 @@
 -->
 <resources>
 
-    <!-- No navigation bar. The physical keys of the top row already do back, recents and home (the close of the end
-         key), and at density 240 the bar takes 48 dp of 480 dp of height (10 %).
-         The Zinwa Q25, with the same screen, is also used with keys and no bar. This value goes into the vendor RRO,
-         and whether that RRO is applied on the phone is not confirmed. So qemu.hw.mainkeys=1, which means the same,
-         is also set in vendor.prop (DisplayPolicy.java and SystemUI StatusBar.java read that property after this
-         resource and let it override).
-         To show the bar again (without a reboot; the value persists): LineageSettings.System.FORCE_SHOW_NAVBAR=1. -->
-    <bool name="config_showNavigationBar">false</bool>
+    <!-- On-screen navigation bar, on by default so that the system navigation setting and gesture navigation are
+         available. The physical keys of the top row still do back, recents and home (the close of the end key).
+         At density 240 the bar takes 48 dp of the 480 dp height. This value goes into the vendor RRO; qemu.hw.mainkeys=0
+         in vendor.prop is set as well (DisplayPolicy.java and SystemUI StatusBar.java read that property after this
+         resource and let it override). To hide the bar again, set this value to false and qemu.hw.mainkeys to 1. -->
+    <bool name="config_showNavigationBar">true</bool>
 
-    <!-- Without the bar, ViewConfiguration.hasPermanentMenuKey() answers "there is a menu key" (ViewConfiguration.java:
-         !hasNavigationBar). Some apps then hide their on-screen ⋮ menu button. The default assignment of the menu
-         (BlackBerry) key of this phone is recents (q20-keys.sh bb=recents), so with the button hidden there would be
-         no way to open the menu. 2 pins the answer to "no permanent menu key". The framework action bar and AppCompat
-         (API 19 and later) always show ⋮ whatever this value is. -->
+    <!-- ViewConfiguration.hasPermanentMenuKey() would answer from !hasNavigationBar; with the bar on it already
+         answers "no menu key", but 2 pins that answer for configurations where the bar is hidden. Some apps otherwise
+         hide their on-screen ⋮ menu button; the BlackBerry key is recents (q20-keys.sh bb=recents), so with the button
+         hidden there would be no way to open the menu. The framework action bar and AppCompat (API 19 and later)
+         always show ⋮ whatever this value is. -->
     <integer name="config_overrideHasPermanentMenuKey">2</integer>
 
     <!-- Value for a build without sensors (Q20_WITH_SENSORS=false). In a build with sensors, overlay-sensors/ overrides it with true ("Sensors" in device.mk). -->
