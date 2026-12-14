@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 02:29:44 +0000
+Subject: [PATCH] ARM: msm: Q20: use BB10's SAW2 init values for deep suspend
+
+The live survey of BLACKBERRY-C1A2 (BB10 running, physmem-read) shows
+what BB10 actually left in the SPMs:
+
+  SAW0/SAW1 0x02089000/0x02099000: CFG +0x08 0x1F, SPM_CTL +0x20 0,
+    PMIC_DLY +0x24 0x02000204, PMIC_DATA_0 +0x28 0x00600090,
+    PMIC_DATA_1 +0x2C 0x00000010; sequence memory 03 0F then the two
+    power-collapse sequences at +0x82 and +0x90, no retention.
+  L2 0x02012000: SPM_CTL and PMIC registers zero; sequence memory
+    03 0F then GDHS at +0x82 and PC at +0x90.
+
+The reference values the deep-suspend file first used are for the
+PM8921 reference PMIC, not the PM8922 this phone hands over.  Use
+BB10's values, put WFI, PC-without-RPM and PC-with-RPM at BB10's start
+addresses (retention after them, unused), and use 03 0F for the L2
+WFI/retention sequence.  The RPM firmware also reads 3.0 through the
+physical status page, matching msm8960_rpm_data.ver.
+
+The SPM sequences themselves, the TFT watchdog 0x2B1=0xC6 and the
+MPM request page were already checked live; no phone was booted for
+this change.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 67 +++++++++++++++++++++--------------
+ 1 file changed, 41 insertions(+), 26 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 673db84..a470637 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -50,8 +50,24 @@
+ #include "spm.h"
+ 
+ /* ------------------------------------------------------------------ */
+-/* SPM data (Qualcomm 8960 reference, board-8960.c)                    */
++/* SPM data: BB10's live SAW2 and sequence memory (C1A2, 2026-12-14)    */
+ /* ------------------------------------------------------------------ */
++/*
++ * Read with physmem-read on BLACKBERRY-C1A2 while BB10 was running:
++ *   SAW0 0x02089000 / SAW1 0x02099000: CFG +0x08 0x1F, SPM_CTL +0x20 0,
++ *     PMIC_DLY +0x24 0x02000204, PMIC_DATA_0 +0x28 0x00600090,
++ *     PMIC_DATA_1 +0x2C 0x00000010.
++ *   sequence memory +0x80: 03 0F (WFI), then the two power-collapse
++ *     sequences at +0x82 and +0x90, and no retention sequence.
++ *   L2 0x02012000: SPM_CTL/PMIC_DLY/PMIC_DATA all zero; sequence memory
++ *     03 0F, then GDHS at +0x82 and PC at +0x90.
++ *
++ * The Qualcomm reference values this file first copied (SPM_CTL 1, PMIC_DLY
++ * 0x03020004, PMIC_DATA 0x0084009C/0x00A4001C) are for the PM8921 reference
++ * PMIC, not the PM8922 this phone was handed over with.  The sequence bytes
++ * are the same; the mode order below keeps WFI, PC-without-RPM and PC-with-RPM
++ * at BB10's start addresses, with retention (unused) after them.
++ */
+ static u8 q20_spm_wfi[] __initdata = {
+ 	0x03, 0x0f,
+ };
+@@ -82,20 +98,20 @@ static struct msm_spm_seq_entry q20_spm_boot_seq[] __initdata = {
+ 		.cmd = q20_spm_wfi,
+ 	},
+ 	[1] = {
+-		.mode = MSM_SPM_MODE_POWER_RETENTION,
+-		.notify_rpm = false,
+-		.cmd = q20_spm_retention,
+-	},
+-	[2] = {
+ 		.mode = MSM_SPM_MODE_POWER_COLLAPSE,
+ 		.notify_rpm = false,
+ 		.cmd = q20_spm_pc_no_rpm,
+ 	},
+-	[3] = {
++	[2] = {
+ 		.mode = MSM_SPM_MODE_POWER_COLLAPSE,
+ 		.notify_rpm = true,
+ 		.cmd = q20_spm_pc_rpm,
+ 	},
++	[3] = {
++		.mode = MSM_SPM_MODE_POWER_RETENTION,
++		.notify_rpm = false,
++		.cmd = q20_spm_retention,
++	},
+ };
+ 
+ static struct msm_spm_seq_entry q20_spm_secondary_seq[] __initdata = {
+@@ -105,20 +121,20 @@ static struct msm_spm_seq_entry q20_spm_secondary_seq[] __initdata = {
+ 		.cmd = q20_spm_wfi,
+ 	},
+ 	[1] = {
+-		.mode = MSM_SPM_MODE_POWER_RETENTION,
+-		.notify_rpm = false,
+-		.cmd = q20_spm_retention,
+-	},
+-	[2] = {
+ 		.mode = MSM_SPM_MODE_POWER_COLLAPSE,
+ 		.notify_rpm = false,
+ 		.cmd = q20_spm_pc_no_rpm,
+ 	},
+-	[3] = {
++	[2] = {
+ 		.mode = MSM_SPM_MODE_POWER_COLLAPSE,
+ 		.notify_rpm = true,
+ 		.cmd = q20_spm_pc_rpm,
+ 	},
++	[3] = {
++		.mode = MSM_SPM_MODE_POWER_RETENTION,
++		.notify_rpm = false,
++		.cmd = q20_spm_retention,
++	},
+ };
+ 
+ static struct msm_spm_platform_data q20_spm_data[] __initdata = {
+@@ -129,10 +145,10 @@ static struct msm_spm_platform_data q20_spm_data[] __initdata = {
+ 		.reg_init_values[MSM_SPM_REG_SAW2_AVS_CTL] = 0x58589464,
+ 		.reg_init_values[MSM_SPM_REG_SAW2_AVS_HYSTERESIS] = 0x00020000,
+ #endif
+-		.reg_init_values[MSM_SPM_REG_SAW2_SPM_CTL] = 0x01,
+-		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DLY] = 0x03020004,
+-		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_0] = 0x0084009C,
+-		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_1] = 0x00A4001C,
++		.reg_init_values[MSM_SPM_REG_SAW2_SPM_CTL] = 0x00,
++		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DLY] = 0x02000204,
++		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_0] = 0x00600090,
++		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_1] = 0x00000010,
+ 		.vctl_timeout_us = 50,
+ 		.num_modes = ARRAY_SIZE(q20_spm_boot_seq),
+ 		.modes = q20_spm_boot_seq,
+@@ -144,10 +160,10 @@ static struct msm_spm_platform_data q20_spm_data[] __initdata = {
+ 		.reg_init_values[MSM_SPM_REG_SAW2_AVS_CTL] = 0x58589464,
+ 		.reg_init_values[MSM_SPM_REG_SAW2_AVS_HYSTERESIS] = 0x00020000,
+ #endif
+-		.reg_init_values[MSM_SPM_REG_SAW2_SPM_CTL] = 0x01,
+-		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DLY] = 0x03020004,
+-		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_0] = 0x0084009C,
+-		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_1] = 0x00A4001C,
++		.reg_init_values[MSM_SPM_REG_SAW2_SPM_CTL] = 0x00,
++		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DLY] = 0x02000204,
++		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_0] = 0x00600090,
++		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_1] = 0x00000010,
+ 		.vctl_timeout_us = 50,
+ 		.num_modes = ARRAY_SIZE(q20_spm_secondary_seq),
+ 		.modes = q20_spm_secondary_seq,
+@@ -155,8 +171,7 @@ static struct msm_spm_platform_data q20_spm_data[] __initdata = {
+ };
+ 
+ static u8 q20_l2_spm_wfi[] __initdata = {
+-	0x00, 0x20, 0x03, 0x20,
+-	0x00, 0x0f,
++	0x03, 0x0f,
+ };
+ 
+ static u8 q20_l2_spm_gdhs[] __initdata = {
+@@ -195,9 +210,9 @@ static struct msm_spm_platform_data q20_spm_l2_data[] __initdata = {
+ 	[0] = {
+ 		.reg_base_addr = MSM_SAW_L2_BASE,
+ 		.reg_init_values[MSM_SPM_REG_SAW2_SPM_CTL] = 0x00,
+-		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DLY] = 0x02020204,
+-		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_0] = 0x00A000AE,
+-		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_1] = 0x00A00020,
++		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DLY] = 0x00000000,
++		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_0] = 0x00000000,
++		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_1] = 0x00000000,
+ 		.modes = q20_spm_l2_seq,
+ 		.num_modes = ARRAY_SIZE(q20_spm_l2_seq),
+ 	},
