@@ -40,7 +40,7 @@ python3 kernel/msm8960/check-android-config.py --test
 tools/ci/kernel-series.sh
 ```
 
-The kernel output is `kernel/msm8960/out/q20_android_test_defconfig/`. Patch 0148 records
+The kernel output is `kernel/msm8960/out/q20_android_test_defconfig/`. Patches 0148-0150 record
 the series tree; the build record must say `tree_state=patched-40e6a3ae6b44c91c` and
 `test_initramfs_init_sha256=e939e8d9b92acb5d327dafb54424d36e09dbdca2c528d6818a9098b63418cee1`.
 The build made while writing this branch is `zImage_sha256=dce5ed1fc2382b5964e5ec1d0452cce919751eb8907d6a3b674266c2d3329ee7`, 4,422,968 bytes; a rebuild with the same inputs must give the same bytes.  The test config asks for `q20_rpm_mem=25` and `q20_rpm_levels=4` (the first RPM-assisted power collapse with VDD still on).  If the RAM console says the RPM refused the resource, change `q20_rpm_mem` to `24`; if the shallow level works and the full path is next, change `q20_rpm_levels` to `9`.  Both are bundle rebuilds, not kernel rebuilds.

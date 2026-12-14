@@ -138,7 +138,7 @@ CPU that misses a round is logged and WFI goes off again.
 
 ### Deep suspend (test configuration, not run on a phone yet)
 
-`CONFIG_Q20_SUSPEND` (`arch/arm/mach-msm/board-q20-suspend.c`, patch 0146) is the first step
+`CONFIG_Q20_SUSPEND` (`arch/arm/mach-msm/board-q20-suspend.c`, patches 0146-0150) is the first step
 towards the suspend path BB10 uses. BB10 does not stop at a WFI: its power manager
 (`devpm-msm8960.so` and the Qualcomm QNP library `powermgr_asic_8960.so`) puts the AP into
 RPM-assisted power collapse with SPM sequences, the RPM sleep set, the MPM wakeup map and a
