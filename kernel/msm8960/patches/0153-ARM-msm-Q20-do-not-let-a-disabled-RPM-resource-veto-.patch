@@ -1,0 +1,41 @@
+From e39279e1dc3f03dce8cbf4b017fd885d4229fd95 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 04:52:42 +0000
+Subject: [PATCH] ARM: msm: Q20: do not let a disabled RPM resource veto sleep
+ levels
+
+The Q20 marks the RPM L2-cache resource unused by setting its id to
+MSM_RPM_ID_LAST.  msm_rpmrs_update_levels() still ran that resource's
+beyond_limits check, which substituted ACTIVE for the unset value and
+marked every power-collapse level unavailable.  msm_pm_enter() then
+returned "cannot find the lowest power limit" and no suspend happened.
+
+Skip any resource whose id is MSM_RPM_ID_LAST in the level check.  The
+diagnostic dump from the previous build showed level 3 available 0; with
+this guard it becomes available.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/rpm_resources.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/arch/arm/mach-msm/rpm_resources.c b/arch/arm/mach-msm/rpm_resources.c
+index 106eaa3..3bab962 100644
+--- a/arch/arm/mach-msm/rpm_resources.c
++++ b/arch/arm/mach-msm/rpm_resources.c
+@@ -421,6 +421,12 @@ static void msm_rpmrs_update_levels(void)
+ 		for (k = 0; k < ARRAY_SIZE(msm_rpmrs_resources); k++) {
+ 			struct msm_rpmrs_resource *rs = msm_rpmrs_resources[k];
+ 
++			/*
++			 * A resource the board does not use (the Q20 L2 cache
++			 * is MSM_RPM_ID_LAST) must not veto a level.
++			 */
++			if (rs->rs[0].id >= MSM_RPM_ID_LAST)
++				continue;
+ 			if (rs->beyond_limits &&
+ 					rs->beyond_limits(&level->rs_limits)) {
+ 				level->available = false;
+-- 
+2.7.4
+

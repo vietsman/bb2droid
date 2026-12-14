@@ -1281,6 +1281,8 @@ _RAIL_WHY = ('HSUSB_3p3, HSUSB_1p8 and HSUSB_VDDCX are regulators of board-q20-u
 _HOST_WHY = ('host mode only. The board has mode=USB_PERIPHERAL, so msm_otg_set_host() returns -ENODEV (lines 1436-1439) '
              'and no vbus_otg regulator is taken either (returns at lines 1405-1408)')
 CALL_OK_ANDROID = {
+    ('msm_rpmrs_set_common', 'msm_rpmrs_pxo_low_power'): 'test profile only: buffers the PXO-off sleep vote for the Q20 deep path, then msm_rpmrs_flush_buffer sends it in the RPM sleep set',
+    ('msm_rpmrs_pxo_low_power', 'q20_suspend_levels_init'): 'test profile only (CONFIG_Q20_SUSPEND): the late init votes PXO off so the first MPM level becomes available',
     ('__arm_ioremap', 'msm_otg_probe'): 'one page of the HS-USB core 0x12500000 (resource given by the board, item 3b)',
     ('__arm_ioremap', 'ci13xxx_msm_probe'): 'one page of the HS-USB core 0x12500000 (resource given by the board, item 3b)',
     ('gpio_request', 'ci13xxx_msm_probe'): 'only with an IORESOURCE_IO "USB_RESUME" resource (ci13xxx_msm.c lines 189-191). The board gives MEM and IRQ only',

@@ -1,0 +1,91 @@
+From dd14d13af1dde9228a5ec8fa1722a720b7963fa4 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 04:19:41 +0000
+Subject: [PATCH] ARM: msm: Q20: make the RPM sleep levels available with CPU1
+ parked
+
+The reference code marks the power-collapse levels available in the CPU1
+hotplug callback.  The deep-suspend test parks CPU1 (q20_smp=off), so the
+callback never runs and msm_pm_enter() returns with "cannot find the
+lowest power limit" (seen in the first eMMC test: suspend count 0).
+
+Export msm_rpmrs_levels_update() and call it from a late initcall once the
+deep data is ready.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 16 ++++++++++++++++
+ arch/arm/mach-msm/rpm_resources.c     |  6 ++++++
+ arch/arm/mach-msm/rpm_resources.h     |  5 +++++
+ 3 files changed, 27 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index a0db66a..99e7dd9 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -471,6 +471,22 @@ static void __init q20_suspend_deep_init(void)
+ 	pr_info("q20: suspend: deep ready (CPU0 power collapse); set sleep_time_override and write mem to /sys/power/state\n");
+ }
+ 
++/*
++ * The RPM levels become available in the reference code through the CPU1
++ * hotplug callback.  The Q20 test parks CPU1 (q20_smp=off), so that callback
++ * never runs; update them after all initcalls, before the initramfs can write
++ * mem.
++ */
++static int __init q20_suspend_levels_init(void)
++{
++	if (!machine_is_bb_classic() || !q20_suspend_deep || !q20_suspend_ready)
++		return 0;
++	msm_rpmrs_levels_update();
++	pr_info("q20: suspend: RPM levels updated for the parked CPU1\n");
++	return 0;
++}
++late_initcall(q20_suspend_levels_init);
++
+ void __init q20_suspend_init(void)
+ {
+ 	if (!machine_is_bb_classic())
+diff --git a/arch/arm/mach-msm/rpm_resources.c b/arch/arm/mach-msm/rpm_resources.c
+index 5db5ef7..660b0a2 100644
+--- a/arch/arm/mach-msm/rpm_resources.c
++++ b/arch/arm/mach-msm/rpm_resources.c
+@@ -431,6 +431,12 @@ static void msm_rpmrs_update_levels(void)
+ 	}
+ }
+ 
++void msm_rpmrs_levels_update(void)
++{
++	msm_rpmrs_update_levels();
++}
++EXPORT_SYMBOL(msm_rpmrs_levels_update);
++
+ /*
+  * Return value:
+  *   0: no entries in <req> is on our resource list
+diff --git a/arch/arm/mach-msm/rpm_resources.h b/arch/arm/mach-msm/rpm_resources.h
+index 060f86a..2e0886a 100644
+--- a/arch/arm/mach-msm/rpm_resources.h
++++ b/arch/arm/mach-msm/rpm_resources.h
+@@ -140,6 +140,7 @@ static inline int msm_rpmrs_clear_nosleep(
+ 
+ void msm_rpmrs_show_resources(void);
+ int msm_rpmrs_levels_init(struct msm_rpmrs_platform_data *data);
++void msm_rpmrs_levels_update(void);
+ 
+ #else
+ 
+@@ -209,6 +210,10 @@ static inline int msm_rpmrs_levels_init(struct msm_rpmrs_platform_data *data)
+ 	return -ENODEV;
+ }
+ 
++static inline void msm_rpmrs_levels_update(void)
++{
++}
++
+ #endif /* CONFIG_MSM_RPM */
+ 
+ #endif /* __ARCH_ARM_MACH_MSM_RPM_RESOURCES_H */
+-- 
+2.7.4
+

@@ -1,0 +1,116 @@
+From 6c3ad13c14c8235530d1bd52fb40b72e85f3745e Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 04:37:03 +0000
+Subject: [PATCH] ARM: msm: Q20: diagnose the missing RPM power-collapse level
+
+The first eMMC test reached msm_pm_enter() with power collapse enabled but
+returned "cannot find the lowest power limit".  Log the available RPM
+levels, whether a local RPM request is outstanding, and whether the sleep
+ops are installed, so the next RAM console names the condition.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c |  1 +
+ arch/arm/mach-msm/pm-8x60.c           |  2 ++
+ arch/arm/mach-msm/rpm_resources.c     | 22 ++++++++++++++++++++--
+ arch/arm/mach-msm/rpm_resources.h     |  5 +++++
+ 4 files changed, 28 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 99e7dd9..3b5d230 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -482,6 +482,7 @@ static int __init q20_suspend_levels_init(void)
+ 	if (!machine_is_bb_classic() || !q20_suspend_deep || !q20_suspend_ready)
+ 		return 0;
+ 	msm_rpmrs_levels_update();
++	msm_rpmrs_levels_dump();
+ 	pr_info("q20: suspend: RPM levels updated for the parked CPU1\n");
+ 	return 0;
+ }
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index fe2f647..d6372cb 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -1072,6 +1072,8 @@ static int msm_pm_enter(suspend_state_t state)
+ 		if (pm_sleep_ops.lowest_limits)
+ 			rs_limits = pm_sleep_ops.lowest_limits(false,
+ 			MSM_PM_SLEEP_MODE_POWER_COLLAPSE, &time_param, &power);
++		else
++			pr_err("q20 diag: no lowest_limits op\n");
+ 
+ 		if (rs_limits) {
+ 			if (pm_sleep_ops.enter_sleep)
+diff --git a/arch/arm/mach-msm/rpm_resources.c b/arch/arm/mach-msm/rpm_resources.c
+index 660b0a2..106eaa3 100644
+--- a/arch/arm/mach-msm/rpm_resources.c
++++ b/arch/arm/mach-msm/rpm_resources.c
+@@ -437,6 +437,21 @@ void msm_rpmrs_levels_update(void)
+ }
+ EXPORT_SYMBOL(msm_rpmrs_levels_update);
+ 
++void msm_rpmrs_levels_dump(void)
++{
++	int i;
++
++	for (i = 0; i < msm_rpmrs_level_count; i++) {
++		struct msm_rpmrs_level *level = &msm_rpmrs_levels[i];
++
++		pr_info("q20 diag: level %d mode %d available %d latency_us %u steady %u energy %u overhead_us %u\n",
++			i, level->sleep_mode, (int)level->available,
++			level->latency_us, level->steady_state_power,
++			level->energy_overhead, level->time_overhead_us);
++	}
++}
++EXPORT_SYMBOL(msm_rpmrs_levels_dump);
++
+ /*
+  * Return value:
+  *   0: no entries in <req> is on our resource list
+@@ -954,8 +969,7 @@ static void *msm_rpmrs_lowest_limits(bool from_idle,
+ 		if ((MSM_PM_SLEEP_MODE_POWER_COLLAPSE_STANDALONE == sleep_mode)
+ 			|| (MSM_PM_SLEEP_MODE_POWER_COLLAPSE == sleep_mode))
+ 			if (!cpu && msm_rpm_local_request_is_outstanding()) {
+-				if (MSM_RPMRS_DEBUG_OUTPUT & msm_rpmrs_debug_mask)
+-					pr_info(" RPM Request is outstanding\n");
++				pr_info("q20 diag: RPM request outstanding in lowest_limits\n");
+ 				break;
+ 			}
+ 		if (next_wakeup_us <= 1) {
+@@ -987,6 +1001,10 @@ static void *msm_rpmrs_lowest_limits(bool from_idle,
+ 		}
+ 	}
+ 
++	if (!best_level)
++		pr_info("q20 diag: no best level mode %d count %d latency %u sleep %u\n",
++			sleep_mode, msm_rpmrs_level_count,
++			time_param->latency_us, time_param->sleep_us);
+ 	return best_level ? &best_level->rs_limits : NULL;
+ }
+ 
+diff --git a/arch/arm/mach-msm/rpm_resources.h b/arch/arm/mach-msm/rpm_resources.h
+index 2e0886a..fbbc8c0 100644
+--- a/arch/arm/mach-msm/rpm_resources.h
++++ b/arch/arm/mach-msm/rpm_resources.h
+@@ -141,6 +141,7 @@ static inline int msm_rpmrs_clear_nosleep(
+ void msm_rpmrs_show_resources(void);
+ int msm_rpmrs_levels_init(struct msm_rpmrs_platform_data *data);
+ void msm_rpmrs_levels_update(void);
++void msm_rpmrs_levels_dump(void);
+ 
+ #else
+ 
+@@ -214,6 +215,10 @@ static inline void msm_rpmrs_levels_update(void)
+ {
+ }
+ 
++static inline void msm_rpmrs_levels_dump(void)
++{
++}
++
+ #endif /* CONFIG_MSM_RPM */
+ 
+ #endif /* __ARCH_ARM_MACH_MSM_RPM_RESOURCES_H */
+-- 
+2.7.4
+

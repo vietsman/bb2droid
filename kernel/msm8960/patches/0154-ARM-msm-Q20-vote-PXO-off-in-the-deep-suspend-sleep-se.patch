@@ -1,0 +1,85 @@
+From f36891025e7941c9c424a49e4708adbea431f5f8 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 05:27:42 +0000
+Subject: [PATCH] ARM: msm: Q20: vote PXO off in the deep-suspend sleep set
+
+The reference RPM levels mark the first PXO-off level unavailable until a
+client votes PXO low power.  The Q20 has no such client, so the test fell
+back to a PXO-on level whose RPM timer does not wake the AP through the
+MPM, and the suspend hung until the TrustZone watchdog.
+
+Add msm_rpmrs_pxo_low_power(): it enables the PXO low-power resource,
+buffers PXO off in the sleep set, and updates the levels.  The Q20 late
+init calls it after the parked-CPU1 level update, making the first
+PXO-off/MPM level (index 5, q20_rpm_levels=6) available.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c |  2 ++
+ arch/arm/mach-msm/rpm_resources.c     | 13 +++++++++++++
+ arch/arm/mach-msm/rpm_resources.h     |  5 +++++
+ 3 files changed, 20 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 3b5d230..e7a5e93 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -482,6 +482,8 @@ static int __init q20_suspend_levels_init(void)
+ 	if (!machine_is_bb_classic() || !q20_suspend_deep || !q20_suspend_ready)
+ 		return 0;
+ 	msm_rpmrs_levels_update();
++	msm_rpmrs_pxo_low_power();
++	msm_rpmrs_levels_update();
+ 	msm_rpmrs_levels_dump();
+ 	pr_info("q20: suspend: RPM levels updated for the parked CPU1\n");
+ 	return 0;
+diff --git a/arch/arm/mach-msm/rpm_resources.c b/arch/arm/mach-msm/rpm_resources.c
+index 3bab962..b183fa8 100644
+--- a/arch/arm/mach-msm/rpm_resources.c
++++ b/arch/arm/mach-msm/rpm_resources.c
+@@ -443,6 +443,19 @@ void msm_rpmrs_levels_update(void)
+ }
+ EXPORT_SYMBOL(msm_rpmrs_levels_update);
+ 
++void msm_rpmrs_pxo_low_power(void)
++{
++	struct msm_rpm_iv_pair req;
++
++	msm_rpmrs_pxo.enable_low_power = 1;
++	req.id = msm_rpmrs_pxo.rs[0].id;
++	req.value = MSM_RPMRS_PXO_OFF;
++	msm_rpmrs_set(MSM_RPM_CTX_SET_SLEEP, &req, 1);
++	msm_rpmrs_update_levels();
++	pr_info("q20 diag: PXO sleep vote off, levels updated\n");
++}
++EXPORT_SYMBOL(msm_rpmrs_pxo_low_power);
++
+ void msm_rpmrs_levels_dump(void)
+ {
+ 	int i;
+diff --git a/arch/arm/mach-msm/rpm_resources.h b/arch/arm/mach-msm/rpm_resources.h
+index fbbc8c0..6bd1fa2 100644
+--- a/arch/arm/mach-msm/rpm_resources.h
++++ b/arch/arm/mach-msm/rpm_resources.h
+@@ -142,6 +142,7 @@ void msm_rpmrs_show_resources(void);
+ int msm_rpmrs_levels_init(struct msm_rpmrs_platform_data *data);
+ void msm_rpmrs_levels_update(void);
+ void msm_rpmrs_levels_dump(void);
++void msm_rpmrs_pxo_low_power(void);
+ 
+ #else
+ 
+@@ -219,6 +220,10 @@ static inline void msm_rpmrs_levels_dump(void)
+ {
+ }
+ 
++static inline void msm_rpmrs_pxo_low_power(void)
++{
++}
++
+ #endif /* CONFIG_MSM_RPM */
+ 
+ #endif /* __ARCH_ARM_MACH_MSM_RPM_RESOURCES_H */
+-- 
+2.7.4
+
