@@ -240,8 +240,10 @@ echo mem > /sys/power/state
 ```
 
 `q20_rpm_mem=24|25` selects the RPM resource for VDD_MEM: the Classic's LDO25
-(default) or the reference board's LDO24; `suspend.json` carries `25` and a test can
-change that word without rebuilding the kernel if the RPM refuses it.
+(default) or the reference board's LDO24.  `q20_rpm_levels=1..9` stops at an earlier RPM
+sleep level; 4 is the first RPM-assisted power collapse with VDD still on, 9 the full table.
+`suspend.json` carries `25` and `4`, and a test can change either word without rebuilding
+the kernel.
 
 `suspend.json` is the tested-from-the-host variant: it has those words and
 `q20init.suspend=15`, and it names no Android ramdisk. The test kernel's built-in initramfs

@@ -14,14 +14,16 @@ about ten minutes; it cannot wipe user data.
 
 ## What it does
 
-- Kernel: `q20_android_test_defconfig`, 149 patches, `CONFIG_Q20_SUSPEND=y`. Patch 0147 uses
+- Kernel: `q20_android_test_defconfig`, 150 patches, `CONFIG_Q20_SUSPEND=y`. Patch 0147 uses
   BB10's live SAW2 values; patch 0148 puts VDD_MEM on the Classic's LDO25 (the reference
   board's LDO24 has no node in `libpmic_npa-classicna.so`), and patch 0149
-  adds `q20_rpm_mem=24|25` to try the other resource without a rebuild. See
+  adds `q20_rpm_mem=24|25` to try the other resource, and patch 0150 adds
+  `q20_rpm_levels=1..9` to stop at a shallower RPM sleep level. See
   [`kernel/msm8960/README.md`](../kernel/msm8960/README.md), "Deep suspend".
 - Boot configuration: [`devices/classic/boot/suspend.json`](../devices/classic/boot/suspend.json).
-  It has `q20_suspend=deep q20_smp=off q20_tft=off q20_charge=off q20_idle=spin
-  q20_modem=off q20_audio=off`, the other devices off and `q20init.suspend=15`.
+  It has `q20_suspend=deep q20_rpm_mem=25 q20_rpm_levels=4 q20_smp=off q20_tft=off
+  q20_charge=off q20_idle=spin q20_modem=off q20_audio=off`, the other devices off
+  and `q20init.suspend=15`.
 - The bundle has **no Android ramdisk**. The test initramfs runs one `echo mem`, with the
   kernel's sleep-time override (`15` s) as the only wakeup source, logs everything to
   `/dev/kmsg`, then restarts into BB10 after `q20init.hold=20`. The AP watchdog bites at
@@ -39,9 +41,9 @@ tools/ci/kernel-series.sh
 ```
 
 The kernel output is `kernel/msm8960/out/q20_android_test_defconfig/`. Patch 0148 records
-the series tree; the build record must say `tree_state=patched-bb2401df43a48756` and
+the series tree; the build record must say `tree_state=patched-40e6a3ae6b44c91c` and
 `test_initramfs_init_sha256=e939e8d9b92acb5d327dafb54424d36e09dbdca2c528d6818a9098b63418cee1`.
-The build made while writing this branch is `zImage_sha256=4f3f7223169350e3d4c89313aebe923c8982f41f1e571e687638b3835ae964e5`, 4,423,544 bytes; a rebuild with the same inputs must give the same bytes.  The test config asks for `q20_rpm_mem=25`; if the RAM console says the RPM refused that resource, change the word to `24` in `suspend.json`, rebuild the bundle (not the kernel) and repeat.
+The build made while writing this branch is `zImage_sha256=dce5ed1fc2382b5964e5ec1d0452cce919751eb8907d6a3b674266c2d3329ee7`, 4,422,968 bytes; a rebuild with the same inputs must give the same bytes.  The test config asks for `q20_rpm_mem=25` and `q20_rpm_levels=4` (the first RPM-assisted power collapse with VDD still on).  If the RAM console says the RPM refused the resource, change `q20_rpm_mem` to `24`; if the shallow level works and the full path is next, change `q20_rpm_levels` to `9`.  Both are bundle rebuilds, not kernel rebuilds.
 
 ## 2. Boot the test from BB10 over SSH
 
@@ -79,6 +81,7 @@ Look for:
 
 ```
 q20: suspend: VDD_MEM on LDO25 (RPM 171/172)
+q20: suspend: RPM sleep levels 4 of 9
 Q20-INIT: suspend: before: ... override=15 ...
 Q20-INIT: suspend: mem returned rc=0 after 15 s ...
 Q20-INIT: suspend: stats: success: 1
