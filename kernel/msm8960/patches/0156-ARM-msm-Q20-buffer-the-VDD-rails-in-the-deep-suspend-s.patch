@@ -1,0 +1,96 @@
+From 2f34df1e374e1bf276342e8eae5b2359e1e02584 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 07:07:44 +0000
+Subject: [PATCH] ARM: msm: Q20: buffer the VDD rails in the deep-suspend sleep
+ set
+
+The Q20 has no RPM regulator clients, so the VDD_MEM and VDD_DIG
+resources are never buffered and the RPM sleep set contains only PXO off
+and the timer.  Buffer both rails at their active voltage levels in the
+Q20 late init, as the reference RPM regulator clients do, and update the
+levels after the buffers are set.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c |  1 +
+ arch/arm/mach-msm/rpm_resources.c     | 28 ++++++++++++++++++++++++++++
+ arch/arm/mach-msm/rpm_resources.h     |  5 +++++
+ 3 files changed, 34 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index e7a5e93..1f4b5f8 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -483,6 +483,7 @@ static int __init q20_suspend_levels_init(void)
+ 		return 0;
+ 	msm_rpmrs_levels_update();
+ 	msm_rpmrs_pxo_low_power();
++	msm_rpmrs_buffer_vdd();
+ 	msm_rpmrs_levels_update();
+ 	msm_rpmrs_levels_dump();
+ 	pr_info("q20: suspend: RPM levels updated for the parked CPU1\n");
+diff --git a/arch/arm/mach-msm/rpm_resources.c b/arch/arm/mach-msm/rpm_resources.c
+index b183fa8..08cf3cd 100644
+--- a/arch/arm/mach-msm/rpm_resources.c
++++ b/arch/arm/mach-msm/rpm_resources.c
+@@ -456,6 +456,34 @@ void msm_rpmrs_pxo_low_power(void)
+ }
+ EXPORT_SYMBOL(msm_rpmrs_pxo_low_power);
+ 
++void msm_rpmrs_buffer_vdd(void)
++{
++	struct msm_rpm_iv_pair req[4];
++	int n = 0;
++
++	if (msm_rpmrs_vdd_mem.rs[0].id < MSM_RPM_ID_LAST) {
++		req[n].id = msm_rpmrs_vdd_mem.rs[0].id;
++		req[n++].value = vdd_mem_vlevels[MSM_RPMRS_VDD_MEM_ACTIVE];
++	}
++	if (msm_rpmrs_vdd_mem.rs[1].id < MSM_RPM_ID_LAST) {
++		req[n].id = msm_rpmrs_vdd_mem.rs[1].id;
++		req[n++].value = vdd_mem_vlevels[MSM_RPMRS_VDD_MEM_ACTIVE];
++	}
++	if (msm_rpmrs_vdd_dig.rs[0].id < MSM_RPM_ID_LAST) {
++		req[n].id = msm_rpmrs_vdd_dig.rs[0].id;
++		req[n++].value = vdd_dig_vlevels[MSM_RPMRS_VDD_DIG_ACTIVE];
++	}
++	if (msm_rpmrs_vdd_dig.rs[1].id < MSM_RPM_ID_LAST) {
++		req[n].id = msm_rpmrs_vdd_dig.rs[1].id;
++		req[n++].value = vdd_dig_vlevels[MSM_RPMRS_VDD_DIG_ACTIVE];
++	}
++	if (n)
++		msm_rpmrs_set(MSM_RPM_CTX_SET_SLEEP, req, n);
++	msm_rpmrs_update_levels();
++	pr_info("q20 diag: buffered %d VDD sleep rails\n", n);
++}
++EXPORT_SYMBOL(msm_rpmrs_buffer_vdd);
++
+ void msm_rpmrs_levels_dump(void)
+ {
+ 	int i;
+diff --git a/arch/arm/mach-msm/rpm_resources.h b/arch/arm/mach-msm/rpm_resources.h
+index 6bd1fa2..38dd22f 100644
+--- a/arch/arm/mach-msm/rpm_resources.h
++++ b/arch/arm/mach-msm/rpm_resources.h
+@@ -143,6 +143,7 @@ int msm_rpmrs_levels_init(struct msm_rpmrs_platform_data *data);
+ void msm_rpmrs_levels_update(void);
+ void msm_rpmrs_levels_dump(void);
+ void msm_rpmrs_pxo_low_power(void);
++void msm_rpmrs_buffer_vdd(void);
+ 
+ #else
+ 
+@@ -224,6 +225,10 @@ static inline void msm_rpmrs_pxo_low_power(void)
+ {
+ }
+ 
++static inline void msm_rpmrs_buffer_vdd(void)
++{
++}
++
+ #endif /* CONFIG_MSM_RPM */
+ 
+ #endif /* __ARCH_ARM_MACH_MSM_RPM_RESOURCES_H */
+-- 
+2.7.4
+
