@@ -285,12 +285,15 @@ questions from the 0194 RAM console:
 Patch 0195 adds one switch, `q20_exact=on`, which removes both remaining
 request/PL310 differences for a test: it skips
 `l2cc_suspend()`/`l2cc_resume()` and omits the PXO word from the RPM sleep
-request.  The test kernel with 195 patches has zImage sha256
-`3b1a207f17dd3181e2fb136380348913cb192afa35e4a39468443e7cce5759ea`; the
+request.  Patch 0196 makes `q20_exact=on` also write the SPM sequence start
+address before setting SPM_CTL enable, matching QNX's
+`spm_set_low_power_mode()` then `spm_enable()` order for both CPU and L2.
+The test kernel with 196 patches has zImage sha256
+`53f53c29be73dba621835c3770d2a355ab7f96d8a0cdb6844f734e81cfd591b1`; the
 configuration `devices/classic/boot/android-rpmtest6.json` adds
 `q20_exact=on` (cmdline length 1001) and builds to
 `/tmp/android-bundle-rpmtest6/boot.bundle.filled` (sha256
-`7019b05ab37e3095b8eb67b5a9af67be700468adc6191eb964d2be41c0a475ca`).
+`9b442204c8389b827d30d645fc2620ee10c41200cf551276b49b3a4e44e34862`).
 
 ## Remaining host-side hypotheses after 0194
 

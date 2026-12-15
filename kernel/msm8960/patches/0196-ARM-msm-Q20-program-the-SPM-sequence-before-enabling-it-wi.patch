@@ -1,0 +1,55 @@
+From 7dd7ce06de00abf5bfe0b03d4e8b826a804a2497 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 05:02:51 +0000
+Subject: [PATCH] ARM: msm: Q20: program the SPM sequence before enabling it
+ with q20_exact
+
+BB10's l2_cache.no_retention and cpu_vdd0.power_collapse_rpmhs call
+spm_set_low_power_mode() to write the sequence start address first and
+only then spm_enable().  Linux's msm_spm_dev_set_low_power_mode() sets
+SPM_CTL enable bit 0 before writing the start address.  Under
+q20_exact=on reverse that order for both CPU and L2 SPMs.
+---
+ arch/arm/mach-msm/spm_devices.c | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/arch/arm/mach-msm/spm_devices.c b/arch/arm/mach-msm/spm_devices.c
+index 23e886b..e2dc5bf 100644
+--- a/arch/arm/mach-msm/spm_devices.c
++++ b/arch/arm/mach-msm/spm_devices.c
+@@ -102,6 +102,10 @@ unsigned int msm_spm_get_vdd(unsigned int cpu)
+ }
+ EXPORT_SYMBOL(msm_spm_get_vdd);
+ 
++#ifdef CONFIG_Q20_SUSPEND
++extern int q20_exact;
++#endif
++
+ static int msm_spm_dev_set_low_power_mode(struct msm_spm_device *dev,
+ 		unsigned int mode, bool notify_rpm)
+ {
+@@ -111,6 +115,21 @@ static int msm_spm_dev_set_low_power_mode(struct msm_spm_device *dev,
+ 
+ 	if (mode == MSM_SPM_MODE_DISABLED) {
+ 		ret = msm_spm_drv_set_spm_enable(&dev->reg_data, false);
++#ifdef CONFIG_Q20_SUSPEND
++	} else if (q20_exact) {
++		/* BB10 programs the sequence start address before enabling. */
++		for (i = 0; i < dev->num_modes; i++) {
++			if ((dev->modes[i].mode == mode) &&
++				(dev->modes[i].notify_rpm == notify_rpm)) {
++				start_addr = dev->modes[i].start_addr;
++				break;
++			}
++		}
++		ret = msm_spm_drv_set_low_power_mode(&dev->reg_data,
++					start_addr);
++		if (!ret)
++			ret = msm_spm_drv_set_spm_enable(&dev->reg_data, true);
++#endif
+ 	} else if (!msm_spm_drv_set_spm_enable(&dev->reg_data, true)) {
+ 		for (i = 0; i < dev->num_modes; i++) {
+ 			if ((dev->modes[i].mode == mode) &&
+-- 
+2.7.4
+
