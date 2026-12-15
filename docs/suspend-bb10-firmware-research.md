@@ -250,19 +250,32 @@ dump stopped at the imported symbols) confirms the low-level pieces:
 The 0194 run stopped returning and was reset by WDT0, so the next questions
 are still testable on the host:
 
-* **CPU1 state:** BB10's Classic has `sleep_num_cores = 2`, and its CPU1 idle
-  path (`cpu_vdd1.power_collapse_rpmhs`) had already collapsed CPU1 (SAW1's
-  PMIC data was updated).  In our test CPU1 is parked in the loader's WFE
-  stub (`q20_smp=off`) and is *not* in an SPM/RPM power-collapse state.  If
-  the RPM does not arm/complete the AP sleep while CPU1 is in that stub, the
-  CPU0 SPM would wait for the RPM handshake until WDT0; the QNX sleep
-  coordinator and the `q20_smp`/`q20_multi_pc` path need to be checked before
-  the next phone test.
-* **MPM/L2 details:** the captured CPU0 mode has no `mpm_lpr`, and Linux's
-  level 5 sets `msm_rpmrs_use_mpm()` false, matching that absence; the live
-  BB10 MPM request page has a wider GPIO wake set, but the RPM APCC lines
-  are in `bypassed_apps_irqs`.  The PL310 disable above is the other visible
-  code difference.
+* **CPU1 state (host check done):** `pwrMgrUtils_sleep()` calls
+  `sleep_perform_lpm()` per core; `sleep_perform_lpm()` indexes the per-core
+  state with `Core_GetCurrCoreID()` and selects that core's own LPR list.
+  QNX has no cross-core wait inside the CPU0 suspend LPR sequence itself.
+  The Classic is configured with `sleep_num_cores = 2`, and BB10's CPU1 idle
+  LPR (`cpu_vdd1.power_collapse_rpmhs`) has already put CPU1 into SPM/RPM
+  power collapse while CPU0 is online (SAW1's PMIC data was updated).  In
+  our test CPU1 is instead parked in the loader's WFE stub (`q20_smp=off`)
+  and has never run its SPM sequence or notified RPM.  The RPM firmware is
+  not available on the host, so whether RPM will grant/arm CPU0's sleep
+  while CPU1 is in that stub cannot be proved host-side; it remains the
+  first runtime difference to eliminate.
+* **MPM (host check done):** QNX calls `mpmint_init()` once from
+  `sleep_init()` at boot, and the captured CPU0 mode contains no `mpm_*`
+  LPR (`mpm_lpr_init` is an empty `bx lr`).  Linux level 5 has
+  `msm_rpmrs_use_mpm()` false and likewise does not rewrite the MPM wakeset
+  at suspend.  The RPM APCC interrupts are in `bypassed_apps_irqs` in
+  `devices-8960.c`, so the RPM timer wake does not use an MPM pin.  The
+  broader live BB10 MPM GPIO mask does not look like the missing timer path.
+* **PL310 (host check done):** QNX's `l2_cache.no_retention` only programs
+  the L2 SPM (`spm_set_low_power_mode(9, 2)`, `spm_enable(2, 1)`) and
+  `swfi_core0` only flushes the D-cache and takes the bare SMC.  Linux
+  additionally calls `l2cc_suspend()`, which runs `__l2x0_flush_all()`,
+  writes zero to `L2X0_CTRL`, and `l2cc_resume()` restores it.  This is a
+  real code difference from BB10; an exact-order test can skip
+  `l2cc_suspend()` on the Q20 suspend path.
 
 ## The last on-device result before this note
 
