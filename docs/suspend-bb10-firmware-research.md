@@ -218,6 +218,35 @@ is a TZ abort or a wake IRQ), which the 0192–0194 diagnostics answer on the
 phone.
 
 
+
+## CPU1 evidence and per-core SAW refresh
+
+The RPM firmware log-format table kept in `libamss_asic_8960.so` includes
+`rpm_bringup_req`, `rpm_shutdown_req`, `rpm_bringup_ack`,
+`rpm_shutdown_ack`, `rpm_master_transition_bypass (master: %s) (Cores Awake:
+%d) (Wakeup Time: %d)` and the RPM sleep/power-collapse messages.  The
+format strings are not the RPM implementation itself, but they show that
+the RPM tracks per-core bring-up/shutdown state and the awake-core count
+when deciding a master transition; a CPU1 left in the loader WFE stub has
+never sent its core-shutdown sequence.  This agrees with the live BB10
+statistics (CPU1 idle collapse count 279, CPU0 mode count 0) and makes
+CPU1 collapse the first remaining difference between Linux and BB10.
+
+For a two-CPU Linux test, patch 0197 makes `q20_spm_update_pmic_data()`
+select SAW0 for CPU0 and SAW1 for CPU1, matching QNX's per-core
+`cpu_vddX.power_collapse_rpmhs`.  The earlier code always updated SAW0,
+which was harmless only while CPU1 stayed parked.  The 197-patch test
+kernel has zImage sha256
+`4c336e8bb1567ae32280eca08f9b86449e32586ed65e8be2a850652494c722de`;
+`devices/classic/boot/android-rpmtest7.json` adds `q20_smp=hotplug` and
+`q20_exact=on` (and drops `q20_bl=on` to stay within the 1004-byte
+command line, length 995).  With `q20_smp=hotplug` CPU1 is a possible CPU
+and can be taken offline during suspend through the Linux hotplug path,
+which runs `msm_pm_power_collapse(false)` with `msm_spm_pc_rpm` on CPU1
+before CPU0 enters its suspend collapse.  It builds to
+`/tmp/android-bundle-rpmtest7/boot.bundle.filled` (sha256
+`cdcc0df629abc3ee3769439183e86fc4252255547fb00274756279d64844d090`).
+
 ## QNX disassembly recheck after the 0194 RAM console
 
 Re-reading the QNX symbols with the symbol table fully parsed (the earlier
