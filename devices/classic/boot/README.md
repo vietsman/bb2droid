@@ -281,23 +281,26 @@ Still pictures at full resolution need more contiguous memory than the default 1
 `cma=64M` on the command line. [`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md),
 "Camera capture", says what the kernel reads and writes.
 
-### CPU clock and screen-off polls (test kernel only)
+### CPU clock, DVFS and screen-off polls (test kernel only)
 
-The words need `CONFIG_Q20_CPUFREQ_MUX` and `CONFIG_Q20_SCREENOFF` (test configuration);
-`make-atags.py` refuses `on` for another kernel. Not run on a phone yet. `development.json` carries
-`q20_cpufreq=on q20_screenoff=on` (and `q20_cam=on`, above): they only prepare at boot; the clock
-switch and the camera power-up happen only when written to their `/proc` files.
+The words need `CONFIG_Q20_DVFS`, `CONFIG_Q20_CPUFREQ_MUX` and `CONFIG_Q20_SCREENOFF` (test
+configuration); `make-atags.py` refuses `on` for another kernel. Not run on a phone yet.
+`development.json` carries `q20_cpufreq=on q20_dvfs=on q20_screenoff=on` (and `q20_cam=on`,
+above); with `q20_dvfs=on` the cpufreq driver scales the cores automatically (interactive is the
+default governor in the test configuration), while the manual clock switch prepares at boot and
+only acts when written to its `/proc` file.
 
 | Switch | What it does |
 |---|---|
-| `q20_cpufreq=off`, `q20_screenoff=off` | The defaults: nothing is read, written or changed |
+| `q20_dvfs=off`, `q20_cpufreq=off`, `q20_screenoff=off` | The defaults: nothing is read, written or changed |
+| `q20_dvfs=on` | Validates the clock/rail handoff state and registers the `q20-krait` cpufreq driver (22 BB10 frequencies 384..1512 MHz, fast PVS core voltages, BB10's L2 plan; SAW2 VCTL core voltage changes, no RPM/VDD_DIG/MEM/HFPLL-rail/SPM/bus write) and the read-only `/proc/q20_dvfs` (root only). The Linux cpufreq governors scale normally; `/proc/q20_dvfs` shows the state. With it on, `q20_cpufreq=` stays off |
 | `q20_cpufreq=on` | Creates `/proc/q20_cpufreq`; the cores stay at 1512 MHz. `echo 384`, `756` or `1512` to that file moves both cores to that clock by their clock multiplexers alone (no voltage change), after checking that the clock sources are as BB10 left them |
 | `q20_screenoff=on` | While the screen is off (backlight 0): the keypad, display refresh, holster, USB watch, temperature and battery polls run less often; the power key is still read every 40 ms and wakes the screen as before. `/proc/q20_screenoff` shows the state |
 | `q20_standby=mmfab` (or `panel`, `on` for both, comma separated) | Needs `q20_screenoff=on` and `CONFIG_Q20_STANDBY`. While the screen is off: `mmfab` sets the multimedia bus request of `q20_mmfab=` to 0 while the GPU sleeps and no camera is held, and restores it before the GPU wakes, before a camera powers up and when the screen comes on; `panel` sends Display Off and, when the screen comes on, one frame and Display On. The development line has `mmfab` only. A part that fails switches itself off; `echo mmfab=off > /proc/q20_standby` does it by hand, `echo panel=on` switches the panel part on for a test. The `gpu` part of the first version is gone (it hung the GPU on the phone): a value that names it is refused |
 
-[`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "Krait clock switch", "Slower
-polls while the screen is blanked" and "Standby while blanked", say what the kernel reads and
-writes.
+[`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "Krait CPU frequency and voltage
+scaling", "Krait clock switch", "Slower polls while the screen is blanked" and "Standby while
+blanked", say what the kernel reads and writes.
 
 ### Modem (test kernel only)
 

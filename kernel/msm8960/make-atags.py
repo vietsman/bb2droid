@@ -438,6 +438,7 @@ SWITCH_OPTIONS = {
     'q20_torch': (('Q20_TORCH',), ('off',)),
     'q20_cam': (('Q20_CAMERA_PROBE',), ('off',)),
     'q20_cpufreq': (('Q20_CPUFREQ_MUX',), ('off',)),
+    'q20_dvfs': (('Q20_DVFS',), ('off',)),
     'q20_screenoff': (('Q20_SCREENOFF',), ('off',)),
     'q20_charge': (('Q20_CHARGE',), ('off',)),
     'q20_standby': (('Q20_STANDBY',), ('off',)),
@@ -1427,6 +1428,11 @@ def cmd_selftest(_args):
     ok(errs_of(b, 'q20_cpufreq=on q20_screenoff=on', kernel_cfg=kc('Q20_CPUFREQ_MUX', 'Q20_SCREENOFF')) == [] and
        errs_of(b, 'q20_cpufreq=off q20_screenoff=off', kernel_cfg=kc()) == [],
        'q20_cpufreq=on and q20_screenoff=on with the options, off without them')
+    e = errs_of(b, 'q20_dvfs=on', kernel_cfg=kc())
+    ok(len(e) == 1 and 'CONFIG_Q20_DVFS' in e[0], 'q20_dvfs=on without CONFIG_Q20_DVFS: %r' % (e,))
+    ok(errs_of(b, 'q20_dvfs=on', kernel_cfg=kc('Q20_DVFS')) == [] and
+       errs_of(b, 'q20_dvfs=off', kernel_cfg=kc()) == [],
+       'q20_dvfs=on with the option, off without it')
     e = errs_of(b, 'q20_batt=on,rt,adc q20_charge=on q20_screenoff=on q20_standby=on', kernel_cfg=kc('Q20_BATT', 'Q20_SCREENOFF'))
     ok(len(e) == 2 and any('CONFIG_Q20_CHARGE' in x for x in e) and any('CONFIG_Q20_STANDBY' in x for x in e),
        'q20_charge=on and q20_standby=on without their options: %r' % (e,))

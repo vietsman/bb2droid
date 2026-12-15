@@ -139,12 +139,13 @@ def kernel(folder, devmem=True, state=None, sha256=None, defconfig='q20_android_
         # the voice front end of the test configuration (q20_audio_voice=on of development.json)
         'CONFIG_SND_SOC_VOICE=y' if devmem else '# CONFIG_SND_SOC_VOICE is not set',
         # the other test aids development.json switches on (q20_idle=, q20_torch=, q20_cam=v4l2, q20_cpufreq=,
-        # q20_screenoff=, q20_charge=, q20_standby=, q20_modem=)
+        # q20_dvfs=, q20_screenoff=, q20_charge=, q20_standby=, q20_modem=)
         'CONFIG_Q20_IDLE=y' if devmem else '# CONFIG_Q20_IDLE is not set',
         'CONFIG_Q20_TORCH=y' if devmem else '# CONFIG_Q20_TORCH is not set',
         'CONFIG_Q20_CAMERA_PROBE=y' if devmem else '# CONFIG_Q20_CAMERA_PROBE is not set',
         'CONFIG_Q20_CAMERA_CAPTURE=y' if devmem else '# CONFIG_Q20_CAMERA_CAPTURE is not set',
         'CONFIG_Q20_CPUFREQ_MUX=y' if devmem else '# CONFIG_Q20_CPUFREQ_MUX is not set',
+        'CONFIG_Q20_DVFS=y' if devmem else '# CONFIG_Q20_DVFS is not set',
         'CONFIG_Q20_SCREENOFF=y' if devmem else '# CONFIG_Q20_SCREENOFF is not set',
         'CONFIG_Q20_CHARGE=y' if devmem else '# CONFIG_Q20_CHARGE is not set',
         'CONFIG_Q20_STANDBY=y' if devmem else '# CONFIG_Q20_STANDBY is not set',

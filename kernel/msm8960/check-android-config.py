@@ -31,7 +31,8 @@ It checks three things.
   C. Are the test aids of q20_android_test_defconfig off: the built-in initramfs (its /init opens a
      root shell on the USB serial port), /dev/mem, the input event log, user.* attributes on tmpfs, the
      codec probe over SLIMbus, WFI after the SPM check (q20_idle=), the torch on GSBI8 (q20_torch=), the
-     camera power and ID probe (q20_cam=), the Krait clock switch (q20_cpufreq=), slower polls while
+     camera power and ID probe (q20_cam=), the Krait CPU DVFS driver (q20_dvfs=), the Krait clock
+     switch (q20_cpufreq=), slower polls while
      blanked (q20_screenoff=); and
      is the kernel log restricted. With --test these items are only listed, as the differences the
      test configuration has on purpose.
@@ -291,6 +292,9 @@ TEST_AIDS = [
     ('Q20_CPUFREQ_MUX', 'n', 'y', 'the Krait clock switch (q20_cpufreq=, board-q20-cpufreq.c, patch 0102): with q20_cpufreq=on, "echo 384|756|1512" '
                                   'to /proc/q20_cpufreq moves every core between PLL8, HFPLL/2 and the HFPLL with its L2CPMR mux fields alone '
                                   '(no voltage, PLL, RPM or SPM write). Not run on a phone yet'),
+    ('Q20_DVFS', 'n', 'y', 'the Krait CPU frequency and voltage scaling driver (q20_dvfs=, board-q20-dvfs.c): with q20_dvfs=on, all 22 BB10 '
+                       'frequencies (384..1512 MHz) with the fast PVS core voltages, BB10\'s L2 plan and SAW2 VCTL core voltage writes; '
+                       'no RPM, VDD_DIG/MEM, HFPLL rail, SPM or bus vote write. Not run on a phone yet'),
     ('Q20_SCREENOFF', 'n', 'y', 'slower polls while the backlight is at 0 (q20_screenoff=, board-q20-screenoff.c, patch 0103): keypad 40 ms with '
                                 'the matrix every 200 ms, no display refresh frame, holster 500 ms, USB watch and TSENS 10 s, gauge 60 s; '
                                 'the watchdog pets unchanged. Not run on a phone yet'),
