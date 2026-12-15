@@ -285,10 +285,10 @@ Still pictures at full resolution need more contiguous memory than the default 1
 
 The words need `CONFIG_Q20_DVFS`, `CONFIG_Q20_CPUFREQ_MUX` and `CONFIG_Q20_SCREENOFF` (test
 configuration); `make-atags.py` refuses `on` for another kernel. Not run on a phone yet.
-`development.json` carries `q20_cpufreq=on q20_dvfs=on q20_screenoff=on` (and `q20_cam=on`,
-above); with `q20_dvfs=on` the cpufreq driver scales the cores automatically (interactive is the
-default governor in the test configuration), while the manual clock switch prepares at boot and
-only acts when written to its `/proc` file.
+`development.json` carries `q20_dvfs=on q20_screenoff=on` (and `q20_cam=pll2`, above); with
+`q20_dvfs=on` the cpufreq driver scales the cores automatically (interactive is the default
+governor in the test configuration), while the manual clock switch is interlocked off and only
+run when asked for instead of the driver.
 
 | Switch | What it does |
 |---|---|
