@@ -278,9 +278,18 @@ questions from the 0194 RAM console:
   level-5 quiet path instead adds PXO=1 (`reg 35`).  Since selector 6 is in
   the invalidation mask, an absent vote leaves PXO in its active state;
   this is a request difference even if the likely voltage effect is small.
-* **PL310:** the earlier finding stands: QNX never calls
-  `l2cc_suspend()`; it leaves `L2X0_CTRL` enabled and uses the L2 SPM mode.
-  Linux flushes all and writes `L2X0_CTRL=0` before the bare SMC.
+* **PL310/L2 flush:** `CONFIG_CACHE_L2X0` is not set in the Q20
+  configuration, so the `l2cc_suspend()`/`l2cc_resume()` branch is compiled
+  out and those calls are inert in the tested kernel; the L2CC-disabling
+  difference is therefore moot for this build.  What the tested kernel does
+  is the `v7_flush_dcache_all()` loop in `msm_pm_collapse()`, driven by
+  CLIDR/CCSIDR and covering all reported cache levels.  QNX's
+  `pwrMgrUtils_cache_flush_and_SWFI_asm` performs its CP15 `c7,c14,2`
+  clean-invalidate loop with the Krait L2 geometry (8 ways x 1024 sets)
+  when the second core enters, so both sides clean/invalidate the L2
+  before the SMC and leave the L2 controller programming unchanged.  The
+  `q20_exact` L2CC condition is harmless but has no effect under the
+  current defconfig.
 
 Patch 0195 adds one switch, `q20_exact=on`, which removes both remaining
 request/PL310 differences for a test: it skips
