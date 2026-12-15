@@ -1,0 +1,276 @@
+From 7081af86a3e4510308571456b054af804d25e38a Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 15:30:33 +0000
+Subject: [PATCH] ARM: msm: Q20: make the tested deep-suspend settings the
+ defaults
+
+The working suspend settings were only reached through a long list of
+command-line switches, which does not fit in the 1004-byte Android
+command line together with the phone drivers.  Make the settings proven
+in G4/G5 (with BB10's exact sleep set and CPU1 RPM hand-off) the
+defaults of the deep-suspend path; they still have no effect unless
+q20_suspend=deep is given, and every old switch still overrides them:
+
+  q20_rpm_mem=24, q20_rpm_levels=7, q20_pc=suspend,
+  q20_wake=mpm, q20_cpupm=on, q20_tzpc=bare, q20_l2first=on,
+  q20_fabsleep=on, q20_rpminv=on, q20_railfix=on,
+  board_q20_suspend.bb10set=1, q20_cpu1rpm=10, q20_waitcpu1=2000.
+
+The CPU1 RPM sleep set and the wait for CPU1's RPM active bit now also
+check q20_suspend_deep, so these defaults cannot affect a boot that
+does not select the deep path.  The switches accept the off/scm
+counterpart as well.
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 62 +++++++++++++++++++++--------------
+ arch/arm/mach-msm/pm-8x60.c           | 34 ++++++++++++-------
+ 2 files changed, 60 insertions(+), 36 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 5b6c084..4955e67 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -57,11 +57,11 @@
+ 
+ /*
+  * The Classic's memory PAM rail is LDO25 (pm_pam_mem_a_ldo25 in
+- * libpmic_npa-classicna.so); the reference board-8960 table uses LDO24.
+- * The command line can select the other one for a test without rebuilding
+- * the kernel: q20_rpm_mem=24|25 (default 25).
++ * libpmic_npa-classicna.so), but BB10's live sleep set votes LDO24 at the
++ * captured value below and does not vote LDO25.  q20_rpm_mem=24|25 selects
++ * the resource; default 24 matches BB10's sleep set.
+  */
+-static int q20_rpm_mem = 25;
++static int q20_rpm_mem = 24;
+ 
+ static int __init q20_rpm_mem_setup(char *p)
+ {
+@@ -78,12 +78,12 @@ static int __init q20_rpm_mem_setup(char *p)
+ early_param("q20_rpm_mem", q20_rpm_mem_setup);
+ 
+ /*
+- * The RPM sleep table has nine levels.  A test can stop at an earlier one
+- * with q20_rpm_levels=<n>: 4 is the first RPM-assisted power collapse with
+- * VDD still on, 9 is the full table (default).  This lets the first test
+- * avoid the deepest VDD_MEM/VDD_DIG corners without a rebuild.
++ * The RPM sleep table has nine levels.  q20_rpm_levels=<n> stops at an
++ * earlier one: 4 is the first RPM-assisted power collapse with VDD still
++ * on, 7 is the PXO-off/MPM level used by the working BB10-matching setup
++ * (default), 9 is the full table.
+  */
+-static int q20_rpm_levels = 9;
++static int q20_rpm_levels = 7;
+ 
+ static int __init q20_rpm_levels_setup(char *p)
+ {
+@@ -129,7 +129,7 @@ early_param("q20_tzstub", q20_tzstub_setup);
+  * the solver reaches the HSFS_OPEN (L2 power-collapse) level.
+  */
+ enum { Q20_PC_BOTH, Q20_PC_IDLE, Q20_PC_SUSPEND, Q20_PC_MANUAL, Q20_PC_CPU1 };
+-static int q20_pc_mode = Q20_PC_BOTH;
++static int q20_pc_mode = Q20_PC_SUSPEND;
+ static int __init q20_pc_setup(char *p)
+ {
+ 	if (p && !strcmp(p, "both"))
+@@ -153,12 +153,15 @@ early_param("q20_pc", q20_pc_setup);
+  * GPIO 104, the PM8922 interrupt line (board-8960-pmic.c), so a short power
+  * key press brings the AP back without any PMIC driver in Linux.  The pin is
+  * level low, which is also the reset value of the MPM polarity/detect bits.
++ * Enabled by default when q20_suspend=deep; q20_wake=off disables it.
+  */
+-static bool q20_wake_mpm;
++static bool q20_wake_mpm = true;
+ static int __init q20_wake_setup(char *p)
+ {
+ 	if (p && !strcmp(p, "mpm"))
+ 		q20_wake_mpm = true;
++	else if (p && !strcmp(p, "off"))
++		q20_wake_mpm = false;
+ 	return 0;
+ }
+ early_param("q20_wake", q20_wake_setup);
+@@ -486,13 +489,15 @@ static bool q20_tzimem;
+  * the RPM sleep set at their minimum (0).  BB10's CPU0 suspend mode includes
+  * afab.afab_min_level; the kernel's sleep set carries only the fabric halt
+  * bit, so the RPM may still consider the fabric busy and never finish the
+- * APPS sleep handshake.
++ * APPS sleep handshake.  On by default; q20_fabsleep=off disables it.
+  */
+-static int q20_fabsleep;
++static int q20_fabsleep = 1;
+ static int __init q20_fabsleep_setup(char *p)
+ {
+-	if (p && !strcmp(p, "on"))
+-		q20_fabsleep = true;
++	if (p && !strcmp(p, "off"))
++		q20_fabsleep = 0;
++	else if (p && !strcmp(p, "on"))
++		q20_fabsleep = 1;
+ 	return 0;
+ }
+ early_param("q20_fabsleep", q20_fabsleep_setup);
+@@ -504,10 +509,11 @@ module_param_named(fabsleep, q20_fabsleep, int, 0644);
+  * The live request had S1 0x0092b128/0x069323e8, SMPS3
+  * 0x0088339c/0x04800401, LDO24 0x008b71b0/0x00000401, Apps Fabric Clock
+  * 0x6978, System Fabric Clock 0x1eb86, Daytona Fabric Clock 0xfa00 and
+- * nonzero Apps/System Fabric Arbitration words.  Runtime-writable so one
+- * Android boot can compare this set with the older one.
++ * nonzero Apps/System Fabric Arbitration words.  On by default: the older
++ * set woke after about 4.8 s instead of the requested time.  Runtime-writable
++ * as board_q20_suspend.bb10set=0 for a comparison.
+  */
+-static int q20_bb10_set;
++static int q20_bb10_set = 1;
+ module_param_named(bb10set, q20_bb10_set, int, 0644);
+ 
+ /*
+@@ -553,13 +559,16 @@ static const u32 q20_bb10_sys_arb[29] = {
+  * context (all selects except APPS_FABRIC_CLK, SYSTEM_FABRIC_CLK and
+  * EBI1_CLK, which its sleep batch always votes).  The RPM firmware keeps its
+  * sleep set across the BB10 handoff, so without this the Q20 keeps old BB10
+- * sleep votes for every resource Linux does not vote itself.
++ * sleep votes for every resource Linux does not vote itself.  On by default;
++ * q20_rpminv=off disables it.
+  */
+-static int q20_rpminv;
++static int q20_rpminv = 1;
+ static int __init q20_rpminv_setup(char *p)
+ {
+-	if (p && !strcmp(p, "on"))
+-		q20_rpminv = true;
++	if (p && !strcmp(p, "off"))
++		q20_rpminv = 0;
++	else if (p && !strcmp(p, "on"))
++		q20_rpminv = 1;
+ 	return 0;
+ }
+ early_param("q20_rpminv", q20_rpminv_setup);
+@@ -570,12 +579,15 @@ module_param_named(rpminv, q20_rpminv, int, 0644);
+  * rpm-regulator-8960.c uses instead of putting the voltage in both words.
+  * BB10's S3 vote is 0x008e7ef0/0x04800401 at 950 mV (uV | pull-down, then
+  * ip=1, ia=1, pm=1, freq=4) and its LDO vote is 0x008b71b0/0x00000401 at
+- * 750 mV (uV | pull-down, then ip=1, ia=1).
++ * 750 mV (uV | pull-down, then ip=1, ia=1).  On by default; q20_railfix=off
++ * disables the format fix.
+  */
+-int q20_rail_fix;
++int q20_rail_fix = 1;
+ static int __init q20_railfix_setup(char *p)
+ {
+-	if (p && !strcmp(p, "on"))
++	if (p && !strcmp(p, "off"))
++		q20_rail_fix = 0;
++	else if (p && !strcmp(p, "on"))
+ 		q20_rail_fix = 1;
+ 	return 0;
+ }
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index 48d8141..4b0e2b7 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -57,6 +57,7 @@
+ #include "pm-boot.h"
+ #include <mach/event_timer.h>
+ #include <mach/q20_breadcrumb.h>
++#include <mach/q20_suspend.h>
+ #include <linux/cpu_pm.h>
+ 
+ /******************************************************************************
+@@ -500,11 +501,12 @@ static bool q20_multi_pc;
+  * rpm.handshake + rpm_batch.send_handshake before cpu_vdd1/swfi_core1);
+  * the Linux hotplug path currently enters the SPM without ever giving the
+  * RPM a sleep set.  The CPU0 suspend request replaces this set later.
++ * Default 10 s; q20_cpu1rpm=0 disables it.
+  */
+-static int q20_cpu1_rpm_s;
++static int q20_cpu1_rpm_s = 10;
+ static int __init q20_cpu1rpm_setup(char *p)
+ {
+-	if (!p || kstrtoint(p, 0, &q20_cpu1_rpm_s) || q20_cpu1_rpm_s < 1)
++	if (!p || kstrtoint(p, 0, &q20_cpu1_rpm_s) || q20_cpu1_rpm_s < 0)
+ 		return -EINVAL;
+ 	return 0;
+ }
+@@ -519,8 +521,9 @@ static void q20_rpm_master_log(const char *tag);
+  * has CPU1's bit before CPU0 sends its own sleep set and enters TrustZone.
+  * If it does not clear in time, log it and do not collapse CPU0, so the run
+  * comes back and the RAM console can be read instead of hanging.
++ * Default 2000 ms; q20_waitcpu1=0 disables the wait.
+  */
+-static int q20_wait_cpu1_ms;
++static int q20_wait_cpu1_ms = 2000;
+ static bool q20_cpu1_awake;
+ static int __init q20_waitcpu1_setup(char *p)
+ {
+@@ -561,11 +564,14 @@ module_param_named(spmfirst, q20_spm_first, int, 0644);
+  * q20_l2first=on: program only the L2 SPM before the RPM sleep set.  Unlike
+  * q20_spmfirst it leaves CPU0's SPM for msm_pm_power_collapse(), after the
+  * RPM send and the PMIC-data update, which is the order of BB10's mode.
++ * On by default; q20_l2first=off uses the stock ordering.
+  */
+-int q20_l2_first;
++int q20_l2_first = 1;
+ static int __init q20_l2first_setup(char *p)
+ {
+-	if (p && !strcmp(p, "on"))
++	if (p && !strcmp(p, "off"))
++		q20_l2_first = 0;
++	else if (p && !strcmp(p, "on"))
+ 		q20_l2_first = 1;
+ 	return 0;
+ }
+@@ -595,11 +601,14 @@ module_param_named(mpmfirst, q20_mpm_first, int, 0644);
+  * suspend path as the idle path does.  The idle no-RPM collapse stays asleep
+  * until an MPM wake, while the suspend path returned in 0 s with no MPM IRQ
+  * pending; the missing CPU PM save/restore is the difference.
++ * On by default; q20_cpupm=off disables the suspend-path notifiers.
+  */
+-static bool q20_suspend_cpupm;
++static bool q20_suspend_cpupm = true;
+ static int __init q20_cpupm_setup(char *p)
+ {
+-	if (p && !strcmp(p, "on"))
++	if (p && !strcmp(p, "off"))
++		q20_suspend_cpupm = false;
++	else if (p && !strcmp(p, "on"))
+ 		q20_suspend_cpupm = true;
+ 	return 0;
+ }
+@@ -639,11 +648,14 @@ early_param("q20_exact", q20_exact_setup);
+ /*
+  * q20_tzpc=bare: use BB10's bare SMC form for SCM_CMD_TERMINATE_PC instead
+  * of scm_call_atomic1()'s class-2, one-argument form (idle-v7.S).
++ * Bare is the default; q20_tzpc=scm selects the argument form.
+  */
+-int q20_tzpc_bare;
++int q20_tzpc_bare = 1;
+ static int __init q20_tzpc_setup(char *p)
+ {
+-	if (p && !strcmp(p, "bare"))
++	if (p && !strcmp(p, "scm"))
++		q20_tzpc_bare = 0;
++	else if (p && !strcmp(p, "bare"))
+ 		q20_tzpc_bare = 1;
+ 	return 0;
+ }
+@@ -1217,7 +1229,7 @@ void msm_pm_cpu_enter_lowpower(unsigned int cpu)
+ 		pr_notice("CPU%u: %s: shutting down cpu\n", cpu, __func__);
+ 
+ #ifdef CONFIG_Q20_SUSPEND
+-	if (q20_cpu1_rpm_s && cpu == 1 &&
++	if (q20_suspend_deep && q20_cpu1_rpm_s && cpu == 1 &&
+ 			allow[MSM_PM_SLEEP_MODE_POWER_COLLAPSE]) {
+ 		struct msm_pm_time_params tp;
+ 		void *limits = NULL;
+@@ -1376,7 +1388,7 @@ static int msm_pm_enter(suspend_state_t state)
+ 
+ #ifdef CONFIG_Q20_SUSPEND
+ 	q20_rpm_master_log("suspend-entry");
+-	if (q20_wait_cpu1_ms > 0) {
++	if (q20_suspend_deep && q20_wait_cpu1_ms > 0) {
+ 		void __iomem *m = ioremap_nocache(0x10BB00, 0x10);
+ 		u32 active;
+ 		int waited = 0;
+-- 
+2.7.4
+

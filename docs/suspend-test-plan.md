@@ -8,6 +8,55 @@ Each Android boot is a **group**.  A group contains every non-conflicting
 measurement or experiment that boot can support, but only **one** CPU0
 TrustZone collapse, because a failed collapse costs a full reset.
 
+## Current status (2026-12-15, host work complete up to the next phone test)
+
+- **Timer suspend works on the phone** with CPU1 hotplug through TrustZone and CPU1's
+  warm release: G4/G5 reached the requested wall time (measured with the 32.768 kHz
+  MPM counter at 0x00200024), using `q20_smp=hotplug q20_rpm_levels=7 q20_rpm_mem=24
+  q20_wake=mpm q20_tzpc=bare q20_l2first=on q20_fabsleep=on q20_rpminv=on q20_railfix=on
+  q20_cpupm=on q20_pc=suspend q20_cpu1rpm=10 q20_waitcpu1=2000
+  board_q20_suspend.bb10set=1` (and `q20_tft=off q20_wdt=off q20_charge=off`).
+- **Power-key wake did not work in G20/G21**: a pre-latched low GPIO 104 woke a
+  10 s suspend only at the timer, and a fresh Power press during a 20 s suspend
+  also left the timer to wake the AP; MPM pending stayed 0.  G18/G21 confirmed
+  the PMIC line does latch low on a key press.
+- **Root cause from BB10 firmware**: BB10 arms MPM pin 5 during PMIC/GPIO setup
+  (`mpmint_config_gpio_wakeup(104,0,0)`), never writes CLEAR while arming, never
+  clears the ENABLE mask after wake, and never writes MPM/APCS in the suspend
+  handshake.  Linux wrote CLEAR=0xffffffff while arming, sent the MPM request only
+  after the RPM sleep set, and cleared ENABLE after every wake.  Patch 0208 makes
+  Linux follow BB10's lifecycle (send MPM before the RPM sleep set, keep ENABLE
+  set, clear pending only on resume, arm once in Q20 late init).
+- **Host gaps fixed after patch 0208** (patches 0209-0212):
+  `CONFIG_Q20_SUSPEND` now actually builds in `q20_android_defconfig` as well as
+  the test config (its Kconfig dependency still required the test initramfs, so
+  the release kernel silently dropped the code); Q20 late init runs at
+  `late_initcall_sync` after the input driver synchronously clears all latched
+  PMIC interrupts and arms the power-key IRQ, arms MPM once and clears pending
+  without touching ENABLE; the power-key PMIC latch status (0x1C1 block 6 bit 3)
+  is read before clearing so a press released during resume still reports
+  `KEY_POWER` once; the tested deep settings became kernel defaults, making the
+  clean 860-byte eMMC boot config fit; the minimal `q20_defconfig` build was
+  fixed (unused label without CONFIG_Q20_SUSPEND).
+- **Android side verified on the host**: the installed `dev` release6 image has
+  `androidboot.q20.suspend=allow` support (no `q20_android_no_suspend` wakelock),
+  the AOSP `SystemSuspend` service with autosuspend coupled to display off, the
+  lights HAL and `/sys/class/leds/lcd-backlight` permissions, and the power-key
+  `sleep` key layout.  `android-rpmtest22.json` now adds `q20_bl=on` so the
+  screen-off cue is real.
+- **Host build/check state**: patches 0209-0212 are in the series; test
+  `q20_android_test_defconfig` zImage sha256 `324738aab2462cf7...` (4,429,256 B),
+  release `q20_android_defconfig` zImage sha256 `38076aa67f31236e...`
+  (3,400,576 B), minimal `q20_defconfig` zImage sha256 `d25315fe247f7fc1...`
+  (2,800,056 B); `check-image.py` passes for all three profiles (`--android
+  --test`, `--android`, minimal), `check-android-config.py` passes both Android
+  profiles, `make-atags.py selftest` and the loader bundle test pass (17/17).
+- **Remaining runtime work (needs the phone)**: G23 key wake and normal Android
+  screen-off autosuspend, multiple cycles, CPU1 online after each; then long
+  suspend/watchdog behavior (PMIC TFT off; TZ watchdog ~600 s), USB MPM pin 25
+  when `vbus=0`, releasing a candidate bundle, pushing to `fork/suspend`, and the
+  `ntfy.sh/vought` notification only after a confirmed uptime gap and normal wake.
+
 ## What test 10 established
 
 Test 10 (`android-rpmtest10.json`) changed the bare `SCM_CMD_TERMINATE_PC`
@@ -51,8 +100,13 @@ CPU1 collapse.  It is the RPM timer/wake source.
 | **G4** | done | PXO-off + MPM RPM level (`q20_rpm_levels=7`, no `q20_exact`) | one CPU0 collapse per attempt | First 10 s request resumed through CPU0 TZ; CPU1 warm boot failed until patch 0204.  `/proc/uptime` is not a reliable suspend timer. |
 | **G5** | done | CPU1 TrustZone warm-boot release (patch 0204) | one CPU0 collapse per attempt, CPU1 resume after each | CPU1 online after all resumes; MPM wall time ~10 s for every `bb10set=1`, ~4.8 s for `bb10set=0`. |
 | **G6** | done | Power-key wake with 30 s fallback timer | one CPU0 collapse | No `q20_wake=mpm` on that boot: no key wake, timer woke after 30.178 s. |
-| **G7** | in flight | `q20_wake=mpm` + `bb10set=1` at boot + Android autosuspend | Android screen-off suspend, power-key wake, 30 s fallback | normal screen-off suspend, MPM key wake, CPU1 resume |
-| **B0** | approved, pending phone on BB10 | BB10 reference suspend | user presses power key once, waits 15 s, presses again | before/after RPM ulog, master stats, TZ page, SAW0/SAW1, Sleep_Statistics |
+| **G7-G17** | done | MPM pin 5 arming, PMIC latch/permission, Android screen-off and wake iterations | one CPU0 collapse per attempt | Timer wakes at requested MPM wall time with `bb10set=1`; key press/PMIC line latch observed; no key wake yet. |
+| **G18** | done | GPIO 104 latch and PMIC PWRKEY press | short input test | GPIO 104 latches low on a fresh Power press, then returns high after the PMIC status read; permission byte 0x1A6 was already 0xff. |
+| **G20** | done | Pre-latch GPIO 104 low, then 10 s suspend | one CPU0 collapse | Slept 10.85 s by MPM counter, pending 0; GPIO 104 stayed low until the script restored it; no early wake from the latched line. |
+| **G21** | done | Fresh Power press during 20 s suspend (rpmtest19), GPIO 104 pre-latched low | one CPU0 collapse | 20.2 s MPM delta, pending 0; the fresh press did not wake the AP, timer did. |
+| **G22** | done | Patch 0207 baseline with `mpm.q20_mask=32 q20_clear=-1 mpmfirst=0`, 5 s timer | one CPU0 collapse | Completed after ~5.3 s MPM delta, pending 0; baseline for patch 0208. |
+| **G23** | pending phone | Patch 0208-0212 + `android-rpmtest22.json` (`q20_bl=on`) | one CPU0 collapse, then normal Android screen-off cycles | MPM request words/pending, key-wake with fresh press, normal screen-off autosuspend, key event delivery, CPU1 online, repeated cycles |
+| **B0** | done (live BB10 capture) | BB10 reference suspend | captured by unplug/replug and power press | Live sleep set, PXO/MPM mode, RPM shutdown/33 ms timer, TZ record |
 
 G2 and G3 are conditional; they should not become separate boots unless
 G1's data requires them.  If B0 shows BB10's timer words and master
@@ -211,7 +265,40 @@ collapse, then presses Power briefly to verify the MPM pin wake.  A 30 s
 timer is armed as a fallback in case the power-key wake path still needs
 work.
 
-## B0 procedure (physical input)
+## G23 design (next on-device test)
+
+Use the test kernel built from patches 0001-0212 and
+`devices/classic/boot/android-rpmtest22.json` (eMMC ramdisk + filled map);
+`/private/tmp/android-bundle-rpmtest22/boot.bundle.filled` is built on the host
+when the phone is available again.  Keep the screen on until Android settles,
+then check:
+
+1. `/sys/class/leds/lcd-backlight/brightness` exists and the log has the `q20: bl:`
+   line; `vendor.q20.suspend=allow` (no `q20_android_no_suspend` in
+   `/sys/power/wake_lock`); `/proc/q20_smp` has CPU1 online.
+2. `q20: suspend: MPM wake request armed and pending cleared before the RPM sleep
+   handshake` appears, and `q20: diag before-sc` shows the MPM enable words with
+   pin 5; `mpm.debug_mask=7` logs the pending words at exit.
+3. First cycle: arm the 30 s fallback with
+   `echo 30 > /sys/module/pm_8x60/parameters/sleep_time_override`, turn the screen
+   off with a short Power press (backlight goes off, Android enters `mem`), wait
+   for the suspend logs, then press Power once briefly.  The AP must wake before
+   30 s, with MPM pending bit 5 set at exit and a `pmic8xxx_pwrkey` KEY_POWER
+   event (the latch bit 3 read at 0x1C1 also catches a press released before the
+   poll).  CPU1 must return online.
+4. Repeat two normal Android screen-off cycles without a sleep-time override
+   (keep each shorter than the ~600 s TZ watchdog deadline): Power turns the
+   screen off -> kernel enters suspend -> fresh Power press wakes it and turns
+   the screen on -> `dumpsys power` shows Awake, CPU1 online, MPM pending bit 5.
+5. If key wake fails, read the `before-sc`/`after-sc` MPM enable/detect/polarity/
+   pending words and the PMIC block 6 status/IT latch from the RAM console before
+   changing anything; do not guess the next mask.
+
+## B0 procedure (physical input) — historical
+
+The B0 information was obtained from the live BB10 suspend capture recorded in
+`docs/suspend-bb10-firmware-research.md` (unplug/replug and Power wake); the
+steps below remain the procedure for repeating it.
 
 Only after the phone is back on BB10:
 

@@ -1,0 +1,52 @@
+From e80e2d945498602f0110ebc4169ec59a64fb2b61 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 15:35:27 +0000
+Subject: [PATCH] ARM: msm: Q20: update the deep-suspend file comment for
+ release
+
+Both Android configurations now build board-q20-suspend.c and its
+defaults match BB10 sleep set; update the stale test-only header.
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 21 ++++++++++++---------
+ 1 file changed, 12 insertions(+), 9 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 4955e67..bf8361b 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -2,20 +2,23 @@
+ /* Copyright The bb2droid Authors */
+ /*
+  * BlackBerry Classic (Q20): deep system suspend through the RPM, the SPMs,
+- * the MPM and TrustZone (CONFIG_Q20_SUSPEND, test configuration only).
++ * the MPM and TrustZone (CONFIG_Q20_SUSPEND, built in both Android
++ * configurations).
+  *
+  * BB10 does not stop at a WFI.  Its power manager (devpm-msm8960.so + the
+  * Qualcomm QNP library powermgr_asic_8960.so) puts the AP into RPM-assisted
+  * power collapse: the SPM sequences of this file, the RPM sleep set with
+- * VDD_DIG on SMPS3 and VDD_MEM on LDO25, the MPM wakeup map and a TrustZone
+- * warm-boot address.  The board data below is the Qualcomm 8960 reference
+- * (board-8960.c); the SPM byte sequences are the ones found in BB10's
+- * powermgr_asic_8960.so, and the RPM rails are the ones its
+- * libpmic_npa-classicna.so defines for this phone.
++ * VDD_DIG on SMPS3 and VDD_MEM on LDO24 in the captured sleep set, the MPM
++ * wakeup map and a TrustZone warm-boot address.  The board data below is the
++ * Qualcomm 8960 reference (board-8960.c); the SPM byte sequences are the ones
++ * found in BB10's powermgr_asic_8960.so, and the RPM rails are the ones its
++ * libpmic_npa-classicna.so defines for this phone (q20_rpm_mem=24|25 still
++ * selects the resource).
+  *
+- * Everything here is off unless the command line says q20_suspend=deep.
+- * q20_suspend=survey only reads: the RPM firmware version, the MPM
+- * registers and the SCM version and calls.  No write happens before the
++ * Everything here is off unless the command line says q20_suspend=deep
++ * (the default is q20_suspend=never, which holds a wakelock and refuses
++ * suspend).  q20_suspend=survey only reads: the RPM firmware version, the
++ * MPM registers and the SCM version and calls.  No write happens before the
+  * RPM firmware version has matched the driver, and suspend stays refused
+  * (board-q20-awake.c) until every step below has succeeded.
+  *
+-- 
+2.7.4
+

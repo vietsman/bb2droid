@@ -1,0 +1,237 @@
+From d51eb49623becc40bfe89e83b5185d6fd5086da2 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 15:27:08 +0000
+Subject: [PATCH] ARM: msm: Q20: finish MPM/key-wake setup and build suspend in
+ release
+
+Three fixes for the next on-device suspend test, all host-checkable:
+
+- Q20_SUSPEND still depended only on the test initramfs, so the
+  q20_android_defconfig line added earlier was dropped by oldconfig and
+  the release kernel did not build board-q20-suspend.c at all.  Allow it
+  with either Android initramfs, keeping it hidden from q20_defconfig.
+- Run the Q20 suspend level setup at late_initcall_sync, after the input
+  driver has synchronously cleared the latched PMIC interrupts and armed
+  the power-key IRQ.  Arm MPM pin 5 there and clear pending status once
+  without touching ENABLE, so stale PMIC or MPM state cannot end the first
+  suspend early.  Export msm_mpm_clear() for that one-time clear; it still
+  clears only status and leaves the wake mask armed.
+- Read the PMIC latch status (0x1C1) for the power-key block before
+  clearing it.  A short press that wakes the AP and is released before the
+  polled keyboard driver runs still reports KEY_POWER once, so Android
+  wakes the screen instead of dropping the wake press.
+---
+ arch/arm/mach-msm/Kconfig             | 12 +++++++-----
+ arch/arm/mach-msm/board-q20-input.c   | 37 ++++++++++++++++++++++++++---------
+ arch/arm/mach-msm/board-q20-suspend.c | 18 ++++++++++-------
+ arch/arm/mach-msm/include/mach/mpm.h  |  9 +++++++++
+ arch/arm/mach-msm/mpm.c               |  4 +++-
+ 5 files changed, 58 insertions(+), 22 deletions(-)
+
+diff --git a/arch/arm/mach-msm/Kconfig b/arch/arm/mach-msm/Kconfig
+index eef3d6e..3bac583 100644
+--- a/arch/arm/mach-msm/Kconfig
++++ b/arch/arm/mach-msm/Kconfig
+@@ -1324,8 +1324,8 @@ config Q20_SMP
+ 	  Hidden while the q20_defconfig initramfs is built in, like Q20_USB.
+ 
+ config Q20_SUSPEND
+-	bool "Q20: deep suspend through the RPM, SPMs, MPM and TrustZone (test aid)"
+-	depends on INITRAMFS_SOURCE="/src/q20-initramfs-test/initramfs.list"
++	bool "Q20: deep suspend through the RPM, SPMs, MPM and TrustZone"
++	depends on INITRAMFS_SOURCE="" || INITRAMFS_SOURCE="/src/q20-initramfs-test/initramfs.list"
+ 	depends on MACH_BB_CLASSIC && ARCH_MSM8960 && Q20_STAY_AWAKE
+ 	depends on MSM_PM8X60 && MSM_RPM && MSM_MPM && MSM_SPM_V2 && MSM_SCM
+ 	help
+@@ -1336,7 +1336,9 @@ config Q20_SUSPEND
+ 	  then takes over the RPM driver, the RPM resource sleep levels, both
+ 	  SPMs and the L2 SPM, the MPM interrupt and the TrustZone warm-boot
+ 	  address, and enables CPU0's power-collapse system-suspend mode.
+-	  Suspend stays refused (board-q20-awake.c) until every step succeeded.
++	  Suspend stays refused (board-q20-awake.c) until every step succeeded;
++	  without q20_suspend=deep the board keeps its default never-suspend
++	  policy.  Built in both Android configurations.
+ 
+ 	  The SPM sequences are the Qualcomm 8960 reference ones, which are
+ 	  also the sequences found in BB10's powermgr_asic_8960.so; the RPM
+@@ -1346,8 +1348,8 @@ config Q20_SUSPEND
+ 	  q20_rpm_levels=1..9 stops at an earlier RPM sleep level (default 9;
+ 	  4 is the first RPM-assisted power collapse with VDD still on).
+ 	  The PMIC TFT watchdog and the TrustZone secure watchdog are not
+-	  handled here: a test must stay below their deadlines.  Visible only
+-	  with the test initramfs built in.
++	  handled here: a test must stay below their deadlines.  Hidden while
++	  the q20_defconfig initramfs is built in, like Q20_USB.
+ 
+ config Q20_GPU
+ 	bool "Q20: Adreno 225 bring-up after the handoff"
+diff --git a/arch/arm/mach-msm/board-q20-input.c b/arch/arm/mach-msm/board-q20-input.c
+index d3b817e..113150d 100644
+--- a/arch/arm/mach-msm/board-q20-input.c
++++ b/arch/arm/mach-msm/board-q20-input.c
+@@ -363,6 +363,7 @@ static int q20_in_attn_irq(const char *who, int gpio, int slot)
+ #define Q20_KEYP_TEST		0x14A
+ #define Q20_KEYP_RECENT		0x14B
+ #define Q20_PM_IRQ_BLK_SEL	0x1C0
++#define Q20_PM_IRQ_IT_STATUS	0x1C1
+ #define Q20_PM_IRQ_CFG		0x1C2
+ #define Q20_PM_IRQ_RT_STATUS	0x1C3
+ /*
+@@ -957,22 +958,34 @@ DEFINE_SPINLOCK(q20_pmic_irq_blk_lock);
+ static int q20_kbd_rt_status(u8 block, u8 *val)
+ {
+ 	unsigned long flags;
++	u8 latched = 0;
+ 	int rc;
+ 
+ 	spin_lock_irqsave(&q20_pmic_irq_blk_lock, flags);
+ 	rc = q20_kbd_wr(Q20_PM_IRQ_BLK_SEL, block);
+ 	if (!rc)
+ 		rc = q20_kbd_rd(Q20_PM_IRQ_RT_STATUS, val, 1);
+-	if (!rc && block == Q20_PM_IRQ_PWRKEY_BLOCK)
++	if (!rc && block == Q20_PM_IRQ_PWRKEY_BLOCK) {
+ 		/*
+-		 * No PMIC IRQ driver probes on this board, so nothing else
+-		 * enables the PMIC's power-key interrupt or clears its
+-		 * latch.  Without that bit the PMIC interrupt line (GPIO
+-		 * 104, MPM pin 5) never goes low and cannot wake the AP
+-		 * from deep suspend.  Arm the press edge and clear the
+-		 * latch on every read of block 6 while Linux is awake.
++		 * The latch register keeps a press that ended before this
++		 * poll, as can happen when the power key wakes the AP and is
++		 * released while the system resumes.  Report that press once
++		 * (the RT bit may already be 0), then clear the latch.
+ 		 */
+-		rc = q20_kbd_wr(Q20_PM_IRQ_CFG, Q20_PM_IRQ_PWRKEY_CFG);
++		rc = q20_kbd_rd(Q20_PM_IRQ_IT_STATUS, &latched, 1);
++		if (!rc) {
++			if (latched & BIT(Q20_PM_IRQ_PWRKEY_BIT))
++				*val |= BIT(Q20_PM_IRQ_PWRKEY_BIT);
++			/*
++			 * No PMIC IRQ driver probes on this board, so nothing
++			 * else arms the power-key interrupt or clears its
++			 * latch.  Arm the press edge and clear the latch on
++			 * every read of block 6 while Linux is awake.
++			 */
++			rc = q20_kbd_wr(Q20_PM_IRQ_CFG,
++					Q20_PM_IRQ_PWRKEY_CFG);
++		}
++	}
+ 	spin_unlock_irqrestore(&q20_pmic_irq_blk_lock, flags);
+ 	return rc;
+ }
+@@ -1125,7 +1138,6 @@ static void q20_kbd_sides_as_found(void)
+ 	u8 all[Q20_PM_IRQ_BLOCKS];
+ 	int i;
+ 
+-	q20_kbd_pmic_irq_init();
+ 	memset(all, 0, sizeof(all));
+ 	for (i = 0; i < Q20_PM_IRQ_BLOCKS; i++) {
+ 		q20_kbd_blk_log[i] = 8;
+@@ -1436,6 +1448,13 @@ static void __init q20_kbd_init(void)
+ 		pr_err("q20: kbd: BB10 left the keypad scanner disabled and this driver does not enable it: keyboard not started\n");
+ 		goto fail;
+ 	}
++	/*
++	 * Do this synchronously here, not in the first poll: the PMIC
++	 * latches are clear before the suspend late init arms MPM pin 5,
++	 * and the power-key interrupt is ready as soon as the keyboard is.
++	 */
++	if (q20_kbd_mode == Q20_KBD_FULL)
++		q20_kbd_pmic_irq_init();
+ 
+ 	rc = platform_device_register(&q20_kbd_device);
+ 	if (rc) {
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 9a9f7c5..5b6c084 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -1119,9 +1119,11 @@ static void __init q20_suspend_deep_init(void)
+ 
+ /*
+  * The RPM levels become available in the reference code through the CPU1
+- * hotplug callback.  The Q20 test parks CPU1 (q20_smp=off), so that callback
+- * never runs; update them after all initcalls, before the initramfs can write
+- * mem.
++ * hotplug callback.  They must also be ready before the initramfs or Android
++ * can write mem, so update them after every late initcall.  late_initcall_sync
++ * also puts this after board-q20-input's late initcall, which clears the
++ * latched PMIC interrupts and arms the power-key IRQ, matching BB10's
++ * PMIC/GPIO setup before MPM is armed.
+  */
+ static int __init q20_suspend_levels_init(void)
+ {
+@@ -1137,15 +1139,17 @@ static int __init q20_suspend_levels_init(void)
+ 		 * BB10 arms its MPM pin(s) during GPIO/PMIC initialization,
+ 		 * long before the RPM sleep handshake, and leaves the enable
+ 		 * mask set after wake.  Do the first write and APCS notify
+-		 * here while RPM is fully awake.
++		 * here while RPM is fully awake, then clear pending status once
++		 * without touching ENABLE, as BB10's HAL_mpmint_All_Clear does.
+ 		 */
+ 		msm_mpm_enter_sleep(0, false);
+-		pr_info("q20: suspend: MPM wake request armed before the RPM sleep handshake\n");
++		msm_mpm_clear();
++		pr_info("q20: suspend: MPM wake request armed and pending cleared before the RPM sleep handshake\n");
+ 	}
+-	pr_info("q20: suspend: RPM levels updated for the parked CPU1\n");
++	pr_info("q20: suspend: RPM levels updated before system suspend can start\n");
+ 	return 0;
+ }
+-late_initcall(q20_suspend_levels_init);
++late_initcall_sync(q20_suspend_levels_init);
+ 
+ void __init q20_suspend_init(void)
+ {
+diff --git a/arch/arm/mach-msm/include/mach/mpm.h b/arch/arm/mach-msm/include/mach/mpm.h
+index b92c039..934b2b6 100644
+--- a/arch/arm/mach-msm/include/mach/mpm.h
++++ b/arch/arm/mach-msm/include/mach/mpm.h
+@@ -128,6 +128,14 @@ void msm_mpm_enter_sleep(uint32_t sclk_count, bool from_idle);
+  */
+ void msm_mpm_exit_sleep(bool from_idle);
+ /**
++ * msm_mpm_clear() - clear pending MPM status bits
++ *
++ * Writes the MPM CLEAR register and notifies the RPM without changing the
++ * ENABLE mask.  Used by msm_mpm_exit_sleep() after wake and once after the
++ * Q20 late init arms the wake request, before the first suspend.
++ */
++void msm_mpm_clear(void);
++/**
+  * of_mpm_init() - Device tree initialization function
+  *
+  * @node: MPM device tree node.
+@@ -161,6 +169,7 @@ static inline bool msm_mpm_gpio_irqs_detectable(bool from_idle)
+ { return false; }
+ static inline void msm_mpm_enter_sleep(uint32_t sclk_count, bool from_idle) {}
+ static inline void msm_mpm_exit_sleep(bool from_idle) {}
++static inline void msm_mpm_clear(void) {}
+ static inline void __init of_mpm_init(struct device_node *node) {}
+ #endif
+ #endif /* __ARCH_ARM_MACH_MSM_MPM_H */
+diff --git a/arch/arm/mach-msm/mpm.c b/arch/arm/mach-msm/mpm.c
+index 5cec51e..34af607 100644
+--- a/arch/arm/mach-msm/mpm.c
++++ b/arch/arm/mach-msm/mpm.c
+@@ -212,7 +212,7 @@ static struct kernel_param_ops q20_mpm_send_ops = {
+ static int q20_mpm_send;
+ module_param_cb(q20_send, &q20_mpm_send_ops, &q20_mpm_send, 0644);
+ 
+-static void msm_mpm_clear(void)
++void msm_mpm_clear(void)
+ {
+ 	int i;
+ 
+@@ -220,6 +220,8 @@ static void msm_mpm_clear(void)
+ 	 * BB10's HAL_mpmint_All_Clear() only clears pending status after a
+ 	 * wake; it does not clear the enable mask.  Keep the wake mask armed
+ 	 * across resumes so RPM sees the same enabled pins at every sleep.
++	 * The Q20 late init also calls this once after arming the wake
++	 * request, so no stale pending bit survives into the first suspend.
+ 	 */
+ 	for (i = 0; i < MSM_MPM_REG_WIDTH; i++)
+ 		msm_mpm_write(MSM_MPM_REQUEST_REG_CLEAR, i, 0xffffffff);
+-- 
+2.7.4
+

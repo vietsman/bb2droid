@@ -136,95 +136,67 @@ power collapse modes are marked unsupported in the sleep-mode table at every boo
 GPIO (default 104) every 20 ms for 10 s. While WFI is on, each other CPU gets an IPI every 10 s; a
 CPU that misses a round is logged and WFI goes off again.
 
-### Deep suspend (test configuration, not run on a phone yet)
+### Deep suspend (both Android configurations; latest key-wake test not run on a phone yet)
 
-`CONFIG_Q20_SUSPEND` (`arch/arm/mach-msm/board-q20-suspend.c`, patches 0146-0175) is the first step
-towards the suspend path BB10 uses. BB10 does not stop at a WFI: its power manager
-(`devpm-msm8960.so` and the Qualcomm QNP library `powermgr_asic_8960.so`) puts the AP into
-RPM-assisted power collapse with SPM sequences, the RPM sleep set, the MPM wakeup map and a
-TrustZone warm-boot address. The file adds the same board data for the Classic: the SPM byte
-sequences are the ones found in BB10's `powermgr_asic_8960.so`, and the RPM rails are the ones
-its `libpmic_npa-classicna.so` defines (VDD_DIG on SMPS3, VDD_MEM on LDO25; the reference
-board uses LDO24, but the Classic library has no LDO24 node and names the memory PAM rail
-`pm_pam_mem_a_ldo25`). `q20_rpm_mem=24|25` selects the reference board's LDO24 or the
-Classic's LDO25 for the RPM sleep set (default 25), and `q20_rpm_levels=1..9` stops at an
-earlier RPM sleep level (default 9; 6 is the first PXO-off/MPM level with VDD still on), so a
-test can try the other resource or a shallower level without a rebuild.  The Q20 late init
-also updates the levels for the parked CPU1, votes PXO off, allocates the power-collapse saved
-state without the EBI pool and buffers the VDD rails.
+`CONFIG_Q20_SUSPEND` (`arch/arm/mach-msm/board-q20-suspend.c`, patches 0146-0212) implements the
+suspend path BB10 uses: RPM-assisted power collapse with the SPMs, BB10's exact RPM sleep set,
+the MPM wakeup map and a TrustZone warm-boot address.  It is built in both
+`q20_android_defconfig` and `q20_android_test_defconfig`; it remains hidden from the minimal
+`q20_defconfig`.  `q20_suspend=never` is still the default: the board takes its wakelock and
+refuses suspend unless `q20_suspend=deep` is given.
 
-Further test switches: `q20_pc=both|idle|suspend|manual` chooses which power-collapse entries the
-deep init enables (`suspend` keeps the board up until the test init writes `mem`, so the solver can
-reach the HSFS_OPEN/L2-power-collapse level); `q20_wake=mpm` arms MPM pin 5 (GPIO 104, the PM8922
-IRQ); `q20_wdt=off` disables WDT0 instead of taking it over; `q20_tzpc=bare` sends BB10's bare
-`0x00402000` SCM instead of `scm_call_atomic1()`; `q20_rpmhs=off` programs the idle collapse without
-the RPM handshake; `q20_rpmctl=<n>` writes `RPM_CTL` in the active set (BB10 keeps it at 6); and
-`q20_tzstub=on` puts a six-instruction marker stub in the preserved page and registers it as the
-TrustZone warm-boot address, so the marker alone shows whether TZ resumed.
+The board data is the Qualcomm 8960 reference (`board-8960.c`) with the SPM sequences read from
+BB10's `powermgr_asic_8960.so`, the live SAW2 values, the live BB10 sleep set (S1, SMPS3, LDO24,
+fabric clocks and arbitration), CPU1's hotplug RPM sleep set/wait, CPU1 TrustZone warm release,
+BB10's bare SCM form and the per-core SAW refresh.  The immediate wake that the early tests saw
+was the RPM wake path; with `q20_rpm_levels=7`, no `q20_exact`, `q20_tzpc=bare`,
+`q20_l2first=on`, `q20_cpu1rpm=10`, `q20_waitcpu1=2000` and the captured
+`board_q20_suspend.bb10set=1` set, the CPU0 collapse resumed normally at the requested timer
+(G4/G5) and CPU1 came back online after every resume.
 
-The 2026-12-14 tests reached the SPM/TrustZone call on idle and on system suspend, with the
-D-cache flush, the L2 power collapse, PXO on and off, VDD rails at every level, `RPM_CTL=6`, both
-SCM forms and the RPM handshake on and off.  None returned: the save counter increments, the
-warm-boot counter stays 0, and the marker stub is never reached, so TrustZone never jumps to the
-registered physical address.  An armed MPM pin 5 and a short power-key press did not bring the AP
-back either.  BB10's own counters show why the target matters: its idle collapse is CPU1
-(`cpu_vdd1.power_collapse_rpmhs`, `spm_core1.handshake_with_rpm`,
-`swfi_core1.l2cache_power_collapse`, 189 entries), CPU0 is never collapsed at idle, and its mode
-keeps PXO on.  The next step is the TrustZone entry protocol, not the kernel side: QNX builds
-`pwrMgrUtils_wakeup_asm` at physical 0x810A5414, L1 page tables at 0x81F03000/0x81F04000 and a
-descriptor at 0x2807F040, and the exact `scm_set_boot_addr` argument (code entry vs descriptor/page
-table) still has to be established from `powermgr_asic_8960.so`.
+Those working settings are now the defaults of the deep path (patch 0210), so a normal Android
+boot only needs `q20_suspend=deep`, `q20_smp=hotplug`, `q20_tft=off`, `q20_wdt=off` and
+`androidboot.q20.suspend=allow`; `q20_charge=on` still holds a wakelock and must be off.  The
+command-line switches remain overrides:
 
-Later on 2026-12-14 the TZ diagnostic page was located (physical 0x2a03d000, per-CPU records at
-0xa4 + 0x18*CPU; TZ-written and read-only to Linux) and BB10's own CPU0 suspend was captured: it
-collapses CPU0 through TZ (`cpu_vdd0.power_collapse_rpmhs`, `spm_core0.handshake_with_rpm`,
-`l2_cache.no_retention`, `vdd_dig_svs.svs_min_level`, `afab.afab_min_level`) and the TZ record then
-shows CPU0 at 0x810a5414 with 643 successful entries. Linux's CAF cpuidle registers Core0 states
-only, and a test mode that offlined CPU1 through its TZ die path still did not make CPU0 return.
-The IMEM warmboot structure at 0x2a03fb00 (and the prepared boot-address request at 0x2a03fc20)
-is writable from Linux, but sending that prepared command is rejected (-18) and the marker stub
-never ran. The remaining work is the exact TZ warmboot descriptor/PC-entry protocol.
+* `q20_rpm_mem=24|25` (default 24: BB10's LDO24 sleep vote; 25 selects the Classic's LDO25),
+  `q20_rpm_levels=1..9` (default 7: PXO-off/MPM level),
+  `q20_pc=both|idle|suspend|manual|...` (default `suspend`),
+  `q20_wake=mpm|off` (default `mpm`: MPM pin 5, GPIO 104 / PM8922 power-key IRQ),
+  `q20_cpupm=on|off` (default `on`), `q20_tzpc=bare|scm` (default `bare`),
+  `q20_l2first=on|off` (default `on`), `q20_fabsleep=on|off` (default `on`),
+  `q20_rpminv=on|off` (default `on`), `q20_railfix=on|off` (default `on`),
+  `board_q20_suspend.bb10set=1|0` (default `1`), `q20_cpu1rpm=10|0` (default 10 s),
+  `q20_waitcpu1=2000|0` (default 2000 ms).
+* Test-only switches still exist: `q20_spmfirst`, `q20_exact`, `q20_rpmhs=off`,
+  `q20_rpmctl=<n>`, `q20_tzstub=on`, `q20_tzimem=on`, `q20_diag=on`, and the
+  `mpm.q20_mask/q20_detect0/q20_pol0/q20_clear/q20_skip/q20_send` diagnostics.
 
-The voltage corners are still the reference table's 750 mV, 1.05 V and 1.15 V; the
-Classic's own corners were not read live, so they are the next check if the collapse fails. The SAW2 initialisation values are the live ones read from BB10 on the
-phone with
-`physmem-read` (`SPM_CTL 0x00`, `PMIC_DLY 0x02000204`, `PMIC_DATA_0 0x00600090`,
-`PMIC_DATA_1 0x00000010`, and zeros in the L2 SPM), not the PM8921 reference values. Only the
-test configuration builds it; the release kernels do not.
+MPM arming follows BB10's firmware lifecycle (patches 0208-0210): the input driver first clears
+every latched PMIC interrupt and arms only the power-key press IRQ on block 6 bit 3; the Q20
+late-sync init then arms the MPM wake request while RPM is awake, clears pending status once
+without touching ENABLE, and subsequent suspends send the MPM request before the RPM sleep set.
+`msm_mpm_clear()` on resume clears pending bits only, leaving ENABLE set.  The PMIC latched
+status at 0x1C1 is also read for block 6 before it is cleared, so a short key press that wakes
+the AP and is released before the polled keyboard driver runs still reports `KEY_POWER` once.
 
-| `q20_suspend=` | What happens |
-|---|---|
-| `never` (default) | the wakelock is taken and suspend is refused |
-| `allow` | the old, unsafe mode: no wakelock and no notifier, so a bare `echo mem` would enter the path BB10 left behind |
-| `survey` | early in the boot, reads and logs the RPM firmware version, the MPM request/status/IPC registers and the SCM version and whether the TrustZone boot-address and power-collapse calls exist. Writes nothing; suspend stays refused |
-| `deep` | `survey`'s reads, then takes over the RPM driver, the RPM sleep levels, both SPMs and the L2 SPM, the MPM interrupt and the TrustZone warm-boot address, and enables CPU0 power collapse for system suspend. Suspend stays refused until every step succeeded; a failed step leaves it refused and logs why. The current test kernel has reached this path but not returned from the TrustZone call (see above) |
+With `deep` the stock `msm_pm_enter()` runs.  `/sys/module/pm_8x60/parameters/sleep_time_override`
+still provides a one-shot fallback timer in tests; normal Android screen-off suspend uses the
+Android 12L `SystemSuspend` service when `androidboot.q20.suspend=allow` is passed and no
+wakelock is held.  The `devices/classic/boot/android-rpmtest22.json` is the diagnostic
+test bundle configuration (it adds `q20_bl=on` so the lights HAL turns the backlight off and the
+power-key screen-off cue is real).  `devices/classic/boot/android-suspend-final-emmc.json` is
+the clean eMMC candidate boot configuration for the release kernel.  The PMIC TFT watchdog
+(53 s) and the TrustZone secure watchdog (about 600 s) are not handled across a suspend:
+tests must stay below their deadlines or disable the TFT watchdog with `q20_tft=off`; long
+suspend/watchdog behavior remains to be verified on the phone.  `suspend.json` is the older
+no-Android initramfs test (no Android ramdisk, `q20init.suspend=15`, timer only); the initramfs
+still caps its request at 20 s.
 
-With `deep` the stock `msm_pm_enter()` runs: `msm_rpmrs_enter_sleep()` sends the RPM sleep set,
-`msm_pm_power_collapse()` programs the SPM and the TrustZone boot address, and the RPM brings
-the AP back through the MPM. A test must set the maximum sleep time before suspending, because
-no wakeup IRQ is armed yet:
-
-```sh
-echo 20 > /sys/module/pm_8x60/parameters/sleep_time_override
-echo mem > /sys/power/state
-```
-
-`devices/classic/boot/suspend.json` is the no-Android test: a bundle made from it carries no
-ramdisk, so this test kernel's built-in initramfs runs one suspend. Add
-`q20init.suspend=<s>` to the command line (1 to 20; `suspend.json` has 15); the initramfs
-waits three seconds, writes the sleep-time override, writes `mem`, logs the result and the
-suspend statistics to the kernel log (and so to the RAM console), and lets `q20init.hold`
-restart into BB10. Nothing takes a wakelock, and there is no autosleep, so the system stays
-up after the resume. The AP watchdog bites at about 27 s and the PMIC TFT watchdog at about
-53 s, hence the 20 s ceiling. (`q20_tft=off` clears the PMIC watchdog's enable bit; the test
-initramfs also refuses to run when `q20_suspend=deep` is not on the command line.)
-
-The value is seconds and is cleared after one suspend. The PMIC TFT watchdog (53 s) and the
-TrustZone secure watchdog (about 600 s) are not handled by this file: a test must stay below
-their deadlines, or boot with `q20_tft=off`. CPU1 cannot be taken offline yet
-(`platsmp-q20.c` refuses `CPU_DOWN_PREPARE`), so a first test uses `q20_smp=off`; the second
-core can be taken offline only after it has a power-collapse return path. `q20_charge=on` holds
-a wakelock, so a test also needs `q20_charge=off`. Not run on a phone.
+Host state: patches 0209-0212 fixed the release kernel build of this path (its Kconfig
+dependency had still required the test initramfs), the PMIC/MPM init ordering, the released
+key latch, the deep defaults and the minimal kernel build.  The on-phone key-wake test with
+patch 0208 is still pending; see [`docs/suspend-test-plan.md`](../../docs/suspend-test-plan.md).
 
 ### Torch through the MAX77387 (test configuration)
 

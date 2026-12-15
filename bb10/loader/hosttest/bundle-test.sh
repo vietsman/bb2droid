@@ -25,7 +25,8 @@ mkdir -p "$work"
 
 # The options of q20_android_defconfig that the boot configurations ask for (the Classic's drivers).
 release_options="Q20_USB Q20_STAY_AWAKE Q20_TFT_WDT Q20_WIFI Q20_TZ_WDT Q20_SD Q20_FB Q20_INPUT Q20_SMP Q20_GPU
-MSM_KGSL KGSL_PER_PROCESS_PAGE_TABLE Q20_CLK_MEASURE Q20_USB_WATCH Q20_BATT Q20_VIB Q20_SENSORS Q20_BT"
+MSM_KGSL KGSL_PER_PROCESS_PAGE_TABLE Q20_CLK_MEASURE Q20_USB_WATCH Q20_BATT Q20_VIB Q20_SENSORS Q20_BT
+MSM_RPM MSM_MPM MSM_PM8X60 MSM_SPM_V2"
 # q20_android_test_defconfig: the release options and the test aids that the words of development.json switch on
 # (q20_touch=debug, androidboot.q20.data=ram, q20_audio=, q20_audio_amp=, q20_audio_voice=, q20_idle=, q20_torch=,
 # q20_cam=v4l2, q20_cpufreq=, q20_screenoff=, q20_charge=, q20_standby=, q20_modem=). It builds in the test initramfs.

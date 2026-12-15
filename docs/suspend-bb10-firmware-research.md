@@ -607,10 +607,90 @@ request GPIO 104's direct-connect IRQ just to arm MPM.
 
 Patch 0208 has been built and passed the static checks:
 
-* `q20_android_test_defconfig` zImage:
+* `q20_android_test_defconfig` zImage (at patch 0208):
   `88676d0b8e7822a858f94ccad9692529898626698ea25aba3487ab5e7efd45ad`
 * `check-image.py --android --test`: 0 FAIL, 0 WARN
 * `check-android-config.py --test`: 0 required/forbidden failures
 
 It has not been run on the phone yet; this note records the firmware
 analysis, the code change, and the host-side build/check results.
+
+## Host gaps closed before the next phone test (patches 0209-0212)
+
+The follow-up host audit found several issues that would have invalidated the
+next test even with patch 0208 in place:
+
+* **Release kernel did not contain the deep path.**  Patch 0182 added
+  `CONFIG_Q20_SUSPEND=y` to `q20_android_defconfig`, but Kconfig still had
+  `depends on INITRAMFS_SOURCE="/src/q20-initramfs-test/initramfs.list"`, so
+  oldconfig silently dropped it; the release kernel built neither
+  `board-q20-suspend.c` nor the deep branches in `pm-8x60.c`/`mpm.c`.  Patch
+  0209 allows either Android initramfs (keeping it hidden from `q20_defconfig`).
+  `check-image.py --android` now reviews the deep code for both Android
+  profiles, and `check-android-config.py` checks `CONFIG_Q20_SUSPEND=y`.
+* **PMIC/MPM initial ordering and stale pending.**  `q20_suspend_levels_init`
+  ran as a plain `late_initcall`, while the input driver's PMIC latch clear ran
+  asynchronously in its first poll.  Patch 0209 makes
+  `q20_kbd_pmic_irq_init()` run synchronously in `q20_kbd_init()`, moves the Q20
+  level/MPM init to `late_initcall_sync` (after all late initcalls), and calls
+  the newly exported `msm_mpm_clear()` once after arming.  That clear writes
+  pending status only and sends the APCS notification, leaving the ENABLE mask
+  set.  This matches BB10's `HAL_mpmint_All_Clear` before/around GPIO setup and
+  removes any stale pending bit before the first suspend.
+* **Power-key release during resume.**  The polled keyboard driver read only
+  the real-time status 0x1C3; a short press that wakes the AP and is released
+  before the first post-resume poll would leave RT bit 3 = 0 and drop the
+  `KEY_POWER` event, so Android would not wake the display.  Patch 0209 reads
+  block 6's latched interrupt status (0x1C1) before clearing it and ORs bit 3
+  into the reported status, producing one down then up event even for a short
+  wake press.
+* **Defaults and cold-boot cmdline length.**  The working G4/G5 settings were
+  all command-line words, too long for the 1024-byte ARM `COMMAND_LINE_SIZE`
+  together with the Android drivers.  Patch 0210 makes the proven settings the
+  deep-path defaults (`rpm_mem=24`, `rpm_levels=7`, `pc=suspend`, `wake=mpm`,
+  `cpupm=on`, `tzpc=bare`, `l2first`, `fabsleep`, `rpminv`, `railfix`,
+  `bb10set=1`, `cpu1rpm=10`, `waitcpu1=2000`), keeps every switch as an
+  override, and gates the CPU1 RPM/wait defaults on `q20_suspend_deep` so they
+  cannot affect a non-deep boot.  The clean eMMC candidate
+  `android-suspend-final-emmc.json` is 860 bytes; `android-rpmtest22.json`
+  adds `q20_bl=on`.
+* **Minimal build regression.**  With `CONFIG_Q20_SUSPEND` off,
+  `rpm_resources.c` had an unused `flush_buffer_free` label (a `-Werror`
+  failure); patch 0212 frees the request directly on the error path and removes
+  the label.
+* **Host checks/configs.**  `make-atags.py` now validates `q20_suspend`
+  against `Q20_SUSPEND` for `deep`/`survey`, knows `q20_cpu1rpm`,
+  `q20_waitcpu1`, `q20mpmfirst`, `q20_modem_allow` and the
+  `board_q20_suspend.`/`mpm.`/`pm_8x60.`/`rpm_resources.`/`spm_v2.` parameter
+  prefixes; the loader bundle test was updated for those prefixes.  The
+  installed dev release6 image was checked on the host: its vendor
+  `init.classic.rc` honours `androidboot.q20.suspend=allow` and
+  `androidboot.q20.pwrkey=sleep`, registers `/sys/class/leds/lcd-backlight`
+  permissions, and the system image has `SystemSuspend` (autosuspend is coupled
+  to display off because `config_powerDecoupleAutoSuspendModeFromDisplay=false`)
+  and the lights HAL.  `q20_bl=on` is therefore in `android-rpmtest22.json` so
+  the normal screen-off path actually blanks the backlight.
+
+Final host build/check state at patch 0211/0212 (all checks pass):
+
+| Defconfig | zImage sha256 | Size |
+|---|---|---:|
+| `q20_android_test_defconfig` | `324738aab2462cf7eaadbcd7855f0dad89aafed8b85068969d158d0ac61dfe7f` | 4,429,256 |
+| `q20_android_defconfig` | `38076aa67f31236ed520c36989c611d4d7b091488506d2577e3a05f24c212fe3` | 3,400,576 |
+| `q20_defconfig` | `d25315fe247f7fc16c41e418ffbda625cb95310a7550a9cd92542d8edcbf41b6` | 2,800,056 |
+
+`check-image.py` gives 0 FAIL / 0 WARN for the test, release and minimal
+profiles; `check-android-config.py` gives 0 required/forbidden failures for
+both Android profiles; `kernel-series.sh` confirms 212 patches and tree
+`89808ac847d067b87133af8a9b707c3a6b834c1a`; `make-atags.py selftest` passes
+267 items and the loader bundle test passes 17/17.
+
+### Watchdog/suspend evidence checked on the host
+
+A REA scan of `powermgr_asic_8960.so` finds no TFT-watchdog or TrustZone
+secure-watchdog calls in the suspend path; it only imports
+`storeWatchDogTimerRegs`/`restoreWatchDogTimerRegs` used by
+`pwrMgrUtils_AppsShutdown` (the AP watchdog save/restore).  Thus the host still
+cannot prove how the TFT watchdog (53 s) and TZ secure watchdog (~600 s) are
+paused across a true BB10 deep sleep; Linux tests keep `q20_tft=off` and stay
+below 600 s until the phone test can confirm long-suspend behavior.

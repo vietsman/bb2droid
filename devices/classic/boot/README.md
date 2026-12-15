@@ -5,16 +5,18 @@
 
 A boot configuration is the input from which `kernel/msm8960/make-atags.py` makes the boot
 parameters (the ATAG list: memory banks, kernel command line, ramdisk location) that the
-payload hands to the Linux kernel after the handoff. The Android configurations are two,
-and one more exists for the deep-suspend test:
+payload hands to the Linux kernel after the handoff. Besides the two Android configurations
+and their eMMC variants, the suspend test and candidate files are:
 
 | File | What it is |
 |---|---|
 | `default.json` | The configuration the tools use unless told otherwise. No shell on the USB port |
 | `development.json` | The same with `androidboot.q20.usb=acm` added: Android offers a root shell on the USB port **without any authentication**. For a phone that is only used for development |
 | `default-emmc.json`, `development-emmc.json` | Fork: the same two for the installation on the internal storage ([docs/emmc-install.md](../../../docs/emmc-install.md)): `q20_sd=off q20_emmc=rw` in place of `q20_sd=rw q20_sd_dma=on`, so the kernel registers the eMMC behind its write fence and not the card. For a boot bundle whose ramdisk carries `android/emmc-init` and the map |
-| `suspend.json` | The deep-suspend test alone: no Android ramdisk, so the test kernel's built-in initramfs runs one suspend to RAM with `q20init.suspend=15`, then returns to BB10. `q20_smp=off q20_suspend=deep q20_tft=off q20_charge=off q20_idle=spin q20_modem=off q20_audio=off`, with the other devices off; see "Deep suspend" below |
-| `suspend-emmc.json` | The Android eMMC variant: `development-emmc.json` with `q20_smp=off q20_suspend=deep q20_rpm_mem=25 q20_rpm_levels=6 q20_tft=off q20_charge=off q20_idle=spin`, keeping the Android devices and the USB root shell. It is a boot bundle change only; `system.img`/userdata are not rebuilt |
+| `suspend.json` | The older no-Android deep-suspend test: no Android ramdisk, so the test kernel's built-in initramfs runs one timer suspend with `q20init.suspend=15`, then returns to BB10. It now uses the old explicit `q20_rpm_mem=25 q20_rpm_levels=9 q20_tzstub=on` test words; see "Deep suspend" below |
+| `suspend-emmc.json` | Older Android eMMC variant of that test: `development-emmc.json` with `q20_smp=off q20_suspend=deep q20_rpm_mem=25 q20_rpm_levels=6 q20_tft=off q20_charge=off q20_idle=spin`, keeping the Android devices and the USB root shell. It is a boot bundle change only; `system.img`/userdata are not rebuilt |
+| `android-rpmtest22.json` | Latest Android diagnostic suspend configuration: `android-rpmtest21.json` plus `q20_bl=on` (the lights HAL needs `/sys/class/leds/lcd-backlight` so screen-off blanks the display), keeping the MPM/PMIC and suspend diagnostics; built against the test kernel and the current eMMC ramdisk |
+| `android-suspend-final-emmc.json` | Clean eMMC candidate for normal Android screen-off suspend with the release kernel: `default-emmc.json` with `q20_smp=hotplug q20_tft=off q20_wdt=off q20_suspend=deep androidboot.q20.suspend=allow` (the working deep settings are kernel defaults; line length 860) |
 
 The two Android files differ in that one switch and in nothing else (and the eMMC pair from them only in the
 storage switches). Both are written for the kernel
@@ -217,12 +219,14 @@ watchdogs were all served as before.
 any check. [`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "WFI in the idle loop",
 says what the kernel reads and writes.
 
-### Deep suspend (test kernel only)
+### Deep suspend (both Android kernels; key wake pending phone test)
 
 `CONFIG_Q20_SUSPEND` adds the board data for the path BB10 uses: RPM-assisted power collapse with
-the SPMs, the MPM and a TrustZone warm-boot address. See
-[`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "Deep suspend". The switch is
-only read by the test kernel; the release configurations do not build the code.
+the SPMs, BB10's exact sleep set, the MPM wakeup map and a TrustZone warm-boot address. It is
+built in both `q20_android_defconfig` and `q20_android_test_defconfig`; see
+[`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "Deep suspend".  `q20_suspend=never`
+is still the default in both kernels: the board takes its wakelock and refuses suspend unless
+`q20_suspend=deep` is given.
 
 | Switch | What it does |
 |---|---|
@@ -231,29 +235,39 @@ only read by the test kernel; the release configurations do not build the code.
 | `q20_suspend=survey` | Early in the boot, reads and logs the RPM firmware version, the MPM registers and the TrustZone call table. Writes nothing; suspend stays refused |
 | `q20_suspend=deep` | Takes over the RPM driver, the RPM sleep levels, both SPMs, the MPM interrupt and the TrustZone boot address, and enables CPU0 power collapse for system suspend. Suspend stays refused until every step succeeded |
 
-A test also needs `q20_smp=off` (CPU1 cannot be taken offline yet), `q20_charge=off` (the charge
-supervisor holds a wakelock) and either a suspend shorter than the PMIC TFT watchdog's 53 s or
-`q20_tft=off`. With no wakeup IRQ armed, set the maximum sleep time before suspending:
+The working deep configuration is now the kernel defaults (patch 0210): `q20_rpm_mem=24`,
+`q20_rpm_levels=7`, `q20_pc=suspend`, `q20_wake=mpm`, `q20_cpupm=on`, `q20_tzpc=bare`,
+`q20_l2first=on`, `q20_fabsleep=on`, `q20_rpminv=on`, `q20_railfix=on`,
+`board_q20_suspend.bb10set=1`, `q20_cpu1rpm=10`, `q20_waitcpu1=2000`.  Every switch still
+overrides its default; the test configurations keep the explicit words for diagnostics.
+`q20_rpm_levels=1..9` stops at an earlier RPM level (7 is the PXO-off/MPM level, 9 the full
+table); `q20_rpm_mem=24|25` selects LDO24 or LDO25 for VDD_MEM.
+
+Normal Android screen-off suspend needs `q20_suspend=deep`, `q20_smp=hotplug` (CPU1 must be
+hotpluggable so the suspend path can take it down and its TrustZone warm release can bring it
+back), `q20_tft=off` (the PMIC TFT watchdog would reset at 53 s), `q20_wdt=off` (or suspend-aware
+AP watchdog handling, not implemented), and `androidboot.q20.suspend=allow` so init does not hold
+`q20_android_no_suspend`; `q20_charge=on` also holds a wakelock and must be off.  `q20_bl=on`
+registers `/sys/class/leds/lcd-backlight` so the Android lights HAL turns the display backlight
+off (and back on), making the screen-off state visible.  With `androidboot.q20.suspend=allow` and
+no wakelock, Android 12L's `SystemSuspend` service reads/writes `/sys/power/wakeup_count` and
+writes `mem` when the screen goes off.  A fallback timer can still be armed with:
 
 ```sh
-echo 20 > /sys/module/pm_8x60/parameters/sleep_time_override
-echo mem > /sys/power/state
+echo 30 > /sys/module/pm_8x60/parameters/sleep_time_override
 ```
 
-`q20_rpm_mem=24|25` selects the RPM resource for VDD_MEM: the Classic's LDO25
-(default) or the reference board's LDO24.  `q20_rpm_levels=1..9` stops at an earlier RPM
-sleep level; 6 is the first PXO-off/MPM level with VDD still on, 9 the full table.
-`suspend.json` carries `25` and `4`, and a test can change either word without rebuilding
-the kernel.
+The switch is one-shot.  The PMIC TFT watchdog (53 s) and TrustZone secure watchdog (about
+600 s) are not handled across suspend, so a test that can hang must stay below their deadlines
+or use `q20_tft=off`; long-suspend/watchdog behavior remains to be tested.
 
-`suspend.json` is the tested-from-the-host variant: it has those words and
-`q20init.suspend=15`, and it names no Android ramdisk. The test kernel's built-in initramfs
-runs one suspend three seconds after it starts, with the kernel's sleep-time override as the
-only wakeup source, then lets the hold timer restart into BB10 so that the resume lines are in
-the RAM console. The AP watchdog bites at about 27 s and the PMIC TFT watchdog at about 53 s,
-so the test initramfs caps the value at 20 s. With Android, `q20_suspend=deep` alone is not
-enough: `androidboot.q20.suspend=allow` is also needed, or init writes
-`q20_android_no_suspend` to `/sys/power/wake_lock` for good. Not run on a phone.
+`android-rpmtest22.json` is the current diagnostic eMMC boot configuration (CLI 995 bytes,
+`q20_bl=on` added to the previous diagnostic line): it keeps `q20_diag=on`, `mpm.debug_mask=7`,
+`pm_8x60.debug_mask=7`, `no_console_suspend` and the explicit working words.  The clean candidate
+for the release kernel is `android-suspend-final-emmc.json` (860 bytes) which relies on the
+kernel defaults.  The older `suspend.json` is the no-Android initramfs timer test (it names no
+Android ramdisk, has `q20init.suspend=15`, and the test kernel's built-in initramfs caps the
+timer at 20 s because of the watchdogs).  Not run on a phone with the patch 0208 key-wake fix.
 
 ### Torch (test kernel only)
 

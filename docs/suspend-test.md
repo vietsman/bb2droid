@@ -3,6 +3,11 @@
 
 # First deep-suspend test (Q20, test kernel only)
 
+> Historical first round (2026-12-14): see
+> [`suspend-test-plan.md`](suspend-test-plan.md) and
+> [`suspend-bb10-firmware-research.md`](suspend-bb10-firmware-research.md) for the current
+> state (200-series patches, working timer suspend, MPM/key-wake fix pending on-device test).
+
 This is the controlled first test of the RPM-assisted power-collapse path. It changes no
 Android image, no `/data`, no card and no eMMC: only a kernel and a boot bundle are sent to
 BB10, and the test runs from the kernel's built-in initramfs, without Android.

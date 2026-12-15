@@ -55,8 +55,8 @@ What "not referenced" means: no address inside that symbol appears in the kernel
 caught. The kallsyms tables, __ksymtab and the exception and BUG tables do not count as references.
 
 Android profile (--android)
-  - Config: CONFIG_Q20_USB=y, CONFIG_Q20_STAY_AWAKE=y, CONFIG_INITRAMFS_SOURCE="" (the ramdisk comes
-    through ATAG_INITRD2)
+  - Config: CONFIG_Q20_USB=y, CONFIG_Q20_STAY_AWAKE=y, CONFIG_Q20_SUSPEND=y,
+    CONFIG_INITRAMFS_SOURCE="" (the ramdisk comes through ATAG_INITRD2)
   - The roots of item 7 gain every function of the USB drivers (msm_otg, ci13xxx, android gadget) and of
     board-q20-usb.c and board-q20-awake.c. Devices are registered, so "probe is never called" does not hold
     for USB. Every sensitive function reached from there needs a reason in CALL_OK_ANDROID
@@ -427,7 +427,8 @@ CONFIG_RULES_ANDROID = {
     'MSM_SSBI': ('y', 'PMIC arbiter SSBI. The only slave is the TFT watchdog driver (board-q20-tft.c, item 3c)'),
 }
 CONFIG_RULES_ANDROID_EXTRA = [
-    ('Q20_STAY_AWAKE', 'y', 'never reaches msm_pm_enter() (SPM, RPM, TZ)'),
+    ('Q20_STAY_AWAKE', 'y', 'never reaches msm_pm_enter() by default (board-q20-awake.c)'),
+    ('Q20_SUSPEND', 'y', 'deep-suspend board code (board-q20-suspend.c); default q20_suspend=never still holds the wakelock'),
     ('USB_MSM_OTG', 'y', ''),
     ('USB_CI13XXX_MSM', 'y', ''),
     ('USB_G_ANDROID', 'y', ''),
@@ -1198,12 +1199,11 @@ def check_vmlinux(elf, cfg):
         a, insns = body(fn)
         # mov r0, #0 (or mvn r0, #18) ; bx lr
         ok = len(insns) <= 4 and 0xe12fff1e in insns and not any((v & 0x0f000000) == 0x0b000000 for v in insns)
-        if TEST and fn == 'msm_mpm_init':
-            # The test configuration can take the RPM's MPM interrupt when
-            # q20_suspend=deep is given; the release configurations stay the
-            # stub checked above (CONFIG_Q20_SUSPEND depends on the test initramfs).
+        if (TEST or ANDROID) and fn == 'msm_mpm_init':
+            # Both Android configurations build CONFIG_Q20_SUSPEND; the body
+            # returns early unless q20_suspend=deep is on the command line.
             ok = len(insns) > 4
-            row('OK' if ok else 'FAIL', fn + '() has the deep-suspend body (test)', '%d words' % len(insns))
+            row('OK' if ok else 'FAIL', fn + '() has the deep-suspend body (Android)', '%d words' % len(insns))
         else:
             row('OK' if ok else 'FAIL', fn + '() returns without doing anything', '%d words' % len(insns))
     return img
@@ -1283,11 +1283,12 @@ _RAIL_WHY = ('HSUSB_3p3, HSUSB_1p8 and HSUSB_VDDCX are regulators of board-q20-u
 _HOST_WHY = ('host mode only. The board has mode=USB_PERIPHERAL, so msm_otg_set_host() returns -ENODEV (lines 1436-1439) '
              'and no vbus_otg regulator is taken either (returns at lines 1405-1408)')
 CALL_OK_ANDROID = {
-    ('msm_rpmrs_set_common', 'msm_rpmrs_buffer_vdd'): 'test profile only: buffers the VDD_MEM/VDD_DIG sleep rails at their active levels for the Q20, which has no RPM regulator clients',
-    ('msm_rpmrs_buffer_vdd', 'q20_suspend_levels_init'): 'test profile only (CONFIG_Q20_SUSPEND): the late init adds the VDD rails to the RPM sleep set',
-    ('msm_mpm_enter_sleep', 'q20_suspend_levels_init'): 'test profile only (CONFIG_Q20_SUSPEND): with q20_wake=mpm and q20_suspend=deep, the late init writes the MPM wake request page and sends its APCS notification once while RPM is awake, matching BB10 arming MPM during PMIC/GPIO setup (patch 0208)',
-    ('msm_rpmrs_set_common', 'msm_rpmrs_pxo_low_power'): 'test profile only: buffers the PXO-off sleep vote for the Q20 deep path, then msm_rpmrs_flush_buffer sends it in the RPM sleep set',
-    ('msm_rpmrs_pxo_low_power', 'q20_suspend_levels_init'): 'test profile only (CONFIG_Q20_SUSPEND): the late init votes PXO off so the first MPM level becomes available',
+    ('msm_rpmrs_set_common', 'msm_rpmrs_buffer_vdd'): 'CONFIG_Q20_SUSPEND (both Android profiles): buffers the VDD_MEM/VDD_DIG sleep rails at their active levels for the Q20, which has no RPM regulator clients; runs only with q20_suspend=deep',
+    ('msm_rpmrs_buffer_vdd', 'q20_suspend_levels_init'): 'CONFIG_Q20_SUSPEND (both Android profiles): the late sync init adds the VDD rails to the RPM sleep set when q20_suspend=deep',
+    ('msm_mpm_enter_sleep', 'q20_suspend_levels_init'): 'CONFIG_Q20_SUSPEND (both Android profiles): with q20_wake=mpm and q20_suspend=deep, the late sync init writes the MPM wake request page and sends its APCS notification once after the PMIC/input late init cleared PMIC latches, before the RPM sleep handshake (patch 0208)',
+    ('msm_mpm_clear', 'q20_suspend_levels_init'): 'CONFIG_Q20_SUSPEND (both Android profiles): clears pending MPM status once after the late init arms the wake request, without touching ENABLE (patch 0209)',
+    ('msm_rpmrs_set_common', 'msm_rpmrs_pxo_low_power'): 'CONFIG_Q20_SUSPEND (both Android profiles): buffers the PXO-off sleep vote for the Q20 deep path, then msm_rpmrs_flush_buffer sends it in the RPM sleep set',
+    ('msm_rpmrs_pxo_low_power', 'q20_suspend_levels_init'): 'CONFIG_Q20_SUSPEND (both Android profiles): the late sync init votes PXO off so the first MPM level becomes available when q20_suspend=deep',
     ('__arm_ioremap', 'msm_otg_probe'): 'one page of the HS-USB core 0x12500000 (resource given by the board, item 3b)',
     ('__arm_ioremap', 'ci13xxx_msm_probe'): 'one page of the HS-USB core 0x12500000 (resource given by the board, item 3b)',
     ('gpio_request', 'ci13xxx_msm_probe'): 'only with an IORESOURCE_IO "USB_RESUME" resource (ci13xxx_msm.c lines 189-191). The board gives MEM and IRQ only',
@@ -1389,21 +1390,22 @@ for _fn in ('msm_otg_probe', 'msm_otg_remove', 'msm_hsusb_ldo_enable', 'msm_hsus
     for _c in ('regulator_enable', 'regulator_disable', 'regulator_set_voltage'):
         CALL_OK_ANDROID[(_c, _fn)] = _RAIL_WHY
 CALL_OK_ANDROID.update({
-    # Deep suspend (board-q20-suspend.c, patches 0146).  Only the test configuration builds it and
-    # only q20_suspend=deep reaches any write; q20_suspend=survey performs the SCM query alone.
-    ('msm_spm_init', 'q20_suspend_init'): 'test configuration only (CONFIG_Q20_SUSPEND): q20_suspend=deep writes the reference SPM sequences after the RPM firmware version matched',
+    # Deep suspend (board-q20-suspend.c, patches 0146-0209).  Both Android configurations build it;
+    # q20_suspend=never is the default, q20_suspend=survey is read-only and only q20_suspend=deep
+    # reaches any write.
+    ('msm_spm_init', 'q20_suspend_init'): 'CONFIG_Q20_SUSPEND (both Android profiles): q20_suspend=deep writes the reference SPM sequences after the RPM firmware version matched',
     ('msm_spm_l2_init', 'q20_suspend_init'): 'the same for the L2 SPM',
     ('__arm_ioremap', 'msm_pm_boot_init'): 'pm-boot.c maps the page of the power-collapse resume vector; only q20_suspend=deep',
     ('scm_set_boot_addr', 'msm_pm_boot_init'): 'sets the TrustZone warm-boot address for power collapse; only q20_suspend=deep',
     ('scm_call', 'scm_is_call_available'): 'read-only query of the TrustZone call table in q20_suspend=survey and before the deep init',
-    ('msm_mpm_enable_pin', 'q20_suspend_init'): 'q20_wake=mpm only: arms MPM pin 5 (GPIO 104, the PM8922 IRQ) in the idle enable set so a power key can wake the AP; test configuration only',
+    ('msm_mpm_enable_pin', 'q20_suspend_init'): 'q20_wake=mpm only: arms MPM pin 5 (GPIO 104, the PM8922 IRQ) in the idle enable set so a power key can wake the AP; requires q20_suspend=deep',
     ('msm_mpm_set_pin_wake', 'q20_suspend_init'): 'the same pin in the suspend wake set; q20_wake=mpm only',
-    ('scm_set_boot_addr', 'q20_suspend_init'): 'q20_tzstub=on only: registers the six-instruction marker stub as the TrustZone warm-boot address instead of msm_pm_boot_init\'s msm_pm_boot_entry; test configuration only',
-    ('msm_rpm_set', 'q20_suspend_init'): 'q20_rpmctl=<n> only: writes RPM_CTL in the active set before the collapse (BB10 keeps it at 6); test configuration only',
-    ('scm_call_cmd_phys', 'q20_suspend_init'): 'q20_tzimem=on only: sends the prepared SCM_BOOT_ADDR command QNX keeps at physical 0x2a03fc20 (id 0x401, CPU0 flag 0x04, marker stub address); test configuration only',
-    ('__arm_ioremap', 'q20_tzdiag_dump'): 'q20_tzdiag=on only: maps the TZ diagnostic page at physical 0x2A03D000 and reads the per-CPU warmboot records (readl only) for the log; test configuration only',
-    ('__arm_ioremap', 'q20_tzpage_set_stub'): 'q20_tzpage=on only: maps the same page and writes CPU0\'s warmboot jump address and saved first instruction (the two words BB10 keeps for CPU1) before the collapse; test configuration only',
-    ('__arm_ioremap', 'q20_suspend_init'): 'q20_tzpage=on only (inlined q20_tzpage_set_stub): maps the TZ diagnostic page at physical 0x2A03D000 to write CPU0\'s warmboot jump address and saved first instruction before the collapse; test configuration only',
+    ('scm_set_boot_addr', 'q20_suspend_init'): 'q20_tzstub=on only: registers the six-instruction marker stub as the TrustZone warm-boot address instead of msm_pm_boot_init\'s msm_pm_boot_entry; test aid',
+    ('msm_rpm_set', 'q20_suspend_init'): 'q20_rpmctl=<n> only: writes RPM_CTL in the active set before the collapse (BB10 keeps it at 6); test aid',
+    ('scm_call_cmd_phys', 'q20_suspend_init'): 'q20_tzimem=on only: sends the prepared SCM_BOOT_ADDR command QNX keeps at physical 0x2a03fc20 (id 0x401, CPU0 flag 0x04, marker stub address); test aid',
+    ('__arm_ioremap', 'q20_tzdiag_dump'): 'q20_tzdiag=on only: maps the TZ diagnostic page at physical 0x2A03D000 and reads the per-CPU warmboot records (readl only) for the log; test aid',
+    ('__arm_ioremap', 'q20_tzpage_set_stub'): 'q20_tzpage=on only: maps the same page and writes CPU0\'s warmboot jump address and saved first instruction (the two words BB10 keeps for CPU1) before the collapse; test aid',
+    ('__arm_ioremap', 'q20_suspend_init'): 'q20_tzpage=on only (inlined q20_tzpage_set_stub): maps the TZ diagnostic page at physical 0x2A03D000 to write CPU0\'s warmboot jump address and saved first instruction before the collapse; test aid',
 })
 for _k, _v in list(CALL_OK_ANDROID.items()):
     if _k[1] == 'q20_suspend_init':
@@ -1832,8 +1834,8 @@ IOMAP_OK = [
 
 # Accepted with --android only. In the minimal configuration these functions must not be on the init path, so they are not in the list above.
 IOMAP_OK_ANDROID = [
-    ('RPM', r'^q20_suspend(_deep)?_init$', 'test configuration only (CONFIG_Q20_SUSPEND): reads the request, acknowledge and control words of RPM_CTL (hardware id 18) at 0x600/0xa00/0x400 for the log, and with q20_rpmctl=<n> writes that word in the active set through msm_rpm_set'),
-    ('IMEM', r'^q20_suspend(_deep)?_init$', 'test configuration only (q20_tzimem): reads the IMEM page at 0x2a03f000 and writes the prepared SCM_BOOT_ADDR command at 0x2a03fc20 with the marker stub address, then sends it with scm_call_cmd_phys()'),
+    ('RPM', r'^q20_suspend(_deep)?_init$', 'CONFIG_Q20_SUSPEND (both Android profiles, only q20_suspend=deep): reads the request, acknowledge and control words of RPM_CTL (hardware id 18) at 0x600/0xa00/0x400 for the log, and with q20_rpmctl=<n> writes that word in the active set through msm_rpm_set'),
+    ('IMEM', r'^q20_suspend(_deep)?_init$', 'q20_tzimem test aid only (requires CONFIG_Q20_SUSPEND): reads the IMEM page at 0x2a03f000 and writes the prepared SCM_BOOT_ADDR command at 0x2a03fc20 with the marker stub address, then sends it with scm_call_cmd_phys()'),
     ('TLMM', r'^__msm_gpio_(get_inout|set_inout|set_config_direction|get_intr_cfg_enable|set_intr_cfg_enable'
              r'|set_intr_cfg_type|get_intr_status|set_intr_status|set_polarity)$',
      'gpio-msm-v2.c: only GPIO_IN_OUT, GPIO_INTR_CFG and GPIO_INTR_STATUS of the pins requested through the gpiolib and irq callbacks (79, 42, 83-88)'),

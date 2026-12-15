@@ -423,10 +423,12 @@ SWITCH_OPTIONS = {
     'q20_mmfab': (('Q20_CLK_MEASURE',), ()),
     'q20_usb': (('Q20_USB',), ('off',)),
     'q20_usb_replug': (('Q20_USB_WATCH',), ('off',)),
-    'q20_suspend': (('Q20_STAY_AWAKE',), ('allow',)),
+    'q20_suspend': (('Q20_SUSPEND',), ('allow', 'never')),
     'q20_rpm_mem': (('Q20_SUSPEND',), ('25',)),
     'q20_rpm_levels': (('Q20_SUSPEND',), ('9',)),
     'q20_wake': (('Q20_SUSPEND',), ('off',)),
+    'q20_cpu1rpm': (('Q20_SUSPEND',), ('0',)),
+    'q20_waitcpu1': (('Q20_SUSPEND',), ('0',)),
     'q20_pc': (('Q20_SUSPEND',), ('both',)),
     'q20_multi_pc': (('Q20_SUSPEND',), ('off',)),
     'q20_tzstub': (('Q20_SUSPEND',), ('off',)),
@@ -442,6 +444,7 @@ SWITCH_OPTIONS = {
     'q20_railfix': (('Q20_SUSPEND',), ('off',)),
     'q20_diag': (('Q20_SUSPEND',), ('off',)),
     'q20_l2first': (('Q20_SUSPEND',), ('off',)),
+    'q20mpmfirst': (('Q20_SUSPEND',), ('off',)),
     'q20_exact': (('Q20_SUSPEND',), ('off',)),
     'q20_spmhs': (('Q20_SUSPEND',), ('on',)),
     'q20_cpupm': (('Q20_SUSPEND',), ('off',)),
@@ -465,10 +468,14 @@ SWITCH_OPTIONS = {
     'q20_charge': (('Q20_CHARGE',), ('off',)),
     'q20_standby': (('Q20_STANDBY',), ('off',)),
     'q20_modem': (('Q20_MODEM',), ('off',)),
+    'q20_modem_allow': (('Q20_MODEM',), ()),
     'kgsl.perprocess': (('KGSL_PER_PROCESS_PAGE_TABLE',), ('0',)),
 }
 # Switches named by a prefix (module parameters): prefix -> options.
-SWITCH_PREFIX_OPTIONS = {'board_q20_display.': ('Q20_FB',), 'kgsl.': ('MSM_KGSL',)}
+SWITCH_PREFIX_OPTIONS = {'board_q20_display.': ('Q20_FB',), 'board_q20_suspend.': ('Q20_SUSPEND',),
+                         'mpm.': ('MSM_MPM',), 'pm_8x60.': ('MSM_PM8X60',),
+                         'rpm_resources.': ('MSM_RPM',), 'spm_v2.': ('MSM_SPM_V2',),
+                         'kgsl.': ('MSM_KGSL',)}
 # Read by board-q20.c, which every Q20 kernel has, or addresses the tools put on the command line.
 SWITCH_ALWAYS = ('q20_wdt', 'q20_wdt_max', 'q20_ramcon', 'q20_park')
 # One value, or one word of a comma-separated value, that needs an option of its own:

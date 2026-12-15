@@ -1,0 +1,40 @@
+From d3d49fee01ce4fb1dece635b234c6c36353d29a5 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 15:37:43 +0000
+Subject: [PATCH] ARM: msm: Q20: fix the minimal build without
+ CONFIG_Q20_SUSPEND
+
+With CONFIG_Q20_SUSPEND off (q20_defconfig), the only goto to
+flush_buffer_free was compiled out and the label triggered an unused
+label warning, which is an error here.  Free the request buffer on
+the error path directly and drop the label.
+---
+ arch/arm/mach-msm/rpm_resources.c | 5 ++---
+ 1 file changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm/mach-msm/rpm_resources.c b/arch/arm/mach-msm/rpm_resources.c
+index 4256e4b..01c89f4 100644
+--- a/arch/arm/mach-msm/rpm_resources.c
++++ b/arch/arm/mach-msm/rpm_resources.c
+@@ -654,7 +654,8 @@ static int msm_rpmrs_flush_buffer(
+ 		n = q20_suspend_sleep_extra(req, count + extra);
+ 		if (n < 0) {
+ 			rc = n;
+-			goto flush_buffer_free;
++			kfree(req);
++			goto flush_buffer_restore;
+ 		}
+ 	}
+ #endif
+@@ -682,8 +683,6 @@ static int msm_rpmrs_flush_buffer(
+ 		i = find_next_bit(msm_rpmrs_buffered, MSM_RPM_ID_LAST, i + 1);
+ 	}
+ 	rc = msm_rpm_set_noirq(MSM_RPM_CTX_SET_SLEEP, req, n + count);
+-
+-flush_buffer_free:
+ 	kfree(req);
+ 
+ 	if (rc)
+-- 
+2.7.4
+
