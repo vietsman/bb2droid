@@ -598,5 +598,19 @@ diagnostics used to test this.  Patch 0208 implements the BB10 lifecycle:
 * arm the MPM wake request once from `q20_suspend_levels_init()` while RPM
   is awake.
 
-Patch 0208 has not been built or run on the phone yet; this note records
-the firmware analysis and the code change only.
+`libpmic_drv.so: pmic_interrupt_thread()` (`0x128c4`) calls
+`gpiolib_get_interrupt_cfg()` and then `InterruptAttachEvent(irq, ...)`
+(which enables/unmasks the GIC direct-connect IRQ) after
+`configUsrIrqGpio()` has already armed MPM pin 5.  Thus BB10's MPM arming
+does not wait for the GIC IRQ to be attached; Linux does not need to
+request GPIO 104's direct-connect IRQ just to arm MPM.
+
+Patch 0208 has been built and passed the static checks:
+
+* `q20_android_test_defconfig` zImage:
+  `88676d0b8e7822a858f94ccad9692529898626698ea25aba3487ab5e7efd45ad`
+* `check-image.py --android --test`: 0 FAIL, 0 WARN
+* `check-android-config.py --test`: 0 required/forbidden failures
+
+It has not been run on the phone yet; this note records the firmware
+analysis, the code change, and the host-side build/check results.
