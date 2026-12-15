@@ -30,13 +30,13 @@ release.json (schema 1):
                          physmem-read (the BB10 tools); boot-chooser.sh, start.sh, settings.example;
                          boot.bundle; boot-chooser.bar; system.img; vendor.img
                          optional: autostart-hook (libslog2.so.1)
-                         optional, all three for an installation on the internal storage (fork,
-                         docs/emmc-install.md): emmc-map (the BB10 tool bb10/emmc-map), boot-emmc.bundle (a boot
-                         bundle for the internal storage whose ramdisk holds an empty map slot,
-                         android/ramdisk/mk-q20-ramdisk.py --emmc-map-slot), vendor-emmc.img (the vendor image
-                         built with Q20_STORAGE=emmc). system.img is the same for both
+                         optional, for an installation on the internal storage (fork,
+                         docs/emmc-install.md): emmc-map (the BB10 tool bb10/emmc-map). A release with it
+                         has the eMMC boot.bundle (its ramdisk holds an empty map slot,
+                         android/ramdisk/mk-q20-ramdisk.py --emmc-map-slot) and the vendor image built
+                         with Q20_STORAGE=emmc. system.img is the same for both
   role boot-chooser.bar  also "dname" and "package_id" (what the BB10 package installs as)
-  roles system.img, vendor.img, vendor-emmc.img
+  roles system.img, vendor.img
                          may be xz-compressed: "packed": "xz", with "size"/"sha256" of the file as
                          it is in the folder and "unpacked_size"/"unpacked_sha256" of the image
 
@@ -54,10 +54,10 @@ from .transport import Refusal
 REQUIRED = ('sha256-file', 'handoff-loader', 'pmem-object', 'tzwdt-state', 'physmem-read',
             'boot-chooser.sh', 'start.sh', 'settings.example', 'boot.bundle', 'boot-chooser.bar',
             'system.img', 'vendor.img')
-OPTIONAL = ('autostart-hook', 'emmc-map', 'boot-emmc.bundle', 'vendor-emmc.img')
-# what an installation on the internal storage needs besides the required roles
-EMMC = ('emmc-map', 'boot-emmc.bundle', 'vendor-emmc.img')
-IMAGES = ('system.img', 'vendor.img', 'vendor-emmc.img')
+OPTIONAL = ('autostart-hook', 'emmc-map')
+# an installation on the internal storage carries this; its boot.bundle and vendor.img are then the eMMC ones
+EMMC = ('emmc-map',)
+IMAGES = ('system.img', 'vendor.img')
 FLAVOURS = ('standard', 'dev')
 # The files device-install.sh places, by role (the role is also the name in the stage folder).
 PLACED = ('sha256-file', 'boot-chooser.sh', 'start.sh', 'handoff-loader', 'pmem-object', 'tzwdt-state',

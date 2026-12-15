@@ -343,14 +343,14 @@ def tearDownModule():
 
 
 def run(flavour, version='0.1.0-test', out=None, replace=None, more=(), environment=None, program=None,
-        record='default', boot='default', emmc=False, emmc_record='default', emmc_boot='default', tree='default'):
+        record='default', boot='default', emmc=False, tree='default'):
     """Runs assemble.py. Returns (exit status, output, folder).
 
     A standard run gets the standard fixtures (images, boot configuration, build record) unless
-    record or boot say otherwise (None leaves the option out). With emmc the run also gets the
-    files of the installation on the internal storage, the Android 11 tree, 1 MiB system images and,
-    for standard, the eMMC boot configuration and build record (emmc_record, emmc_boot and tree
-    say otherwise)."""
+    record or boot say otherwise (None leaves the option out). With emmc the run gets the eMMC
+    ramdisk and vendor image in place of the card ones, --storage emmc, the Android 11 tree,
+    1 MiB system images and, for standard, the eMMC boot configuration and build record (record,
+    boot and tree say otherwise)."""
     inputs = W['in']
     W['count'] += 1
     out = out or os.path.join(W['work'], 'out-%d' % W['count'])
@@ -362,25 +362,22 @@ def run(flavour, version='0.1.0-test', out=None, replace=None, more=(), environm
              'tzwdt-state': 'tzwdt-state', 'physmem-read': 'physmem-read', 'boot-chooser.bar': 'boot-chooser.bar',
              'autostart-hook': 'libslog2.so.1', 'boot-chooser.sh': 'boot-chooser.sh', 'start.sh': 'start.sh',
              'settings.example': 'settings.example'}
+    storage = ['--storage', 'emmc'] if emmc else []
     if emmc:
         values.update({'system': 'system-std-mib.img' if standard else 'system-mib.img',
-                       'emmc-ramdisk': 'ramdisk-emmc.img',
-                       'emmc-vendor': 'vendor-emmc-std.img' if standard else 'vendor-emmc.img'})
+                       'ramdisk': 'ramdisk-emmc.img',
+                       'vendor': 'vendor-emmc-std.img' if standard else 'vendor-emmc.img'})
         roles.update({'emmc-map': 'emmc-map', 'emmc-init': 'q20-emmc-init'})
     if record == 'default':
-        record = os.path.join(inputs, 'record-standard-11.json' if emmc else 'record-standard.json') \
+        record = os.path.join(inputs, 'record-emmc-standard.json' if emmc else 'record-standard.json') \
             if standard else None
     if boot == 'default':
-        boot = os.path.join(inputs, 'standard-boot.json') if standard else None
-    if emmc_record == 'default':
-        emmc_record = os.path.join(inputs, 'record-emmc-standard.json') if standard and emmc else None
-    if emmc_boot == 'default':
-        emmc_boot = os.path.join(inputs, 'standard-emmc-boot.json') if standard and emmc else None
+        boot = os.path.join(inputs, 'standard-emmc-boot.json' if emmc else 'standard-boot.json') \
+            if standard else None
     if tree == 'default':
         tree = 'android' if emmc else None
-    more = list(more) + (['--build-record', record] if record else []) + (['--boot-config', boot] if boot else [])
-    more += (['--emmc-build-record', emmc_record] if emmc_record else []) + \
-        (['--emmc-boot-config', emmc_boot] if emmc_boot else []) + (['--device-tree', tree] if tree else [])
+    more = list(more) + storage + (['--build-record', record] if record else []) + \
+        (['--boot-config', boot] if boot else []) + (['--device-tree', tree] if tree else [])
     for key, value in (replace or {}).items():
         (values if key in values else roles)[key] = value
     arguments = [sys.executable, '-B'] + (program or [os.path.join(RELEASE, 'assemble.py')])
@@ -555,7 +552,7 @@ class Accepted(unittest.TestCase):
     # ---- the Android 11 tree and the installation on the internal storage
     def emmc_ramdisk(self, number):
         """The entries of the eMMC ramdisk run number made (work-<number>/emmc/ramdisk.img)."""
-        made = contents(os.path.join(W['work'], 'work-%d' % number, 'emmc', 'ramdisk.img'))
+        made = contents(os.path.join(W['work'], 'work-%d' % number, 'ramdisk.img'))
         return made, assemble.emmc_ramdisk_entries(made)
 
     def test_android_11(self):
@@ -576,10 +573,10 @@ class Accepted(unittest.TestCase):
         self.assertEqual(status, 0, output)
         number = W['count']
         chosen = releaselib.Release(out, 'dev')
-        self.assertEqual(chosen.verify(lambda text: None), 16)
+        self.assertEqual(chosen.verify(lambda text: None), 14)
         self.assertTrue(chosen.has_emmc())
         self.assertEqual(chosen.data('emmc-map'), contents(os.path.join(W['in'], 'emmc-map')))
-        self.assertEqual(chosen.data('vendor-emmc.img'), contents(os.path.join(W['in'], 'vendor-emmc.img')))
+        self.assertEqual(chosen.data('vendor.img'), contents(os.path.join(W['in'], 'vendor-emmc.img')))
         # The eMMC ramdisk: the build's files in the gzip archive with emmc-init as /init, then the empty map slot.
         made, (files, second) = self.emmc_ramdisk(number)
         self.assertEqual(files['init'], contents(os.path.join(W['in'], 'q20-emmc-init')))
@@ -589,42 +586,45 @@ class Accepted(unittest.TestCase):
         self.assertEqual(second, [('emmc.map', emmclib.MAP_SLOT_LINE +
                                    bytes(emmclib.MAP_SLOT_BYTES - len(emmclib.MAP_SLOT_LINE)))])
         # The installer can put a phone's map into the bundle; only the slot and the checksums change.
-        bundle = chosen.data('boot-emmc.bundle')
+        bundle = chosen.data('boot.bundle')
         self.assertIn(made, bundle)
         text = b'BB2DROID-EMMC-MAP 1\ndevice /dev/emmc/user0 offset 2883584 size 27652096\ncrc32 00000000\n'
         filled = emmclib.fill_slot(bundle, text)
         self.assertEqual(len(filled), len(bundle))
         self.assertLess(sum(1 for a, b in zip(filled, bundle) if a != b), len(text) + 8)
         info = folder_bytes(out)['release-info.txt'].decode()
-        for line in ('emmc_usb_root_shell=1', 'emmc_ramdisk_debug=1', 'emmc_build_record=none',
-                     'emmc_bluetooth_hal=0', 'emmc_command_line_q20_bt=on',
+        for line in ('usb_root_shell=1', 'ramdisk_debug=1', 'build_record=none',
+                     'bluetooth_hal=0', 'command_line_q20_bt=on', 'storage=emmc',
                      'emmc_init_sha256=%s' % hashlib.sha256(files['init']).hexdigest(),
-                     'emmc_ramdisk_sha256=%s size=%d' % (hashlib.sha256(made).hexdigest(), len(made)),
-                     'emmc_boot_config=development-emmc.json sha256=%s' % hashlib.sha256(contents(os.path.join(
+                     'ramdisk_sha256=%s size=%d' % (hashlib.sha256(made).hexdigest(), len(made)),
+                     'boot_config=development-emmc.json sha256=%s' % hashlib.sha256(contents(os.path.join(
                          ROOT, 'devices', 'classic', 'boot', 'development-emmc.json'))).hexdigest()):
             self.assertIn(line + '\n', info)
-        words = [line for line in info.splitlines() if line.startswith('emmc_command_line=')][0].split()
+        words = [line for line in info.splitlines() if line.startswith('command_line=')][0].split()
         for word in ('q20_emmc=rw', 'q20_sd=off', 'androidboot.q20.usb=acm', 'q20_park=0xbff7b000'):
             self.assertIn(word, words)
-        self.assertIn('NOTE: no build record of the eMMC images', output)
+        self.assertIn('NOTE: no build record', output)
         self.assertIn('open to anyone with a USB cable', output)
 
-    def test_emmc_files_leave_the_others_as_they_are(self):
-        """The same inputs without the eMMC options give the same files, less the three of the internal storage."""
+    def test_emmc_release_differs_only_where_the_storage_does(self):
+        """The same inputs with --storage emmc give the same folder, except the two eMMC images and emmc-map."""
         status, output, with_emmc = run('dev', emmc=True)
         self.assertEqual(status, 0, output)
         status, output, without = run('dev', tree='android', replace={'system': 'system-mib.img'})
         self.assertEqual(status, 0, output)
+        self.assertTrue(releaselib.Release(with_emmc, 'dev').has_emmc())
         self.assertFalse(releaselib.Release(without, 'dev').has_emmc())
         first, second = folder_bytes(with_emmc), folder_bytes(without)
-        self.assertEqual(sorted(set(first) - set(second)), ['boot-emmc.bundle', 'emmc-map', 'vendor-emmc.img'])
+        self.assertEqual(sorted(set(first) - set(second)), ['emmc-map'])
         for name in second:
-            if name not in ('release.json', 'release-info.txt'):
-                self.assertEqual(first[name], second[name], name)
-        assets = json.loads(first['release.json'])['assets']
-        self.assertEqual(assets[:-3], json.loads(second['release.json'])['assets'])
-        self.assertEqual([asset['role'] for asset in assets[-3:]], ['emmc-map', 'boot-emmc.bundle', 'vendor-emmc.img'])
-        self.assertTrue(first['release-info.txt'].startswith(second['release-info.txt']))
+            if name in ('boot.bundle', 'vendor.img', 'release.json', 'release-info.txt'):
+                continue
+            self.assertEqual(first[name], second[name], name)
+        self.assertNotEqual(first['boot.bundle'], second['boot.bundle'])
+        self.assertNotEqual(first['vendor.img'], second['vendor.img'])
+        roles = [asset['role'] for asset in json.loads(first['release.json'])['assets']]
+        self.assertIn('emmc-map', roles)
+        self.assertNotIn('emmc-map', [asset['role'] for asset in json.loads(second['release.json'])['assets']])
 
     def test_emmc_same_inputs_same_bytes(self):
         first = run('dev', emmc=True, environment={'SOURCE_DATE_EPOCH': '1700000000'})
@@ -637,23 +637,23 @@ class Accepted(unittest.TestCase):
         self.assertEqual(status, 0, output)
         number = W['count']
         chosen = releaselib.Release(out, 'standard')
-        self.assertEqual(chosen.verify(lambda text: None), 16)
+        self.assertEqual(chosen.verify(lambda text: None), 14)
         self.assertTrue(chosen.has_emmc())
         with self.assertRaises(Refusal):
             releaselib.Release(out, 'dev')
-        self.assertEqual(chosen.assets['vendor-emmc.img']['packed'], 'xz')
-        with open(chosen.image('vendor-emmc.img', os.path.join(W['work'], 'cache'), lambda text: None), 'rb') as raw:
+        self.assertEqual(chosen.assets['vendor.img']['packed'], 'xz')
+        with open(chosen.image('vendor.img', os.path.join(W['work'], 'cache'), lambda text: None), 'rb') as raw:
             self.assertEqual(raw.read(), contents(os.path.join(W['in'], 'vendor-emmc-std.img')))
         made, (files, second) = self.emmc_ramdisk(number)
         self.assertFalse(set(files) & set(assemble.DEBUG_RAMDISK_FILES))
         self.assertEqual(files['init'], contents(os.path.join(W['in'], 'q20-emmc-init')))
         self.assertEqual([name for name, _body in second], ['emmc.map'])
-        self.assertIn(made, chosen.data('boot-emmc.bundle'))
-        emmclib.fill_slot(chosen.data('boot-emmc.bundle'), assemble.SAMPLE_MAP)
+        self.assertIn(made, chosen.data('boot.bundle'))
+        emmclib.fill_slot(chosen.data('boot.bundle'), assemble.SAMPLE_MAP)
         info = folder_bytes(out)['release-info.txt'].decode()
-        for line in ('emmc_usb_root_shell=0', 'emmc_ramdisk_debug=0', 'device_tree_matches_repository=1',
-                     'emmc_device_tree_matches_repository=1', 'emmc_apps=4', 'emmc_not_for_publication=none',
-                     'emmc_build_record_switches=BB2DROID_FLAVOUR=standard BB2DROID_SIGNING_KEYS=vendor/bb2droid-keys '
+        for line in ('usb_root_shell=0', 'ramdisk_debug=0', 'device_tree_matches_repository=1',
+                     'apps=4', 'not_for_publication=none', 'storage=emmc',
+                     'build_record_switches=BB2DROID_FLAVOUR=standard BB2DROID_SIGNING_KEYS=vendor/bb2droid-keys '
                      'Q20_STORAGE=emmc', 'image_ro.vendor.q20.flavour=standard'):
             self.assertIn(line + '\n', info)
         self.assertNotIn('open to anyone with a USB cable', output)
@@ -662,9 +662,9 @@ class Accepted(unittest.TestCase):
         """The eMMC build may make only vendor.img and the ramdisk; then its record installs no app."""
         record = emmc_record(os.path.join(W['in'], 'records', 'emmc-two-images.json'),
                              change=lambda r: r['images'].pop('system.img'))
-        status, output, out = run('standard', emmc=True, emmc_record=record)
+        status, output, out = run('standard', emmc=True, record=record)
         self.assertEqual(status, 0, output)
-        self.assertIn('emmc_apps=0\n', folder_bytes(out)['release-info.txt'].decode())
+        self.assertIn('apps=0\n', folder_bytes(out)['release-info.txt'].decode())
 
 
 class Refused(unittest.TestCase):
@@ -676,54 +676,49 @@ class Refused(unittest.TestCase):
         self.assertFalse(os.path.lexists(out + '.part'), 'a refused release left a partial folder')
 
     # ---- the device tree and the installation on the internal storage
-    def test_emmc_options_go_together(self):
+    def test_emmc_input_needs_the_storage(self):
         inputs = W['in']
-        self.refused('needs both --emmc-ramdisk and --emmc-vendor', 'dev', tree='android',
-                     more=['--emmc-ramdisk', os.path.join(inputs, 'ramdisk-emmc.img')])
-        self.refused('needs both --emmc-ramdisk and --emmc-vendor', 'dev', tree='android',
-                     more=['--emmc-vendor', os.path.join(inputs, 'vendor-emmc.img')])
-        self.refused('go with --emmc-ramdisk', 'standard', more=['--emmc-build-record',
-                                                                 os.path.join(inputs, 'record-emmc-standard.json')])
-        self.refused('go with --emmc-ramdisk', 'dev', more=['--emmc-boot-config', os.path.join(
-            ROOT, 'devices', 'classic', 'boot', 'development-emmc.json')])
-        self.refused('--input emmc-map goes with', 'dev', more=['--input', 'emmc-map=' + os.path.join(inputs, 'emmc-map')])
+        self.refused('--input emmc-map goes with --storage emmc', 'dev',
+                     more=['--input', 'emmc-map=' + os.path.join(inputs, 'emmc-map')])
+        self.refused('--input emmc-init goes with --storage emmc', 'dev',
+                     more=['--input', 'emmc-init=' + os.path.join(inputs, 'q20-emmc-init')])
 
     def test_emmc_ramdisk_fstab(self):
         self.refused('/fstab.classic in the ramdisk differs from', 'dev', emmc=True,
-                     replace={'emmc-ramdisk': 'ramdisk.img'})
-        self.refused('/fstab.classic in the ramdisk differs from', 'dev', emmc=True,
+                     replace={'ramdisk': 'ramdisk.img'})
+        self.refused('/fstab.classic in the ramdisk differs from', 'dev',
                      replace={'ramdisk': 'ramdisk-emmc.img'})
 
     def test_emmc_images(self):
-        self.refused('vendor-emmc.img does not hold %s/rootdir/etc/fstab.classic.emmc' % TREE_11, 'dev', emmc=True,
-                     replace={'emmc-vendor': 'vendor-emmc-nofstab.img'})
-        self.refused('vendor.img holds the eMMC fstab', 'dev', emmc=True,
+        self.refused('vendor.img does not hold %s/rootdir/etc/fstab.classic.emmc' % TREE_11, 'dev', emmc=True,
+                     replace={'vendor': 'vendor-emmc-nofstab.img'})
+        self.refused('vendor.img holds the eMMC fstab', 'dev',
                      replace={'vendor': 'vendor-card-emmc-fstab.img'})
-        self.refused('vendor-emmc.img is %d bytes, not a whole number of MiB' % (MIB + 4096), 'dev', emmc=True,
-                     replace={'emmc-vendor': 'vendor-emmc-odd.img'})
+        self.refused('vendor.img is %d bytes, not a whole number of MiB' % (MIB + 4096), 'dev', emmc=True,
+                     replace={'vendor': 'vendor-emmc-odd.img'})
         self.refused('system.img is 65536 bytes, not a whole number of MiB', 'dev', emmc=True,
                      replace={'system': 'system.img'})
-        self.refused('vendor-emmc.img is not a raw ext4 image: the installer', 'dev', emmc=True,
-                     replace={'emmc-vendor': 'vendor-emmc-sparse.img'})
-        self.refused('vendor-emmc.img is not a raw ext4 image, so its bytes', 'standard', emmc=True,
-                     replace={'emmc-vendor': 'vendor-emmc-sparse.img'})
-        self.refused('built as another flavour', 'standard', emmc=True, replace={'emmc-vendor': 'vendor-emmc-dev.img'})
-        self.refused('is missing', 'dev', emmc=True, replace={'emmc-vendor': 'no-such-file'})
+        self.refused('vendor.img is not a raw ext4 image: the installer', 'dev', emmc=True,
+                     replace={'vendor': 'vendor-emmc-sparse.img'})
+        self.refused('vendor.img is not a raw ext4 image, so its bytes', 'standard', emmc=True,
+                     replace={'vendor': 'vendor-emmc-sparse.img'})
+        self.refused('built as another flavour', 'standard', emmc=True, replace={'vendor': 'vendor-emmc-dev.img'})
+        self.refused('is missing', 'dev', emmc=True, replace={'vendor': 'no-such-file'})
 
     def test_emmc_boot_configuration(self):
         boot = os.path.join(ROOT, 'devices', 'classic', 'boot')
-        self.refused('has q20_emmc=off instead of q20_emmc=rw', 'dev', emmc=True, emmc_boot=dev_boot_config(
+        self.refused('has q20_emmc=off instead of q20_emmc=rw', 'dev', emmc=True, boot=dev_boot_config(
             os.path.join(W['in'], 'boot', 'emmc-off.json'), lambda words: ['q20_emmc=off' if w == 'q20_emmc=rw' else w for w in words], 'development-emmc.json'))
         self.refused('has no q20_emmc= instead of q20_emmc=rw', 'dev', emmc=True,
-                     emmc_boot=os.path.join(boot, 'development.json'))
+                     boot=os.path.join(boot, 'development.json'))
         self.refused('has q20_sd=rw: an eMMC boot configuration has q20_sd=off', 'dev', emmc=True,
-                     emmc_boot=dev_boot_config(os.path.join(W['in'], 'boot', 'emmc-sd.json'),
+                     boot=dev_boot_config(os.path.join(W['in'], 'boot', 'emmc-sd.json'),
                                                lambda words: ['q20_sd=rw' if w == 'q20_sd=off' else w for w in words], 'development-emmc.json'))
-        self.refused('androidboot.q20.logkmsg=1', 'standard', emmc=True, emmc_boot=os.path.join(boot, 'default-emmc.json'))
+        self.refused('androidboot.q20.logkmsg=1', 'standard', emmc=True, boot=os.path.join(boot, 'default-emmc.json'))
         self.refused('androidboot.q20.usb=acm', 'standard', emmc=True,
-                     emmc_boot=os.path.join(boot, 'development-emmc.json'))
-        self.refused('the command line in the eMMC bundle has no q20_bt= instead of q20_bt=on', 'dev', emmc=True,
-                     replace={'emmc-vendor': 'vendor-emmc-bt.img'}, emmc_boot=dev_boot_config(
+                     boot=os.path.join(boot, 'development-emmc.json'))
+        self.refused('the command line in the bundle has no q20_bt= instead of q20_bt=on', 'dev', emmc=True,
+                     replace={'vendor': 'vendor-emmc-bt.img'}, boot=dev_boot_config(
                          os.path.join(W['in'], 'boot', 'emmc-no-bt.json'),
                          lambda words: [w for w in words if not w.startswith('q20_bt=')], 'development-emmc.json'))
 
@@ -744,27 +739,27 @@ class Refused(unittest.TestCase):
     def test_standard_emmc_build_record(self):
         def record(name, change=None, **arguments):
             return emmc_record(os.path.join(W['in'], 'records', 'emmc-%s.json' % name), change, **arguments)
-        self.refused('give the build record of the eMMC images', 'standard', emmc=True, emmc_record=None)
+        self.refused('give the build record of the images', 'standard', emmc=True, record=None)
         self.refused('the eMMC build record says Q20_STORAGE=(not set), not emmc', 'standard', emmc=True,
-                     emmc_record=record('no-storage', lambda r: r['switches'].pop('Q20_STORAGE')))
-        self.refused('says Q20_STORAGE=sd, not emmc', 'dev', emmc=True, emmc_record=record(
+                     record=record('no-storage', lambda r: r['switches'].pop('Q20_STORAGE')))
+        self.refused('says Q20_STORAGE=sd, not emmc', 'dev', emmc=True, record=record(
             'dev-sd', lambda r: r['switches'].update(Q20_STORAGE='sd'), flavour_name='dev', system='system-mib.img',
             vendor='vendor-emmc.img'))
-        self.refused('vendor-emmc.img is not the image the eMMC build record names', 'standard', emmc=True,
-                     emmc_record=record('other-vendor', vendor='vendor-std.img'))
+        self.refused('vendor.img is not the image the eMMC build record names', 'standard', emmc=True,
+                     record=record('other-vendor', vendor='vendor-std.img'))
         self.refused('system.img is not the image the eMMC build record names', 'standard', emmc=True,
-                     emmc_record=record('other-system', system='system-std.img'))
+                     record=record('other-system', system='system-std.img'))
         self.refused('the eMMC ramdisk given is not the ramdisk.img the eMMC build record names', 'standard', emmc=True,
-                     emmc_record=record('other-ramdisk', ramdisk_name='ramdisk.img'))
+                     record=record('other-ramdisk', ramdisk_name='ramdisk.img'))
         self.refused('the eMMC build record is for the dev flavour', 'standard', emmc=True,
-                     emmc_record=record('dev', flavour_name='dev'))
-        self.refused('/vendor/etc/wifi/bcmdhd_sta.bin', 'standard', emmc=True, emmc_record=record(
+                     record=record('dev', flavour_name='dev'))
+        self.refused('/vendor/etc/wifi/bcmdhd_sta.bin', 'standard', emmc=True, record=record(
             'radio', lambda r: r['images']['vendor.img']['files'].append('/vendor/etc/wifi/bcmdhd_sta.bin')))
         self.refused('the eMMC build record says the images were signed with the AOSP test keys', 'standard', emmc=True,
-                     emmc_record=record('aosp-test', lambda r: r['signing'].update(kind='aosp-test', aosp_test=True)))
+                     record=record('aosp-test', lambda r: r['signing'].update(kind='aosp-test', aosp_test=True)))
         self.refused('the eMMC build record has no list of app certificates', 'standard', emmc=True,
-                     emmc_record=record('no-apps', lambda r: r.update(apk_certificates=None)))
-        self.refused('the eMMC build record says the platform certificate', 'standard', emmc=True, emmc_record=record(
+                     record=record('no-apps', lambda r: r.update(apk_certificates=None)))
+        self.refused('the eMMC build record says the platform certificate', 'standard', emmc=True, record=record(
             'cert', lambda r: r['signing'].update(platform_cert_sha256='0' * 64)))
 
     # ---- rules of the standard flavour
@@ -1001,12 +996,14 @@ class EmmcPieces(unittest.TestCase):
     def test_map_slot(self):
         status, output, out = run('dev', emmc=True)
         self.assertEqual(status, 0, output)
-        bundle = releaselib.Release(out, 'dev').data('boot-emmc.bundle')
+        bundle = releaselib.Release(out, 'dev').data('boot.bundle')
         assemble.check_map_slot(bundle)
         with self.assertRaisesRegex(assemble.Refused, 'no map slot'):
             assemble.check_map_slot(emmclib.fill_slot(bundle, assemble.SAMPLE_MAP))
+        status, output, sd = run('dev')
+        self.assertEqual(status, 0, output)
         with self.assertRaisesRegex(assemble.Refused, 'no map slot'):
-            assemble.check_map_slot(releaselib.Release(out, 'dev').data('boot.bundle'))
+            assemble.check_map_slot(releaselib.Release(sd, 'dev').data('boot.bundle'))
         at = bundle.index(emmclib.MAP_SLOT_LINE) + 100
         with self.assertRaisesRegex(assemble.Refused, 'not empty'):
             assemble.check_map_slot(bundle[:at] + b'x' + bundle[at + 1:])
@@ -1019,7 +1016,7 @@ class EmmcPieces(unittest.TestCase):
             assemble.emmc_ramdisk_entries(b'070701' + bytes(200))
         status, output, out = run('dev', emmc=True)
         self.assertEqual(status, 0, output)
-        made = contents(os.path.join(W['work'], 'work-%d' % W['count'], 'emmc', 'ramdisk.img'))
+        made = contents(os.path.join(W['work'], 'work-%d' % W['count'], 'ramdisk.img'))
         pieces = {'init': contents(os.path.join(W['in'], 'q20-emmc-init')), 'fstab': contents(EMMC_FSTAB),
                   'fstab_name': 'the eMMC fstab'}
         self.assertIn('init.android', assemble.check_emmc_ramdisk(made, pieces))

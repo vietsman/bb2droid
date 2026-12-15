@@ -249,6 +249,10 @@ are in UTC.
 
 ### Changed
 
+- One release is for one storage. `assemble.py --storage sd|emmc` replaces the four `--emmc-*`
+  options, and the roles are the same for both: `boot.bundle`, `vendor.img` and the shared
+  `system.img`. An eMMC release carries `emmc-map` as its only extra role
+  (`installer/lib/release.py`), and the installer refuses a release of the other storage.
 - Hardware values come from the phone instead of a compiled-in board variant: `emmc-map` uses
   the partition entry of the driver (`--offset` is only a default for a driver that reports
   none), `q20-emmc-init` checks the map against the device size it reads, the kernel's write

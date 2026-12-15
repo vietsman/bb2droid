@@ -224,9 +224,11 @@ class Installer:
     def run(self):
         ui = self.ui
         if self.storage == 'emmc' and not self.release.has_emmc():
-            raise Refusal('no-emmc-asset', 'This release has no files for the internal storage (emmc-map, '
-                                           'boot-emmc.bundle, vendor-emmc.img). Use a release that has them, or '
-                                           'install to the microSD card.')
+            raise Refusal('no-emmc-asset', 'This release has no files for the internal storage (it has no '
+                                           'emmc-map). Use a release that has them, or install to the microSD card.')
+        if self.storage != 'emmc' and self.release.has_emmc():
+            raise Refusal('emmc-release', 'This release is for the internal storage (it carries emmc-map). '
+                                          'Give --storage emmc, or use a release for the microSD card.')
         if self.release.flavour == 'dev' and not self.dry:
             cardlib.confirm(ui, ['The dev flavour starts Android with a root shell on the USB port, a debug '
                                  'ramdisk and input logging: the phone is then open to anyone with a cable.'],
@@ -537,13 +539,13 @@ class Installer:
     def emmc_images(self):
         """Sizes and hashes of the images of the internal storage, from release.json."""
         release = self.release
-        sizes = {'system': release.unpacked_size('system.img'), 'vendor': release.unpacked_size('vendor-emmc.img')}
+        sizes = {'system': release.unpacked_size('system.img'), 'vendor': release.unpacked_size('vendor.img')}
         for name, size in sizes.items():
             if size % emmclib.MIB:
                 raise Refusal('release', 'The release is refused: the %s image is not a whole number of MiB, which '
                                          'the internal storage needs.' % name)
         hashes = {}
-        for name, role in (('system', 'system.img'), ('vendor', 'vendor-emmc.img')):
+        for name, role in (('system', 'system.img'), ('vendor', 'vendor.img')):
             asset = release.assets[role]
             hashes[name] = asset.get('unpacked_sha256', asset['sha256'])
         return sizes, hashes
@@ -597,7 +599,7 @@ class Installer:
             records = self.emmc_staged('create %s %d' % (name, sizes[name]))
             if (records.first('emmc-create') or {}).get('action') == 'created':
                 created.add(name)
-        for name, role in (('system', 'system.img'), ('vendor', 'vendor-emmc.img')):
+        for name, role in (('system', 'system.img'), ('vendor', 'vendor.img')):
             path = self.release.image(role, self.cache, ui.say)
             ui.say('Reading the %s image ...' % name)
             want = emmclib.run_hashes(path, sizes[name])
@@ -692,7 +694,7 @@ class Installer:
         if self.map_text is None:
             return self.outcome('bundle', 'would-act')
         try:
-            bundle = emmclib.fill_slot(self.release.data('boot-emmc.bundle'), self.map_text)
+            bundle = emmclib.fill_slot(self.release.data('boot.bundle'), self.map_text)
         except emmclib.MapError as problem:
             raise Refusal('release', 'The release is refused: its eMMC boot bundle cannot take the map (%s).' % problem)
         files = (('boot.bundle', bundle), ('emmc.map', self.map_text))

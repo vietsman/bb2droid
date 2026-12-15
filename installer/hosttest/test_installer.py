@@ -2033,7 +2033,7 @@ class Emmc(Case):
     def assertInstalled(self, phone, userdata=1 << 30):
         chosen = releaselib.Release(W['release-emmc'], 'standard')
         cache = os.path.join(phone.config, 'cache')
-        for name, role in (('system', 'system.img'), ('vendor', 'vendor-emmc.img')):
+        for name, role in (('system', 'system.img'), ('vendor', 'vendor.img')):
             with open(chosen.image(role, cache, lambda text: None), 'rb') as image:
                 self.assertEqual(phone.read('%s/%s.img' % (EMMC_DIR, name)), image.read(), name)
         self.assertEqual(os.path.getsize(phone.path(EMMC_DIR + '/userdata.img')), userdata)
@@ -2047,7 +2047,7 @@ class Emmc(Case):
                                                    'vendor': len(phone.read(EMMC_DIR + '/vendor.img')),
                                                    'userdata': userdata, 'firmware': 3 * MIB})
         bundle = phone.read(ADDON + '/state/boot.bundle')
-        self.assertEqual(bundle, emmclib.fill_slot(chosen.data('boot-emmc.bundle'), text))
+        self.assertEqual(bundle, emmclib.fill_slot(chosen.data('boot.bundle'), text))
         self.assertEqual(phone.read(ADDON + '/data/emmc-map'), chosen.data('emmc-map'))
         sums = dict(line.split('=', 1) for line in phone.read(ADDON + '/data/sums').decode().splitlines())
         for name, data in (('bundle', bundle), ('emmc.map', text), ('emmc-map', chosen.data('emmc-map'))):
@@ -2058,7 +2058,7 @@ class Emmc(Case):
         self.assertIn('\nstate=installed\n', manifest)
         self.assertIn('emmc - state=written system=%s vendor=%s userdata=%d map=%s\n' % (
             chosen.assets['system.img'].get('unpacked_sha256', chosen.sha256('system.img')),
-            chosen.assets['vendor-emmc.img']['unpacked_sha256'],
+            chosen.assets['vendor.img']['unpacked_sha256'],
             userdata, hashlib.sha256(text).hexdigest()), manifest)
         self.assertIn('dir /var/bb2droid created=1\n', manifest)
         self.assertFalse(os.path.exists(phone.path(ADDON + '/stage')), 'the stage folder is gone')
