@@ -247,6 +247,19 @@ before CPU0 enters its suspend collapse.  It builds to
 `/tmp/android-bundle-rpmtest7/boot.bundle.filled` (sha256
 `cdcc0df629abc3ee3769439183e86fc4252255547fb00274756279d64844d090`).
 
+The `q20_smp=hotplug` path starts CPU1 at boot through the loader release
+stub, lets `disable_nonboot_cpus()` take CPU1 down, and CPU1's
+`platform_cpu_die()` reaches `msm_pm_cpu_enter_lowpower(1)` ->
+`msm_pm_power_collapse(false)` with the same `q20_spm_pc_rpm` sequence
+bytes now confirmed in SAW1 (live BB10 SAW1 sequence memory is identical
+to SAW0's).  CPU1's TZ warmboot address is registered because
+`num_possible_cpus() == 2`; its offline vector is
+`msm_secondary_startup` and its SPM PMIC data is refreshed from SAW1 by
+patch 0197.  A limitation to keep in mind: if CPU1 wakes through
+TrustZone after an offline collapse, `msm_secondary_startup` enters the
+hotplug pen loop until released; CPU0's resume result is still the first
+thing to read from the next RAM console.
+
 ## QNX disassembly recheck after the 0194 RAM console
 
 Re-reading the QNX symbols with the symbol table fully parsed (the earlier
