@@ -90,7 +90,7 @@ perf_env() {
 		for w in $(cat "$R/proc/cmdline"); do
 			case $w in
 			hlt | nohlt | nosmp) emit env key=cmdline."$w" value=1 ;;
-			q20_smp=* | q20_gpu_mhz=* | q20_mmfab=* | q20_sd_dma=* | q20_wdt_max=* | q20_suspend=* | \
+			q20_smp=* | q20_gpu_mhz=* | q20_gpu_scale=* | q20_mmfab=* | q20_sd_dma=* | q20_wdt_max=* | q20_suspend=* | \
 			q20_gpu=* | kgsl.perprocess=* | board_q20_display.flip=* | androidboot.q20.gfx=* | \
 			androidboot.q20.fps=* | androidboot.q20.anim=* | androidboot.q20.data=* | \
 			androidboot.q20.bootanim=* | androidboot.q20.suspend=* | androidboot.q20.zvnice=* | \

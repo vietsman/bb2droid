@@ -160,7 +160,8 @@ the HAL in the build record) while the last `q20_bt=` word of the command line i
 | `q20_fb=takeover` | Takes over the panel as BB10 left it (no panel reset), draws the boot picture and creates the framebuffer device. Accepted: `off`, `takeover`, `reinit`, `snap`, `manual` |
 | `fbcon=map:9` | Standard kernel switch: maps the text console to a framebuffer that does not exist, so that it never draws over the screen |
 | `q20_gpu=kgsl` | Brings up the Adreno 225 and registers the kgsl and ION devices. Accepted: `off`, `probe`, `kgsl`, `manual` |
-| `q20_gpu_mhz=192` | GPU core clock of 192 MHz instead of 128 MHz, only when the core voltage reads high enough |
+| `q20_gpu_mhz=192` | Fixed GPU core clock of 192 MHz instead of 128 MHz, only when the core voltage reads high enough |
+| `q20_gpu_scale=on` | BB10 GPU clock scaling instead of the fixed rate: PLL2 levels 266.667/200 MHz at VDD_DIG nominal and 400/266.667/200 MHz at high, starting at 266 MHz; kgsl's `q20` policy steps a level at a time from GPU busy, and the clock returns to 27 MHz PXO when kgsl sleeps. Falls back to the fixed rate when VDD_DIG is below 1.05 V or unknown; it takes precedence over `q20_gpu_mhz=`. Not run on a phone yet |
 | `kgsl.mmutype=gpummu` | The GPU uses its own MMU instead of the IOMMU |
 | `kgsl.perprocess=1` | One GPU page table per process instead of one shared by all (stronger isolation) |
 | `board_q20_display.flip=4` | Reserves four scan-out buffers so that the composer can page-flip instead of copying |
@@ -328,7 +329,7 @@ lists the conditions and the writes.
 | `q20_sensors=on` | Accelerometer, gyroscope, magnetometer, light and proximity sensors, holster switch. Accepted: `off`, `probe`, `on` |
 | `q20_batt=on,rt` | Battery gauge and charger status (read-only), with a shutdown request when the cell stays below its low-voltage limit; `rt` adds the charger's live status |
 | `q20_thermal=on` | Shutdown and emergency restart on over-temperature of the SoC or the battery |
-| `q20_rail_pmic=on` | Reads one PMIC regulator setting, used for the 192 MHz GPU clock check |
+| `q20_rail_pmic=on` | Reads one PMIC regulator setting, used for the GPU VDD_DIG check (fixed 192 MHz and scaling) |
 | `androidboot.q20.pwrkey=sleep` | The power key turns the screen off and locks; without it the key only wakes the screen |
 | `androidboot.q20.stayon=0` | Normal screen time-out. Without the switch a `dev` image keeps the screen on while powered (`1`) and a `standard` image leaves the user's setting alone (`keep`) |
 

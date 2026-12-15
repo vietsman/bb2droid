@@ -18,7 +18,9 @@ devices/classic/android/device/bluetooth/q20-bt-addr.sh mac 1
 devices/classic/android/device/BoardConfig.mk serial 1
 devices/classic/boot/README.md serial 2
 devices/classic/boot/default.json serial 1
+devices/classic/boot/default-emmc.json serial 1
 devices/classic/boot/development.json serial 1
+devices/classic/boot/development-emmc.json serial 1
 # "@" in a repository@branch reference and in a service name with a version pattern.
 devices/classic/android/device/BoardConfig.mk email 1
 devices/classic/android/device/bluetooth/sepolicy/file_contexts email 1

@@ -479,9 +479,10 @@ def check_config(cfg):
         extra.append(('HOTPLUG_CPU', 'y', 'brought up late through /sys/devices/system/cpu/cpu1/online. platsmp-q20.c refuses to take it down'))
         # Adreno 225 bring-up and kgsl
         extra.append(('Q20_GPU', 'y', 'GPU bus and core clock (PLL8 128 MHz), power domain, reset, chip ID, GPU SMMU (board-q20-gpu.c). '
-                                      'Default q20_gpu=off: no mapping, read or write, and kgsl is not initialised either. No PLL2, RPM, TZ or PMIC write. '
-                                      'Only with q20_gpu_mhz=192 (patch 0049, default 128) PLL8 1/2 = 192 MHz: VDD_DIG is read (patch 0052: the S3 word of the RPM status, request and ACK pages; '
-                                      'with q20_rail_pmic=on the PM8922 S3 register over SSBI, read only) and the rate is refused without evidence of 1.05 V or more'))
+                                      'Default q20_gpu=off: no mapping, read or write, and kgsl is not initialised either. No RPM, TZ or PMIC write. '
+                                      'Only with q20_gpu_mhz=192 (patch 0049, default 128) PLL8 1/2 = 192 MHz, or q20_gpu_scale=on (patch 0148: BB10 levels 200/266.667/400 MHz on PLL2, '
+                                      'rail-gated): VDD_DIG is read (patch 0052: the S3 word of the RPM status, request and ACK pages; with q20_rail_pmic=on the PM8922 S3 register over SSBI, '
+                                      'read only). PLL2 is started only when MODE is off and L/M/N/CONFIG are the handoff values, writes MODE only, and is left running; no RPM/TZ/PMIC write'))
         extra.append(('MSM_KGSL', 'y', 'kgsl and adreno. kgsl_core_init and kgsl_3d_init go ahead only with q20_gpu=kgsl|manual-kgsl'))
         extra.append(('MSM_KGSL_2D', 'n', 'z180 (the 2D core) is not used'))
         extra.append(('Q20_CLK_MEASURE', 'y', 'clock measurement (board-q20-clkmeas.c). Maps and creates /proc/q20_clk (root) only with q20_clkmeas=on or q20_mmfab= on the command line. '
@@ -748,6 +749,7 @@ PRESENT_DRIVERS = ['q20_secondary_entry', 'q20_smp_boot', 'q20_smp_release', 'q2
                    'q20_clk_init', 'q20_clk_show',
                    # CPU clock and rail read-out, flip interval histogram, q20_gpu_mhz=
                    'q20_cpu_peek', 'q20_cpu_measure_locked', 'q20_fb_flip_hist_show', 'q20_gpu_rate_decide', 'q20_gpu_mhz_setup',
+                   'q20_gpu_scale_setup',
                    # patch 0050: gauge, charger state, TSENS, thermal protection
                    'q20b_init', 'q20b_setup', 'q20t_setup', 'q20c_setup', 'q20b_work_fn', 'q20t_work_fn', 'q20t_read', 'q20g_read',
                    'q20b_pm_wr', 'q20c_masked_write', 'q20a_convert', 'q20b_gsbi3_resources', 'q20_pmic_irq_blk_lock',
@@ -854,7 +856,7 @@ ABSENT_NO_DRIVERS = ['q20_secondary_entry', 'q20_smp_boot', 'q20_smp_release',
                      'q20_kgsl_3d0', 'q20_gpu_ion_device', '_fw_a225_pm4_fw_bin', '_fw_a225_pfp_fw_bin',
                      'q20_clk_init', 'q20_clk_show', 'q20_clk_list',
                      'q20_cpu_peek', 'q20_cpu_measure_locked', 'q20_cpu_dom', 'q20_fb_flip_hist_show', 'q20_fb_flip_edge',
-                     'q20_gpu_rate_decide', 'q20_gpu_mhz_setup',
+                     'q20_gpu_rate_decide', 'q20_gpu_mhz_setup', 'q20_gpu_scale_setup',
                      'q20b_init', 'q20b_setup', 'q20t_setup', 'q20c_setup', 'q20b_work_fn', 'q20t_work_fn', 'q20t_read', 'q20g_read',
                      'q20b_pm_wr', 'q20c_masked_write', 'q20a_convert', 'q20b_gsbi3_resources', 'q20_pmic_irq_blk_lock',
                 # patch 0051: SDC3 BAM
@@ -2614,13 +2616,14 @@ DRIVER_CALL_OK = {
                                                   'GCC_APCS_CLK_DIAG alone (+0x1C, the debug multiplexer of the CPU clocks: TEST_CPUL2 of clock-8960.c) and restores the previous value '
                                                   'after measuring. The remaining writes go to the measurement registers of the GCC mapped by q20_clk_init (CLK_TEST, PDM_CLK_NS, RINGOSC_NS, '
                                                   'RINGOSC_TCXO_CTL) and are restored too. No HFPLL, mux, SAW, PMIC or RPM request write'),
-    ('__arm_ioremap', 'q20_gpu_rate_decide'): ('(patches 0049, 0052): once only, with q20_gpu_mhz=192 on the command line and when the core step of the GPU runs. Maps one RPM page, '
+    ('__arm_ioremap', 'q20_gpu_rate_decide'): ('(patches 0049, 0052, 0148): once only, with q20_gpu_mhz=192 or q20_gpu_scale=on and when the core step of the GPU runs. Maps one RPM page, '
                                                '0x00108000, reads the status word 0x0010808C, the request word 0x001087E4 and the ACK word 0x00108BE4 of PM8921 S3 (VDD_DIG) '
                                                'and unmaps at once (mach/q20_rails.h). No write (no RPM request is sent). With q20_rail_pmic=on on the command line it only reads seven PM8922 registers '
                                                'over SSBI (0x0E8, S3 0x1E0, S8 0x1F8, S5 0x025, S6 0x036, L23 0x0DA, L24 0x0DC. No bank select write either) and '
                                                'maps one page of SAW2 0x02089000, reads VCTL alone and unmaps at once (an address echo cpu has already read on the phone). '
-                                               'Without any evidence of 1.05-1.3 V, or with a single value saying it is lower, 192 MHz is refused and 128 MHz stays. '
-                                               'By default (no q20_gpu_mhz, or 128) nothing is mapped'),
+                                               'Without any evidence of 1.05-1.3 V, or with a single value saying it is lower, 192 MHz is refused and 128 MHz stays; '
+                                               'q20_gpu_scale=on needs the same evidence for its nominal 266/200 MHz levels and 1.15 V or more for 400 MHz. '
+                                               'By default (no q20_gpu_mhz=192 and no q20_gpu_scale=on) nothing is mapped'),
     ('__arm_ioremap', 'platform_smp_prepare_cpus'): ('second core: one page, the park page of q20_park= (CPU1 becomes possible only when it is inside the trace window and outside the banks: '
                                                      'smp_init_cpus -> q20_smp_park_ok). The only writes are the release word (+0x208) and the trace block (+0x800, 0x40 bytes)'),
     ('__arm_ioremap', 'qup_i2c_probe'): ('q20_in_gsbi11_resources and q20_in_gsbi2_resources: 0x1000 bytes of QUP 0x12460000 and 0x16180000 and '

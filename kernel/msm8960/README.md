@@ -413,6 +413,40 @@ idle loop keep their times. `cat` shows each core's mux state and clock, the che
 counts, the time at each clock and the last switches; a reboot puts the cores back on 1512 MHz.
 `echo cpu > /proc/q20_clk` measures the real core clocks independently.
 
+### GPU frequency scaling (both Android configurations, not run on a phone yet)
+
+`board-q20-gpu.c` and the `q20` kgsl power-scale policy (patch 0148) add the BB10 GPU clock
+levels and PLL2.  REA analysis of the shipped firmware gives the plan:
+
+* `GSLKernel-A225.so`'s DCVS table `gpu3d_perf_level[3]` has 200, 266 and 400 MHz (bandwidth
+  2300, 2300 and 2700 MB/s) and starts at level 1, 266 MHz (`gpu_dcvs_reset()` sets the
+  current level to 1).  The board bandwidth vote is still the fixed `q20_mmfab=`; dynamic bus
+  scaling is not part of this patch.
+* `dalconfig-classicatt.so`'s `GRP3DClockConfig` has the clock rows: 200 MHz is PLL2 x 1/4,
+  266.666 MHz PLL2 x 1/3 and 400 MHz PLL2 x 1/2 (with the PLL8 rows, including 128 MHz x 1/3
+  and 192 MHz x 1/2).  `SourceConfig` gives PLL2 as 800 MHz from PXO: L 29, M 17, N 27.
+* `libmmpm2_asic_8960.so`'s `gMmpmInitTable` caps `cc_gfx3d_clk` at 128 MHz for VDD_DIG low,
+  266 MHz for nominal and 400 MHz for high (1.15 V).  The kernel does not raise the rail; it
+  reads what BB10 left, read only, through `mach/q20_rails.h` (RPM status/request/ack words and,
+  with `q20_rail_pmic=on`, the PM8922 S3 register).
+
+| Switch | What happens |
+|---|---|
+| `q20_gpu_mhz=128` (default), `192` | The fixed GPU clock: PLL8 1/3 = 128 MHz or, with evidence of VDD_DIG 1.05 V or more, PLL8 1/2 = 192 MHz.  Unchanged from patch 0049/0052 |
+| `q20_gpu_scale=on` | Takes the VDD_DIG verdict once.  At nominal it gives kgsl two active levels, 266.667 and 200 MHz, at high adds 400 MHz, starting at 266 MHz (BB10's level 1); with fewer than 1.05 V or no evidence it refuses scaling and stays at the fixed rate.  The `q20` policy samples kgsl's busy/idle callbacks every 100 ms and moves one level at a time (busy >= 70% up, <= 25% down, 2 samples to move; `q20_gpu_sample_ms`, `q20_gpu_up_pct`, `q20_gpu_down_pct`, `q20_gpu_hold` under `/sys/module/msm_kgsl_core/parameters/`).  kgsl's `gpuclk`, `max_gpuclk`, `max_pwrlevel` and `min_pwrlevel` files act on the same levels; the last level is 27 MHz PXO when kgsl sleeps.  `q20_gpu_scale=on` takes precedence over `q20_gpu_mhz=` |
+| `q20_gpu_scale=off` (default) | No scaling policy attaches; kgsl has the old two-level fixed table |
+
+PLL2 is started lazily when the first PLL2 level is applied, only when `MODE` says it is off
+and L/M/N/CONFIG match the handoff values (L 29/M 17/N 27, CONFIG recorded in the found step):
+out of reset, 10 us, bypass off, 60 us, lock held 50 us, output on, the order
+`sr_pll_clk_enable()` uses and the camera code already uses.  Only `MODE` is written.  The
+PLL is left running once started (no repeated stop/start); it is not stopped when kgsl sleeps.
+If another user (the camera) already has PLL2 on, or PLL2 does not match the handoff, the GPU
+keeps to PLL8 and falls back to 192 MHz, counting the error.  No RPM, TrustZone, PMIC or SPM
+write is made.  Runtime clock changes skip the write log of `/proc/q20_gpu` (boot writes are
+still recorded) and `/proc/q20_gpu` has `rate:` and `scale:` lines with the rail level, levels,
+change/error counts and whether PLL2 is owned.
+
 ### Slower polls while the screen is blanked (test configuration, not run on a phone yet)
 
 `CONFIG_Q20_SCREENOFF` (`arch/arm/mach-msm/board-q20-screenoff.c`, patch 0103) lengthens the
