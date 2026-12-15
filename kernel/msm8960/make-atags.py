@@ -442,6 +442,7 @@ SWITCH_OPTIONS = {
     'q20_railfix': (('Q20_SUSPEND',), ('off',)),
     'q20_diag': (('Q20_SUSPEND',), ('off',)),
     'q20_l2first': (('Q20_SUSPEND',), ('off',)),
+    'q20_exact': (('Q20_SUSPEND',), ('off',)),
     'q20_spmhs': (('Q20_SUSPEND',), ('on',)),
     'q20_cpupm': (('Q20_SUSPEND',), ('off',)),
     'q20_tzpc': (('Q20_SUSPEND',), ('scm',)),

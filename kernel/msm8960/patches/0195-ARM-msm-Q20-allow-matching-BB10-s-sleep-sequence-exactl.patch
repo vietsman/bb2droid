@@ -1,0 +1,94 @@
+From a03719f51c3bf85c1ecc32fe6b3935ec81c4684a Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 04:52:29 +0000
+Subject: [PATCH] ARM: msm: Q20: allow matching BB10's sleep sequence exactly
+
+q20_exact=on removes the last two visible differences between the Linux
+suspend sequence and the captured BB10 CPU0 mode:
+
+* skip l2cc_suspend()/l2cc_resume() around the TrustZone call.  BB10's
+  swfi_core0 flushes the D-cache and issues the bare SMC; it does not
+  flush all and clear L2X0_CTRL first.
+* leave PXO out of the single RPM sleep request.  BB10's invalidation
+  mask clears selector 6 and none of its CPU0-mode LPRs votes PXO, while
+  Linux's level-5 aggregate adds PXO=1.
+
+It defaults off, so existing configurations are unchanged.
+---
+ arch/arm/mach-msm/pm-8x60.c       | 22 ++++++++++++++++++++--
+ arch/arm/mach-msm/rpm_resources.c |  8 ++++++++
+ 2 files changed, 28 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index 55dc974..d69e240 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -562,6 +562,22 @@ static int __init q20_multi_pc_setup(char *p)
+ }
+ early_param("q20_multi_pc", q20_multi_pc_setup);
+ 
++/*
++ * q20_exact=on: match the captured BB10 CPU0 suspend sequence in two
++ * remaining details: skip l2cc_suspend()/l2cc_resume() around the
++ * TrustZone call (BB10's swfi_core0 flushes the D-cache and takes the bare
++ * SMC without disabling the PL310 first), and leave PXO out of the RPM
++ * sleep request (BB10 invalidates selector 6 and no LPR votes it).
++ */
++int q20_exact;
++static int __init q20_exact_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_exact = 1;
++	return 0;
++}
++early_param("q20_exact", q20_exact_setup);
++
+ #ifdef CONFIG_Q20_SUSPEND
+ /*
+  * q20_tzpc=bare: use BB10's bare SMC form for SCM_CMD_TERMINATE_PC instead
+@@ -620,12 +636,14 @@ static inline bool msm_pm_l2x0_power_collapse(void)
+ 	bool collapsed = 0;
+ 
+ 	q20_breadcrumb_aux(0x3e0, 0x3e0);
+-	l2cc_suspend();
++	if (!q20_exact)
++		l2cc_suspend();
+ 	q20_breadcrumb_aux(0x3e1, 0x3e1);
+ 	q20_breadcrumb_aux(0x3e2, 0x3e2);
+ 	collapsed = msm_pm_collapse();
+ 	q20_breadcrumb_aux(0x3e3, 0x3e3);
+-	l2cc_resume();
++	if (!q20_exact)
++		l2cc_resume();
+ 
+ 	return collapsed;
+ }
+diff --git a/arch/arm/mach-msm/rpm_resources.c b/arch/arm/mach-msm/rpm_resources.c
+index e3a2831..090eb01 100644
+--- a/arch/arm/mach-msm/rpm_resources.c
++++ b/arch/arm/mach-msm/rpm_resources.c
+@@ -611,6 +611,9 @@ static void msm_rpmrs_L2_restore(struct msm_rpmrs_limits *limits,
+ }
+ #endif
+ 
++/* q20_exact=on (pm-8x60.c): leave PXO out of the sleep request. */
++extern int q20_exact;
++
+ #ifdef CONFIG_Q20_SUSPEND
+ extern int q20_suspend_sleep_extra_count(void);
+ extern int q20_suspend_sleep_extra(struct msm_rpm_iv_pair *req, int max);
+@@ -667,6 +670,11 @@ static int msm_rpmrs_flush_buffer(
+ 			pr_info("%s: reg %d: 0x%x\n",
+ 				__func__, i, vote);
+ 
++		if (q20_exact && i == MSM_RPM_ID_PXO_CLK) {
++			i = find_next_bit(msm_rpmrs_buffered,
++				MSM_RPM_ID_LAST, i + 1);
++			continue;
++		}
+ 		req[n + count].id = i;
+ 		req[n + count].value = vote;
+ 		count++;
+-- 
+2.7.4
+

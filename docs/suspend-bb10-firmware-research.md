@@ -245,6 +245,53 @@ dump stopped at the imported symbols) confirms the low-level pieces:
   `msm_pm_l2x0_power_collapse()`, it does not call `l2cc_suspend()` to disable
   the PL310 before the SMC; that is one host-side difference to examine.
 
+
+## Warmboot address, PXO and exact-sequence switch
+
+Further host checks on the released QNX symbols close the remaining
+questions from the 0194 RAM console:
+
+* **Warmboot address:** `pwrMgrUtils_init()` calls
+  `createWarmbootPagetable()`, then for each core (r6 = 0/1) builds an
+  `SCM_BOOT_ADDR` command with `set_cpu_start_addr(flags, warmbootAddrPhys)`:
+  flags `0x04` for CPU0 and `0x02` for CPU1.  `warmbootAddrPhys` is filled by
+  `mem_offset64()` from the virtual address of `pwrMgrUtils_wakeup_asm`
+  (`0x15414` in the library, physical `0x810a5414`), so QNX registers the
+  **physical code entry**, not the IMEM descriptor.  `set_cpu_start_addr`
+  fills a 24-byte SCM command with id `0x401` (service 1, command 1), flags
+  and address, and `pwrMgrUtils_smc_exec_asm` issues `smc #0` with r0=1, r1=sp,
+  r2=the command pointer.  The page tables and descriptor in IMEM at
+  `0x2a03fb00`/`0x2a03fb80` are only for QNX's wakeup code after TrustZone
+  jumps to `0x810a5414`.  Linux's `msm_pm_tz_boot_init()` registers
+  `virt_to_phys(msm_pm_boot_entry)` with `scm_set_boot_addr()` per CPU, which
+  is the same model; with `q20_smp=off` CPU0 gets `0x04`.  Linux's own
+  `msm_pm_boot_entry` restores its page table from `msm_pm_pc_pgd` and
+  `msm_pm_boot_vector`, so no IMEM table is needed.
+* **RPM selector table:** the `ResourceOffsetTable` in the 8960 power manager
+  has selector `0x20` (SMPS3) at byte offset `0x1e4` (hardware word 121) and
+  selector `0x3d` (LDO24) at `0x2cc` (hardware word 179), identical to the
+  Linux `rpm-8960.h` hardware IDs and target map.  The standalone
+  `rpmsleep_asic_8x30.so` table is for a different target layout; BB10's
+  Classic loads the table in `powermgr_asic_8960.so`.
+* **PXO:** BB10's invalidation mask (`fffefcff`) clears selector 6 and none
+  of the CPU0-mode LPRs puts a PXO word in the sleep request.  Linux's
+  level-5 quiet path instead adds PXO=1 (`reg 35`).  Since selector 6 is in
+  the invalidation mask, an absent vote leaves PXO in its active state;
+  this is a request difference even if the likely voltage effect is small.
+* **PL310:** the earlier finding stands: QNX never calls
+  `l2cc_suspend()`; it leaves `L2X0_CTRL` enabled and uses the L2 SPM mode.
+  Linux flushes all and writes `L2X0_CTRL=0` before the bare SMC.
+
+Patch 0195 adds one switch, `q20_exact=on`, which removes both remaining
+request/PL310 differences for a test: it skips
+`l2cc_suspend()`/`l2cc_resume()` and omits the PXO word from the RPM sleep
+request.  The test kernel with 195 patches has zImage sha256
+`3b1a207f17dd3181e2fb136380348913cb192afa35e4a39468443e7cce5759ea`; the
+configuration `devices/classic/boot/android-rpmtest6.json` adds
+`q20_exact=on` (cmdline length 1001) and builds to
+`/tmp/android-bundle-rpmtest6/boot.bundle.filled` (sha256
+`7019b05ab37e3095b8eb67b5a9af67be700468adc6191eb964d2be41c0a475ca`).
+
 ## Remaining host-side hypotheses after 0194
 
 The 0194 run stopped returning and was reset by WDT0, so the next questions
@@ -261,7 +308,12 @@ are still testable on the host:
   and has never run its SPM sequence or notified RPM.  The RPM firmware is
   not available on the host, so whether RPM will grant/arm CPU0's sleep
   while CPU1 is in that stub cannot be proved host-side; it remains the
-  first runtime difference to eliminate.
+  first runtime difference to eliminate.  A live pull of BB10
+  `/dev/pdbg/powerman/ulog/Sleep_Statistics` shows CPU1's idle mode has 279
+  entries while CPU0's suspend-mode counters are 0 on a fresh BB10 boot,
+  confirming CPU1 normally lives collapsed; the RPM firmware itself is not
+  present on the host, so the host cannot settle whether the parked-WFE
+  state is accepted.
 * **MPM (host check done):** QNX calls `mpmint_init()` once from
   `sleep_init()` at boot, and the captured CPU0 mode contains no `mpm_*`
   LPR (`mpm_lpr_init` is an empty `bx lr`).  Linux level 5 has
