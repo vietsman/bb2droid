@@ -499,11 +499,11 @@ The installer's `wifi-bt` step takes them from your own phone:
 - Android reads the area at every boot, checks each file against its own list of SHA-256 values,
   and uses only files that match.
 
-A file that is missing on the phone or is not the known one is left out, and the installer says
-so. Android then runs without Wi-Fi when a Wi-Fi file is left out, and Bluetooth runs on the
-chip's own firmware without the patch (how well that works is not known). If the installer says
-your phone's calibration file is not one it knows, your phone may be another hardware variant:
-please report it ([Filing an issue](#filing-an-issue)). For the GPU microcode, see below.
+A file that is missing on the phone is left out, and the installer says so. Android then runs
+without Wi-Fi when a Wi-Fi file is left out, and Bluetooth runs on the chip's own firmware
+without the patch (how well that works is not known). The calibration file is the one BB10
+itself uses, whatever the phone's hardware variant: its name and SHA-256 are recorded in the
+firmware area, so no list has to know the variant. For the GPU microcode, see below.
 
 An update leaves the area alone when the files are unchanged. `uninstall` overwrites the area
 with zeros ([removal.md](removal.md)).

@@ -92,7 +92,7 @@ dd if=/dev/urandom of=$V/system.img bs=65536 count=64 conv=notrunc 2>/dev/null
 dd if=/dev/urandom of=$V/vendor.img bs=65536 count=16 conv=notrunc 2>/dev/null
 run 0 'RESULT rc=0 map' -- $T -l /tmp/map.log map $V/system.img
 also '^BB2DROID-EMMC-MAP 1$'
-also '^device /dev/emmc/user0 offset 2883584 size 27652096$'
+also '^device /dev/emmc/user0 offset 2883584 size 27893760$'
 also '^file system.img bytes 4194304 inplace 1$'
 count '^extent system.img ' 2
 also '^extent system.img 0 [0-9]+ 4096$'
@@ -121,10 +121,10 @@ also 'differing=0 differing_whole=[1-9]'
 run 6 'partition offset or size unknown \(give --offset\)' -- env BB2DROID_FAKE_NOPARTENTRY=1 $T map $V/system.img
 also 'partentry failed errno=25'
 run 0 'map verified' -- env BB2DROID_FAKE_NOPARTENTRY=1 $T --offset 2883584 verify $V/system.img
-also '^device /dev/emmc/user0 offset 2883584 size 27652096$'
+also '^device /dev/emmc/user0 offset 2883584 size 27893760$'
 run 3 'does not match' -- env BB2DROID_FAKE_NOPARTENTRY=1 $T --offset 2883600 verify $V/system.img
-run 0 'map verified' -- env BB2DROID_FAKE_PARTOFFSET=7 $T --offset 2883584 verify $V/system.img
-also 'differs from the driver.s 7, using --offset'
+run 3 'map does not match the eMMC' -- env BB2DROID_FAKE_PARTOFFSET=7 $T --offset 2883584 verify $V/system.img
+also 'differs from the driver.s 7; the driver.s value is used'
 
 echo "===== sample ====="
 run 0 'RESULT rc=0 map sampled' -- env BB2DROID_FAKE_FRAGMENT=1 BB2DROID_FAKE_CHUNK=8192 $T --sample 512 verify $V/system.img

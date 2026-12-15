@@ -6,8 +6,9 @@
 # only when "<slot> <sha256> <size>" of it is a line here. installer/lib/profile.py holds the same values; a host test
 # of the installer compares the two.
 #   wifi-fw    /lib/firmware/bcm/firmware_bcm4334.bin on the phone          -> bcmdhd_sta.bin and bcmdhd_apsta.bin
-#   wifi-cal   /lib/firmware/bcm/bcm_cfg_bcm4334_<variant>.ini on the phone  -> nvram_net.txt (one line per known
-#              hardware variant; classicna_7 below)
+#   wifi-cal   /lib/firmware/bcm/bcm_cfg_bcm4334_<variant>.ini on the phone  -> nvram_net.txt. The installer takes
+#              the variant BB10 itself links to (/var/wlan) and records its hash in the firmware area; the line below
+#              is only the default for the dev image's own copy, not a list of hardware variants
 #   bt-patch   /lib/firmware/bluetooth/BCM_BCM4334_R044_Nevada.hcd           -> BCM4334B0.hcd
 #   gpu-pm4p5  /usr/lib/graphics/msm8960/pm4_microcode_a225_v2.fw            -> a225p5_pm4.fw, the Adreno 225 PM4
 #              microcode for chips of patch level 5, which the kernel's GPU driver asks for by that name. The same

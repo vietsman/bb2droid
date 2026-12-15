@@ -27,7 +27,8 @@ FIRMWARE = {
 #   wifi-fw    /lib/firmware/bcm/firmware_bcm4334.bin
 #   wifi-cal   /lib/firmware/bcm/bcm_cfg_bcm4334_<variant>.ini: the Wi-Fi calibration (NVRAM) text.
 #              The stock image carries one per hardware variant and BB10 links the one the phone
-#              needs into /var/wlan/; a variant is listed here once it is known to work
+#              needs into /var/wlan/; the phone's own file is used whatever its name, and the
+#              entry below is only the default for a dev image's baked copy
 #   bt-patch   /lib/firmware/bluetooth/BCM_BCM4334_R044_Nevada.hcd
 #   gpu-pm4p5  /usr/lib/graphics/msm8960/pm4_microcode_a225_v2.fw: the Adreno 225 PM4 microcode
 #              for MSM8960 chips of patch level 5, which the kernel's GPU driver (kgsl) asks for

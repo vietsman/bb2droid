@@ -6,7 +6,7 @@ import subprocess
 import sys
 import zlib
 
-USER0, USER0_SIZE, MIB = 2883584, 27652096, 2048          # sectors
+USER0, USER0_SIZE, MIB = 2883584, 27893760, 2048          # sectors (CLASSICROW; the reader has no board values)
 FIRMWARE = 3145728
 
 
@@ -47,6 +47,7 @@ CASES = [
     ('a gap in a file', build(BASE_FILES, [BASE_EXT[0], ('system.img', 601 * MIB, at + 700 * MIB, 599 * MIB)]
                               + BASE_EXT[2:]), -1, ['system: extent at file sector']),
     ('another user0', build(BASE_FILES, BASE_EXT, device=(0, USER0_SIZE)), -1, ['user0 in the map is 0+']),
+    ('the other eMMC geometry', build(BASE_FILES, BASE_EXT, device=(USER0, 27652096)), 0, ['map ok']),
     ('an unknown file', build(BASE_FILES + [('other.img', 512)], BASE_EXT), -1, ['file line refused']),
     ('a line after the crc32 line', build(BASE_FILES, BASE_EXT) + b'extent x 0 0 1\n', -1,
      ['a line after the crc32 line']),
