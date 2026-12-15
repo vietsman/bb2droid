@@ -217,6 +217,53 @@ accepts the LDO24 vote on this board and whether the observed early return
 is a TZ abort or a wake IRQ), which the 0192–0194 diagnostics answer on the
 phone.
 
+
+## QNX disassembly recheck after the 0194 RAM console
+
+Re-reading the QNX symbols with the symbol table fully parsed (the earlier
+dump stopped at the imported symbols) confirms the low-level pieces:
+
+* `HAL_spm_UpdateActiveVoltageLevel` reads SAW2 offset `0x14` low byte through
+  `HAL_spm_GetVctl`, then `HAL_spm_ConfigPMICData0/1` rewrite offsets `0x28`
+  and `0x2c` using the old word's `0xff00ff00` bits, `0x00600000`, the PMIC
+  voltage-code byte and `(sts & 0x3f)`.  That is exactly patch 0193/0194.
+  Linux's `saw0 sts 000000a4` is the live PMIC_STS byte at the time of the
+  test (the active voltage code), not a misread register.
+* `rpmsleep_SetTimedTrigger(0, delta)` calls `rpmsleep_put_sleep(2, 8,
+  {0, delta})`.  Resource 2 is the RPM timed-trigger resource (hardware words
+  `TRIGGER_TIMED_TO` and `TRIGGER_TIMED_SCLK_COUNT`, Linux logical IDs 24 and
+  26); the absolute variant only sets bit 31 in word 0 and is not used by the
+  captured CPU0 mode.  So the timer words are right.
+* The mode functions put only the captured resources in the sleep buffer:
+  `rpm.handshake` queues selector 1 invalidation (12 bytes) and resource 2
+  timer; `vdd_dig_svs` queues selectors `0x3d` LDO24 and `0x20` SMPS3;
+  `afab` queues selectors 8 and `0x10`; `rpm_batch.send_handshake` queues
+  selector 9 and calls `rpmsleep_end`.  No RPM_CTL or LDO25 word exists in
+  that path.
+* QNX's `swfi_core0` flushes the D-cache by set/way and calls the bare
+  `smc #0` with `r0 = 0x00402000`.  Unlike Linux's
+  `msm_pm_l2x0_power_collapse()`, it does not call `l2cc_suspend()` to disable
+  the PL310 before the SMC; that is one host-side difference to examine.
+
+## Remaining host-side hypotheses after 0194
+
+The 0194 run stopped returning and was reset by WDT0, so the next questions
+are still testable on the host:
+
+* **CPU1 state:** BB10's Classic has `sleep_num_cores = 2`, and its CPU1 idle
+  path (`cpu_vdd1.power_collapse_rpmhs`) had already collapsed CPU1 (SAW1's
+  PMIC data was updated).  In our test CPU1 is parked in the loader's WFE
+  stub (`q20_smp=off`) and is *not* in an SPM/RPM power-collapse state.  If
+  the RPM does not arm/complete the AP sleep while CPU1 is in that stub, the
+  CPU0 SPM would wait for the RPM handshake until WDT0; the QNX sleep
+  coordinator and the `q20_smp`/`q20_multi_pc` path need to be checked before
+  the next phone test.
+* **MPM/L2 details:** the captured CPU0 mode has no `mpm_lpr`, and Linux's
+  level 5 sets `msm_rpmrs_use_mpm()` false, matching that absence; the live
+  BB10 MPM request page has a wider GPIO wake set, but the RPM APCC lines
+  are in `bypassed_apps_irqs`.  The PL310 disable above is the other visible
+  code difference.
+
 ## The last on-device result before this note
 
 The last l6 test before these patches had `q20_rpm_levels=6` and a 20 s
