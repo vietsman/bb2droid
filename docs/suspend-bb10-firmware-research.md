@@ -235,9 +235,22 @@ TrustZone abort, not a timer wake.
 After patch 0194 and the prepared bundle below were installed, the 10 s
 diagnostic test was run at 21:47.  The shell command detached, USB dropped
 one second later and the phone did not re-enumerate on Android; it later
-returned to BB10, consistent with the WDT0 bite after a hung/collapsed AP.
-That run has not been used as a result yet; its RAM console and TZ record
-still need to be pulled.
+returned to BB10, consistent with the WDT0 bite.  The RAM console pulled
+afterward shows:
+
+* `PM: suspend entry`, `msm_pm_enter: power collapse`, the 10 s RPM timer
+  (`reg 26: 0x50006` = 327686 ticks) and the combined sleep request;
+* before the SMC: `gic pend 02020000/00008240 en 00000000/00780000`,
+  `mpm req 02000000 status 00000000`, `saw0 sts 000000a4 pmic 006000a4
+  00000024`;
+* `CPU0: msm_pm_power_collapse: idle 0`, `pre power down`,
+  `notify_rpm 1`, then the final `q20: diag update` line.
+
+There is no `q20: diag after-sc` line and no return from the SMC, so this
+run did **not** abort immediately like the earlier 0.18 s l6 return; the AP
+entered collapse and was not woken by the RPM timer before WDT0 reset it.
+The pending GIC bank has only IRQ 38/41/47 bits (not the enabled RPM IRQs
+51, 52, 53, 54), so it does not by itself explain an immediate wake.
 
 ## Prepared diagnostic test
 
