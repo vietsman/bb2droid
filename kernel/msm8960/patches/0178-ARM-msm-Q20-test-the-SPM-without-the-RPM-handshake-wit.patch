@@ -1,0 +1,60 @@
+From 92c0d0ff3679f516366cdb197187381c0d238688 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 19:50:42 +0000
+Subject: [PATCH] ARM: msm: Q20: test the SPM without the RPM handshake, with
+ an MPM wake
+
+q20_rpmhs=off already skips the RPM sleep set and MPM setup, so its
+collapse has no wake source and cannot tell an RPM stall from a
+TrustZone one.  q20_spmhs=off keeps the RPM sleep set and the MPM pin
+arm (notify_rpm stays 1 for those) but programs the SPM's power-collapse
+mode with the no-RPM handshake sequence.  Combined with q20_wake=mpm and
+q20_wdt=off, a power-key press is then the only wake source: a resume
+proves the SPM/TrustZone entry works and the RPM handshake is the
+blocker.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/pm-8x60.c | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index 8797739..a8d5754 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -491,6 +491,22 @@ static bool msm_pm_use_qtimer;
+  * excluded (dev->cpu == 0 keeps the stock behaviour).
+  */
+ static bool q20_multi_pc;
++
++/*
++ * q20_spmhs=off: program CPU0's power collapse with the no-RPM SPM sequence
++ * (the SPM does not wait for the RPM handshake) while still sending the RPM
++ * sleep set and arming the MPM wakeup.  q20_wake=mpm then makes a power key
++ * press the only wake source; a resume proves the SPM/TrustZone entry works
++ * and that the RPM handshake is what stalls the normal path.
++ */
++static bool q20_spm_no_hs;
++static int __init q20_spmhs_setup(char *p)
++{
++	if (p && !strcmp(p, "off"))
++		q20_spm_no_hs = true;
++	return 0;
++}
++early_param("q20_spmhs", q20_spmhs_setup);
+ static int __init q20_multi_pc_setup(char *p)
+ {
+ 	if (p && !strcmp(p, "on"))
+@@ -592,7 +608,8 @@ static bool __ref msm_pm_spm_power_collapse(
+ 		cpu_pm_enter();
+ 
+ 	ret = msm_spm_set_low_power_mode(
+-			MSM_SPM_MODE_POWER_COLLAPSE, notify_rpm);
++			MSM_SPM_MODE_POWER_COLLAPSE,
++			q20_spm_no_hs ? false : notify_rpm);
+ 	WARN_ON(ret);
+ 	q20_breadcrumb_aux(0x3e4, 0x3e4);
+ 
+-- 
+2.7.4
+

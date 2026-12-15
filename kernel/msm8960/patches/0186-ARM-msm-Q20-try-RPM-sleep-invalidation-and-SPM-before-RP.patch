@@ -1,0 +1,155 @@
+From 270f8fad8c13a8d39ca67645b933c6970665206e Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 00:44:09 +0000
+Subject: [PATCH] ARM: msm: Q20: try RPM sleep invalidation and SPM-before-RPM
+ order
+
+BB10 invalidates the RPM sleep set before each sleep (INVALIDATE_0..2 =
+fffefcff/ffffffff/ffffffff, keeping only APPS_FABRIC_CLK,
+SYSTEM_FABRIC_CLK and EBI1_CLK), then votes its resources and sends the
+set.  The RPM keeps its sleep set across the BB10 handoff, so Linux has
+been sleeping with old BB10 votes for every resource it does not vote
+itself.
+
+Also add a switch to configure the CPU and L2 SPM power-collapse modes
+before the RPM sleep set is sent, the opposite of the stock kernel order
+and the order of BB10's CPU0 suspend mode list.
+
+Both switches are off by default: q20_rpminv=on and q20_spmfirst=on.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 32 ++++++++++++++++++++++++++++++++
+ arch/arm/mach-msm/pm-8x60.c           | 22 ++++++++++++++++++++++
+ arch/arm/mach-msm/rpm_resources.c     | 19 +++++++++++++++++++
+ 3 files changed, 73 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 9ed946b..d3a3b6c 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -492,6 +492,24 @@ static int __init q20_fabsleep_setup(char *p)
+ 	return 0;
+ }
+ early_param("q20_fabsleep", q20_fabsleep_setup);
++
++/*
++ * q20_rpminv=on: invalidate the stale RPM sleep-set votes before voting the
++ * fabric words, like BB10's rpm.handshake LPR does.  BB10 writes the 3-word
++ * selector mask fffefcff/ffffffff/ffffffff to RPM INVALIDATE_0..2 in the sleep
++ * context (all selects except APPS_FABRIC_CLK, SYSTEM_FABRIC_CLK and
++ * EBI1_CLK, which its sleep batch always votes).  The RPM firmware keeps its
++ * sleep set across the BB10 handoff, so without this the Q20 keeps old BB10
++ * sleep votes for every resource Linux does not vote itself.
++ */
++static bool q20_rpminv;
++static int __init q20_rpminv_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_rpminv = true;
++	return 0;
++}
++early_param("q20_rpminv", q20_rpminv_setup);
+ static int __init q20_tzimem_setup(char *p)
+ {
+ 	if (p && !strcmp(p, "on"))
+@@ -728,6 +746,20 @@ static void __init q20_suspend_deep_init(void)
+ 	if (q20_tzpage)
+ 		q20_tzpage_set_stub();
+ 
++	if (q20_rpminv) {
++		struct msm_rpm_iv_pair inv[3];
++
++		inv[0].id = MSM_RPM_ID_INVALIDATE_0;
++		inv[0].value = 0xfffefcff;
++		inv[1].id = MSM_RPM_ID_INVALIDATE_0 + 1;
++		inv[1].value = 0xffffffff;
++		inv[2].id = MSM_RPM_ID_INVALIDATE_0 + 2;
++		inv[2].value = 0xffffffff;
++		rc = msm_rpm_set(MSM_RPM_CTX_SET_SLEEP, inv, ARRAY_SIZE(inv));
++		pr_info("q20: suspend: RPM sleep invalidation (3 words) rc %d\n",
++			rc);
++	}
++
+ 	if (q20_fabsleep) {
+ 		struct msm_rpm_iv_pair req[64];
+ 		int n = 0, i;
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index eae5e65..6f70415 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -502,6 +502,22 @@ static bool q20_multi_pc;
+ static bool q20_spm_no_hs;
+ 
+ /*
++ * q20_spmfirst=on: program the SPM power-collapse mode and the L2 SPM mode
++ * before sending the RPM sleep set, matching the order of BB10's sleep mode
++ * (spm_core0.handshake_with_rpm + l2_cache.no_retention + rpm_batch.
++ * send_handshake + swfi_core0.l2cache_power_collapse).  The normal kernel
++ * order sends the RPM sleep set first and programs the SPM afterwards.
++ */
++int q20_spm_first;
++static int __init q20_spmfirst_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_spm_first = 1;
++	return 0;
++}
++early_param("q20_spmfirst", q20_spmfirst_setup);
++
++/*
+  * q20_cpupm=on: run the CPU PM notifiers (cpu_pm_enter/exit) in the system
+  * suspend path as the idle path does.  The idle no-RPM collapse stays asleep
+  * until an MPM wake, while the suspend path returned in 0 s with no MPM IRQ
+@@ -1165,6 +1181,12 @@ static int msm_pm_enter(suspend_state_t state)
+ 			pr_err("q20 diag: no lowest_limits op\n");
+ 
+ 		if (rs_limits) {
++			if (q20_spm_first) {
++				ret = msm_spm_set_low_power_mode(
++					MSM_SPM_MODE_POWER_COLLAPSE,
++					q20_spm_no_hs ? false : true);
++				WARN_ON(ret);
++			}
+ 			if (pm_sleep_ops.enter_sleep)
+ 				ret = pm_sleep_ops.enter_sleep(
+ 						msm_pm_max_sleep_time,
+diff --git a/arch/arm/mach-msm/rpm_resources.c b/arch/arm/mach-msm/rpm_resources.c
+index 08cf3cd..b5d0b1d 100644
+--- a/arch/arm/mach-msm/rpm_resources.c
++++ b/arch/arm/mach-msm/rpm_resources.c
+@@ -1055,12 +1055,31 @@ static void *msm_rpmrs_lowest_limits(bool from_idle,
+ 	return best_level ? &best_level->rs_limits : NULL;
+ }
+ 
++extern int q20_spm_first;
++
+ static int msm_rpmrs_enter_sleep(uint32_t sclk_count, void *limits,
+ 		bool from_idle, bool notify_rpm)
+ {
+ 	int rc = 0;
+ 
+ 	if (notify_rpm) {
++		/*
++		 * q20_spmfirst=on: BB10 programs the L2 SPM before it sends
++		 * the RPM sleep set, rather than after.
++		 */
++		if (q20_spm_first) {
++			rc = msm_rpmrs_flush_L2(limits, notify_rpm);
++			if (rc)
++				return rc;
++			rc = msm_rpmrs_flush_buffer(sclk_count, limits,
++						    from_idle);
++			if (rc)
++				return rc;
++			if (msm_rpmrs_use_mpm(limits))
++				msm_mpm_enter_sleep(sclk_count, from_idle);
++			return 0;
++		}
++
+ 		rc = msm_rpmrs_flush_buffer(sclk_count, limits, from_idle);
+ 		if (rc)
+ 			return rc;
+-- 
+2.7.4
+

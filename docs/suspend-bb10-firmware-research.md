@@ -1,0 +1,233 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright The bb2droid Authors -->
+
+# Host-side study of BB10's CPU0 system suspend
+
+This note records what the BB10 firmware says CPU0 does when it suspends, and
+what the Android kernel has to change to match.  It is host-only research:
+nothing here was tested on a phone after it was written.
+
+Sources: `powermgr_asic_8960.so` (the QNP power manager), `rpmsleep_asic_8x30.so`,
+`rpm_qcore_asic_8x30.so`, `libamss_asic_8960.so`, the live RPM/PMIC values read
+earlier, and the captured BB10 CPU0 mode (commit `7df01d5`).
+
+## The mode BB10 uses for CPU0
+
+The captured mode string is:
+
+```
+spm_core0.handshake_with_rpm
++ rpm.handshake
++ vdd_dig_svs.svs_min_level
++ l2_cache.no_retention
++ afab.afab_min_level
++ rpm_batch.send_handshake
++ cpu_vdd0.power_collapse_rpmhs
++ swfi_core0.l2cache_power_collapse
+```
+
+This is the string at `powermgr_asic_8960.so` file offset `0x376f5`.  The
+nearby strings with `pxo.shutdown + mpm_warmup.slow_warmup` are other CPU0
+modes; the captured mode does **not** contain them.  So BB10's CPU0 suspend
+keeps PXO on, puts L2 into its no-retention (power-collapse) mode and enters
+TrustZone with the bare SMC call.
+
+## What each LPR does
+
+The mode functions are in `powermgr_asic_8960.so`:
+
+| LPR mode | Code | Effect |
+|---|---|---|
+| `spm_core0.handshake_with_rpm` | `0x198bc` / `0x198dc` | Stores `timetick_get_safe() + requested` into `sleep_cores_timed_trigger[2]`; it does not program SPM hardware. |
+| `rpm.handshake` | `0x197f4` | `rpmsleep_begin()`, `rpmsleep_put_sleep(1, 12, invalidate)`, then `rpmsleep_SetTimedTrigger(0, delta)`; it does not send the set yet. |
+| `vdd_dig_svs.svs_min_level` | `0x199e6` | `rpmsleep_put_sleep(0x3d, 8, {0x008e7ef0, 0x00000401})` and `rpmsleep_put_sleep(0x20, 8, {0x008e7ef0, 0x04800401})`. |
+| `l2_cache.no_retention` | `0x19656` | `spm_set_low_power_mode(L2, mode 9)`, then enables L2 SPM. |
+| `afab.afab_min_level` | `0x19550` | `rpmsleep_put_sleep(8, 4, 0)` and `rpmsleep_put_sleep(0x10, 4, 0)` (Apps Fabric Clock, EBI1 Clock). |
+| `rpm_batch.send_handshake` | `0x197b8` | `rpmsleep_put_sleep(9, 4, 0)` (System Fabric Clock), then `rpmsleep_end()` sends the whole sleep set as one request. |
+| `cpu_vdd0.power_collapse_rpmhs` | `0x195ec` | SPM core0 mode 3, update PMIC data from the live STS byte, enable SPM. |
+| `swfi_core0.l2cache_power_collapse` | `0x152a8` | Save registers, flush the D-cache by set/way, release the spin lock, `r0 = 0x00402000`, `smc #0`, then restore. |
+
+The `invalidate` payload is the three words
+
+```
+0xfffefcff 0xffffffff 0xffffffff
+```
+
+which invalidate every selector except Apps Fabric Clock (8), System Fabric
+Clock (9) and EBI1 Clock (16).
+
+## What the RPM words mean
+
+QNX's `RPM_GetResourceOffset()` IDs are the RPM selector numbers (the same
+numbering as Linux's `MSM_RPM_8960_SEL_*`).  The `rpmsleep_put_sleep()` calls
+above therefore become:
+
+* selector 0x3d = PM8921 LDO24: `0x008e7ef0 / 0x00000401` = 950 mV in the
+  two-word PMIC format BB10 uses;
+* selector 0x20 = PM8921 SMPS3 (VDD_DIG): `0x008e7ef0 / 0x04800401` = 950 mV;
+* selector 8 = Apps Fabric Clock = 0;
+* selector 0x10 = EBI1 Clock = 0;
+* selector 9 = System Fabric Clock = 0;
+* selector 6 (PXO) is not voted in this mode;
+* selector 1 invalidation, as above;
+* selector 2 timer: `{ 0, delta }`.
+
+The timer unit is the MPM/Sleep clock, not microseconds.  Reading
+`0x00200024` on the phone gives about 32.78 kHz, so Linux's
+`327686` ticks for 10 s and `655372` ticks for 20 s are the right units.
+
+The Classic's live RPM active page has PM8921 LDO25 (the PAM/memory rail) at
+1.25 V.  BB10's suspend mode does **not** vote LDO25; the Linux port's
+`q20_rpm_levels=5/6/8` tests all voted LDO25 down to 1.05/0.75 V, which BB10
+does not do.  The LDO24 vote above is what BB10 puts in the RPM sleep set.
+
+## Why the earlier combined request failed
+
+The combined invalidation + votes request in patch 0187 failed with `-ENOSPC`,
+but BB10 sends exactly one combined request.  The difference is `RPM_CTL`:
+BB10 does not put `RPM_CTL` (selector 3) in its sleep batch, and the
+invalidation mask invalidates selector 3 because bits 0..7 are set.  Sending
+`INVALIDATE` and an `RPM_CTL` value in the same request makes the RPM reject
+the request.  Patch 0189 removed the `RPM_CTL` vote; the invalidation, the
+fabric votes and the buffered timer/PXO/rail votes are still sent as three
+different requests, which is not what BB10 does.
+
+## The exact Linux shape to test next
+
+A single RPM sleep request, in one `msm_rpm_set_noirq(MSM_RPM_CTX_SET_SLEEP)`:
+
+1. `INVALIDATE_0..2` = `fffefcff/ffffffff/ffffffff`;
+2. `APPS_FABRIC_CLK = 0`, `EBI1_CLK = 0`, `SYSTEM_FABRIC_CLK = 0`;
+3. the buffered timer words (internal IDs 24 and 26);
+4. PXO (level 5 keeps it on; BB10 does not vote it, so this is equivalent);
+5. LDO24 `0x008e7ef0/0x00000401`, SMPS3 `0x008e7ef0/0x04800401`.
+
+Use `q20_rpm_levels=5` (`ON, HSFS_OPEN, ACTIVE, RET_HIGH`): PXO on, L2
+power collapse, VDD_MEM/VDD_DIG targets 750 mV but the buffered 950 mV values
+win because `msm_rpmrs_aggregate_*()` only raises a rail, never lowers it.
+Use `q20_rpm_mem=24` so the buffered memory vote is LDO24 and LDO25 is left
+alone.  Force the LDO24 first word to 950 mV in
+`q20_rpm_fix_rail_vote()`.
+
+The QNX order is L2 SPM first, then the combined RPM send, then the core SPM
+and the bare SMC.  The current `q20_spmfirst=on` does L2 before the RPM send
+but also programs CPU0's SPM before the send; that extra write is harmless
+because no WFI occurs between it and the final SPM write, and it can stay for
+the next test.  The important new part is that the RPM send is not split.
+
+`q20_tzpc=bare` sends QNX's `r0 = 0x00402000` with no class or argument.  With
+`q20_rpm_levels=5` and `q20_spmfirst=on` (the L2-flush flag is set), the
+D-cache flush in `msm_pm_collapse` is the same flush QNX does.
+
+## What the earlier TZ record says
+
+The TZ diagnostic page labels five counters per CPU: `Warmboot jump address`,
+`Warmboot entry counter`, `Warmboot exit counter`, `Power Collapse entry` and
+`Power Collapse exit` (`libamss_asic_8960.so`, strings at `0x4bedb..0x4bf51`).
+The earlier CPU0 record was
+
+```
+wb_entry 2, wb_exit 2, pc_entry 2, pc_exit 0, wbaddr 0x90025a84
+```
+
+The AP returned in tens of milliseconds with the RPM timer set to 10 s.  A
+power-collapse exit count of 0 with two warmboot entries is what a TrustZone
+power-collapse abort (or a return that did not take the PC exit path) looks
+like, not a 10 s wake.  If the next test is still an abort it must show
+`pc_exit 0` again; a real collapse and wake should increment `pc_exit`.  The
+next test should therefore capture, before the SMC and after the return:
+
+* GIC distributor pending/enabled words for SPI 32..63 (IRQs 51, 53 and 54 are
+  `rpm_drv`, `rpm_err` and `pm_drv`);
+* the RPM request/control/ack words for the sleep context;
+* MPM pending (already logged by `msm_mpm_exit_sleep`);
+* the TZ CPU0 record after the return.
+
+Clearing any stale GIC pending bit for IRQ 51/53/54 just before the SMC is a
+candidate fix for an immediate wake; it does not stop the RPM from asserting
+IRQ 54 later when the timer expires.
+
+## Remaining host-only uncertainty
+
+* Whether the Classic really uses the captured `0x376f5` mode (the commit
+  `7df01d5` says it captured CPU0's own suspend mode; the mode table also
+  contains PXO-shutdown variants).
+* Whether the RPM accepts an LDO24 sleep vote on the Classic when LDO24 has no
+  NPA node in `libpmic_npa-classicna.so`; the RPM page does have the LDO24
+  words, and BB10's generic LPR writes them.
+* Whether the immediate return is a TZ abort, a stale RPM IRQ, or an IRQ that
+  MPM did not map (the pending bits in the next test separate these).
+
+## Live BB10 pulls (no suspend test)
+
+With BB10 booted on the eMMC phone, read-only register pulls gave:
+
+* **GICD** (`0x02000000`): `ISENABLER0 = 0x00040001`,
+  `ISENABLER1 = 0x00590ff0` (so GIC IDs 51, 52 and 54 are enabled),
+  pending word 1 = `0x00008000` (none of those three pending).
+  `ICFGR3` (`0x02000c0c`) = `0xfffffffd`: ID 51, 52 and 54 have the
+  edge/rising bit set, the same as Linux's `IRQF_TRIGGER_RISING` for
+  `rpm_drv`, `mpm_drv` and `pm_drv`.
+* **SAW0** (`0x02089000`): `PMIC_DLY = 0x02000204`,
+  `PMIC_DATA_0 = 0x006000a4`, `PMIC_DATA_1 = 0x24`, `VCTL = 0`,
+  `STS` (`+0x14`) read `0x90`, then `0x8c` two seconds later.
+* **SAW1** (`0x02099000`): `PMIC_DATA_0 = 0x0060008c`,
+  `PMIC_DATA_1 = 0x0c`, `STS = 0x8c`.  QNX's
+  `spm_update_active_voltage_level()` (`powermgr_asic_8960.so`
+  `0x1db58`) reads SAW `STS` and writes it into `PMIC_DATA_0/1`.  That
+  explains SAW1's 0x8c/0x0c: CPU1 already collapsed once, while CPU0's
+  SAW0 still has the boot values 0xa4/0x24.  `STS` changes with the live
+  voltage, so Linux must refresh SAW0's PMIC words before CPU0 collapse
+  instead of keeping the boot-time constants.
+* **L2 SPM** (`0x02012000`): all zero, matching the port's L2 data.
+
+Patch 0193 does that refresh (`q20_spm_update_pmic_data()`) and adds
+`q20_l2first=on`, which programs only the L2 SPM before the RPM send and
+leaves the CPU0 SPM for after the send and PMIC update.  This is the
+captured BB10 order.  Patch 0194 moves the refresh into
+`msm_pm_spm_power_collapse()` after `acpuclk_power_collapse()`, because
+that clock change can itself change the active voltage and STS byte.
+
+## The last on-device result before this note
+
+The last test run before this research note was the l6 bundle with
+`q20_rpm_levels=6` and a 20 s override.  The RPM timer words were
+
+```
+reg 24: 0x00000000
+reg 26: 0x000a000c       (20 s at the measured 32.78 kHz)
+```
+
+and the uptime gap was 0.18 s (`408.73` to `408.91`), with MPM pending 0.
+The same kernel with a 10 s override returned in about 0.4 s.  The wake time
+does not follow the RPM timer, so that result is an immediate wake or a
+TrustZone abort, not a timer wake.  No further device test was run after
+this result.
+
+## Prepared next test (not run)
+
+The exact single request is in patch 0191
+(`ARM: msm: Q20: send BB10's sleep set as one RPM request`).  Patch 0192
+(`ARM: msm: Q20: log the GIC, RPM and MPM state around the suspend SMC`)
+adds the `q20_diag=on` read-only logging.  Patch 0193
+(`ARM: msm: Q20: refresh SAW0 PMIC data from STS and allow L2-only-first
+order`) adds the PMIC refresh and `q20_l2first`.  The test configuration is
+`devices/classic/boot/android-rpmtest5.json`:
+
+```
+q20_rpm_levels=5 q20_rpm_mem=24 q20_l2first=on q20_tzpc=bare
+q20_fabsleep=on q20_rpminv=on q20_railfix=on q20_diag=on q20_tzdiag=on
+```
+
+It builds to `/tmp/android-bundle-rpmtest5/boot.bundle.filled`.  The single
+test should set `sleep_time_override` to 10 s and then 20 s; if either returns
+in about the requested time, the timer path works.  If it returns immediately,
+the `q20: diag before-sc` line names the pending GIC/RPM/MPM bits and the
+SAW0 `STS`/PMIC words.  If it hangs, the WDT0 bite returns to BB10 and the
+RAM console still has the same `before-sc` line.  The TZ CPU0 record can then
+be read from Android after a return, or from BB10 if the test reset.
+
+The next phone test should combine the exact single RPM request, LDO24 950 mV,
+`q20_rpm_levels=5`, `q20_tzpc=bare`, and the diagnostic reads above.  That is
+one boot to answer both "does the exact BB10 sleep set work" and "what woke
+the AP when it did not".

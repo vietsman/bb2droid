@@ -1404,6 +1404,9 @@ CALL_OK_ANDROID.update({
     ('__arm_ioremap', 'q20_tzpage_set_stub'): 'q20_tzpage=on only: maps the same page and writes CPU0\'s warmboot jump address and saved first instruction (the two words BB10 keeps for CPU1) before the collapse; test configuration only',
     ('__arm_ioremap', 'q20_suspend_init'): 'q20_tzpage=on only (inlined q20_tzpage_set_stub): maps the TZ diagnostic page at physical 0x2A03D000 to write CPU0\'s warmboot jump address and saved first instruction before the collapse; test configuration only',
 })
+for _k, _v in list(CALL_OK_ANDROID.items()):
+    if _k[1] == 'q20_suspend_init':
+        CALL_OK_ANDROID[(_k[0], 'q20_suspend_deep_init')] = _v
 CG_ROOTS = ['start_kernel', 'kernel_init', 'init_post', 'q20_map_io', 'q20_reserve', 'q20_init_irq',
             'q20_timer_init', 'msm_timer_init', 'q20_init_machine', 'q20_init_early', 'q20_wdt_timer_fn',
             'q20_restart', 'q20_power_off', 'q20_die_event', 'q20_panic_event', 'gic_handle_irq',
@@ -1828,8 +1831,8 @@ IOMAP_OK = [
 
 # Accepted with --android only. In the minimal configuration these functions must not be on the init path, so they are not in the list above.
 IOMAP_OK_ANDROID = [
-    ('RPM', r'^q20_suspend_init$', 'test configuration only (CONFIG_Q20_SUSPEND): reads the request, acknowledge and control words of RPM_CTL (hardware id 18) at 0x600/0xa00/0x400 for the log, and with q20_rpmctl=<n> writes that word in the active set through msm_rpm_set'),
-    ('IMEM', r'^q20_suspend_init$', 'test configuration only (q20_tzimem): reads the IMEM page at 0x2a03f000 and writes the prepared SCM_BOOT_ADDR command at 0x2a03fc20 with the marker stub address, then sends it with scm_call_cmd_phys()'),
+    ('RPM', r'^q20_suspend(_deep)?_init$', 'test configuration only (CONFIG_Q20_SUSPEND): reads the request, acknowledge and control words of RPM_CTL (hardware id 18) at 0x600/0xa00/0x400 for the log, and with q20_rpmctl=<n> writes that word in the active set through msm_rpm_set'),
+    ('IMEM', r'^q20_suspend(_deep)?_init$', 'test configuration only (q20_tzimem): reads the IMEM page at 0x2a03f000 and writes the prepared SCM_BOOT_ADDR command at 0x2a03fc20 with the marker stub address, then sends it with scm_call_cmd_phys()'),
     ('TLMM', r'^__msm_gpio_(get_inout|set_inout|set_config_direction|get_intr_cfg_enable|set_intr_cfg_enable'
              r'|set_intr_cfg_type|get_intr_status|set_intr_status|set_polarity)$',
      'gpio-msm-v2.c: only GPIO_IN_OUT, GPIO_INTR_CFG and GPIO_INTR_STATUS of the pins requested through the gpiolib and irq callbacks (79, 42, 83-88)'),
@@ -1867,7 +1870,7 @@ IOMAP_OK_ANDROID = [
 ]
 
 
-IMEM_TEST_OK = re.compile(r'^q20_suspend_init$')
+IMEM_TEST_OK = re.compile(r'^q20_suspend(_deep)?_init$')
 
 
 def check_iomap(img, elf, reach, func_at, start):

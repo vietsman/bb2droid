@@ -1,0 +1,215 @@
+From 66a774e467d5f83435654d216847761418f2d84f Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 01:21:58 +0000
+Subject: [PATCH] ARM: msm: Q20: split the RPM invalidation from the sleep
+ votes
+
+The RPM firmware rejects a sleep-set request that combines INVALIDATE_0..2\nwith value words (-ENOSPC, seen as msm_rpmrs_flush_buffer: failed: -28).\nSend the invalidation, the 45 fabric votes and RPM_CTL as separate sleep\nrequests before the buffered PXO, timer and rail words, as the boot-time\nvotes already were.  Also expose rpminv, railfix, fabsleep and spmfirst as\nmodule parameters so one boot can test combinations.
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 68 +++++++++++++++++++++++------------
+ arch/arm/mach-msm/pm-8x60.c           |  1 +
+ arch/arm/mach-msm/rpm_resources.c     | 14 ++++----
+ 3 files changed, 54 insertions(+), 29 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 189f814..8aa9838 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -35,6 +35,7 @@
+ #include <linux/io.h>
+ #include <linux/of.h>
+ #include <linux/types.h>
++#include <linux/module.h>
+ 
+ #include <asm/mach-types.h>
+ #include <mach/msm_iomap.h>
+@@ -484,7 +485,7 @@ static bool q20_tzimem;
+  * bit, so the RPM may still consider the fabric busy and never finish the
+  * APPS sleep handshake.
+  */
+-static bool q20_fabsleep;
++static int q20_fabsleep;
+ static int __init q20_fabsleep_setup(char *p)
+ {
+ 	if (p && !strcmp(p, "on"))
+@@ -492,6 +493,7 @@ static int __init q20_fabsleep_setup(char *p)
+ 	return 0;
+ }
+ early_param("q20_fabsleep", q20_fabsleep_setup);
++module_param_named(fabsleep, q20_fabsleep, int, 0644);
+ 
+ /*
+  * q20_rpminv=on: invalidate the stale RPM sleep-set votes before voting the
+@@ -502,7 +504,7 @@ early_param("q20_fabsleep", q20_fabsleep_setup);
+  * sleep set across the BB10 handoff, so without this the Q20 keeps old BB10
+  * sleep votes for every resource Linux does not vote itself.
+  */
+-static bool q20_rpminv;
++static int q20_rpminv;
+ static int __init q20_rpminv_setup(char *p)
+ {
+ 	if (p && !strcmp(p, "on"))
+@@ -510,6 +512,7 @@ static int __init q20_rpminv_setup(char *p)
+ 	return 0;
+ }
+ early_param("q20_rpminv", q20_rpminv_setup);
++module_param_named(rpminv, q20_rpminv, int, 0644);
+ 
+ /*
+  * q20_railfix=on: send the RPM PMIC rail votes in the two-word request format
+@@ -526,6 +529,7 @@ static int __init q20_railfix_setup(char *p)
+ 	return 0;
+ }
+ early_param("q20_railfix", q20_railfix_setup);
++module_param_named(railfix, q20_rail_fix, int, 0644);
+ 
+ u32 q20_rpm_fix_rail_vote(u32 id, u32 value)
+ {
+@@ -545,32 +549,38 @@ u32 q20_rpm_fix_rail_vote(u32 id, u32 value)
+ }
+ 
+ /*
+- * Extra sleep-set votes that BB10's sleep batch sends every time and that
+- * have to go in the same RPM request as the per-suspend set:
+- *   q20_rpminv=on   INVALIDATE_0..2 (fffefcff/ffffffff/ffffffff)
++ * Extra sleep-set votes that BB10's sleep batch sends every suspend, in
++ * separate RPM sleep-set requests:
++ *   q20_rpminv=on   INVALIDATE_0..2 (fffefcff/ffffffff/ffffffff), first
+  *   q20_fabsleep=on the fabric clocks and arbitration words at 0
+  *   q20_rpmctlsleep RPM_CTL when requested
+- * The caller appends these to the buffered PXO, timer and VDD words.
++ * The buffered PXO, timer and VDD words are flushed by rpm_resources.c after
++ * this.  RPM rejects INVALIDATE combined with the value words (-ENOSPC), so
++ * the invalidation is its own request.
+  */
+ static unsigned int q20_rpmctlsleep;
+ 
+-int q20_suspend_extra_sleep_votes(struct msm_rpm_iv_pair *req, int max)
++int q20_suspend_sleep_votes(void)
+ {
+-	int n = 0, i;
++	int rc, i;
++	struct msm_rpm_iv_pair req[48];
+ 
+ 	if (q20_rpminv) {
+-		if (max < 3)
+-			return 0;
+-		req[n].id = MSM_RPM_ID_INVALIDATE_0;
+-		req[n++].value = 0xfffefcff;
+-		req[n].id = MSM_RPM_ID_INVALIDATE_0 + 1;
+-		req[n++].value = 0xffffffff;
+-		req[n].id = MSM_RPM_ID_INVALIDATE_0 + 2;
+-		req[n++].value = 0xffffffff;
++		req[0].id = MSM_RPM_ID_INVALIDATE_0;
++		req[0].value = 0xfffefcff;
++		req[1].id = MSM_RPM_ID_INVALIDATE_0 + 1;
++		req[1].value = 0xffffffff;
++		req[2].id = MSM_RPM_ID_INVALIDATE_0 + 2;
++		req[2].value = 0xffffffff;
++		rc = msm_rpm_set_noirq(MSM_RPM_CTX_SET_SLEEP, req, 3);
++		if (rc) {
++			pr_err("q20: suspend: RPM invalidate failed: %d\n", rc);
++			return rc;
++		}
+ 	}
+ 	if (q20_fabsleep) {
+-		if (max - n < 45)
+-			return n;
++		int n = 0;
++
+ 		for (i = 0; i < 12; i++) {
+ 			req[n].id = MSM_RPM_ID_APPS_FABRIC_ARB_0 + i;
+ 			req[n++].value = 0;
+@@ -587,13 +597,27 @@ int q20_suspend_extra_sleep_votes(struct msm_rpm_iv_pair *req, int max)
+ 		req[n++].value = 0;
+ 		req[n].id = MSM_RPM_ID_EBI1_CLK;
+ 		req[n++].value = 0;
++		rc = msm_rpm_set_noirq(MSM_RPM_CTX_SET_SLEEP, req, n);
++		if (rc) {
++			pr_err("q20: suspend: RPM fabric votes failed: %d\n",
++			       rc);
++			return rc;
++		}
+ 	}
+-	if (q20_rpmctlsleep && n < max) {
+-		req[n].id = q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_RPM_CTL];
+-		req[n++].value = q20_rpmctlsleep;
++	if (q20_rpmctlsleep) {
++		req[0].id =
++			q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_RPM_CTL];
++		req[0].value = q20_rpmctlsleep;
++		rc = msm_rpm_set_noirq(MSM_RPM_CTX_SET_SLEEP, req, 1);
++		if (rc) {
++			pr_err("q20: suspend: RPM_CTL sleep vote failed: %d\n",
++			       rc);
++			return rc;
++		}
+ 	}
+-	return n;
++	return 0;
+ }
++
+ static int __init q20_tzimem_setup(char *p)
+ {
+ 	if (p && !strcmp(p, "on"))
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index 6f70415..4a6c3a1 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -516,6 +516,7 @@ static int __init q20_spmfirst_setup(char *p)
+ 	return 0;
+ }
+ early_param("q20_spmfirst", q20_spmfirst_setup);
++module_param_named(spmfirst, q20_spm_first, int, 0644);
+ 
+ /*
+  * q20_cpupm=on: run the CPU PM notifiers (cpu_pm_enter/exit) in the system
+diff --git a/arch/arm/mach-msm/rpm_resources.c b/arch/arm/mach-msm/rpm_resources.c
+index 6642d69..896530e 100644
+--- a/arch/arm/mach-msm/rpm_resources.c
++++ b/arch/arm/mach-msm/rpm_resources.c
+@@ -612,8 +612,7 @@ static void msm_rpmrs_L2_restore(struct msm_rpmrs_limits *limits,
+ #endif
+ 
+ #ifdef CONFIG_Q20_SUSPEND
+-extern int q20_suspend_extra_sleep_votes(struct msm_rpm_iv_pair *req,
+-					 int max);
++extern int q20_suspend_sleep_votes(void);
+ extern u32 q20_rpm_fix_rail_vote(u32 id, u32 value);
+ #endif
+ 
+@@ -633,7 +632,7 @@ static int msm_rpmrs_flush_buffer(
+ 
+ 	count = bitmap_weight(msm_rpmrs_buffered, MSM_RPM_ID_LAST);
+ 
+-	req = kmalloc(sizeof(*req) * (count + 64), GFP_ATOMIC);
++	req = kmalloc(sizeof(*req) * count, GFP_ATOMIC);
+ 	if (!req) {
+ 		rc = -ENOMEM;
+ 		goto flush_buffer_restore;
+@@ -657,10 +656,6 @@ static int msm_rpmrs_flush_buffer(
+ 
+ 		i = find_next_bit(msm_rpmrs_buffered, MSM_RPM_ID_LAST, i + 1);
+ 	}
+-#ifdef CONFIG_Q20_SUSPEND
+-	count += q20_suspend_extra_sleep_votes(req + count, 64);
+-#endif
+-
+ 	rc = msm_rpm_set_noirq(MSM_RPM_CTX_SET_SLEEP, req, count);
+ 	kfree(req);
+ 
+@@ -1076,6 +1071,11 @@ static int msm_rpmrs_enter_sleep(uint32_t sclk_count, void *limits,
+ 	int rc = 0;
+ 
+ 	if (notify_rpm) {
++#ifdef CONFIG_Q20_SUSPEND
++		rc = q20_suspend_sleep_votes();
++		if (rc)
++			return rc;
++#endif
+ 		/*
+ 		 * q20_spmfirst=on: BB10 programs the L2 SPM before it sends
+ 		 * the RPM sleep set, rather than after.
+-- 
+2.7.4
+

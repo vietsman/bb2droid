@@ -1,0 +1,170 @@
+From 149c32a1e993f027a0076418002b5dd568b33511 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 01:08:01 +0000
+Subject: [PATCH] ARM: msm: Q20: send all RPM sleep votes and the invalidation
+ together
+
+BB10 sends the RPM sleep request every suspend with the INVALIDATE_0..2\nmask followed by all current votes: fabric clocks and arbitration, PXO,\nthe timer and the rails.  Patch 0186 sent the invalidation only once at\nboot; the per-suspend flush still carried only the buffered PXO, timer and\nVDD words.  Append the invalidation, the 45 fabric words and RPM_CTL to the\nsame request, and add q20_railfix=on to send the S3/L25 rail votes in the\nrpm-regulator-8960.c two-word format (uV|pull-down and ip\/ia\/pm\/freq)\ninstead of the voltage in both words.
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 85 ++++++++++++++++++++++++++++++++++-
+ arch/arm/mach-msm/rpm_resources.c     | 19 ++++++--
+ 2 files changed, 100 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index d3a3b6c..189f814 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -510,6 +510,90 @@ static int __init q20_rpminv_setup(char *p)
+ 	return 0;
+ }
+ early_param("q20_rpminv", q20_rpminv_setup);
++
++/*
++ * q20_railfix=on: send the RPM PMIC rail votes in the two-word request format
++ * rpm-regulator-8960.c uses instead of putting the voltage in both words.
++ * BB10's S3 vote is 0x008e7ef0/0x04800401 at 950 mV (uV | pull-down, then
++ * ip=1, ia=1, pm=1, freq=4) and its LDO vote is 0x008b71b0/0x00000401 at
++ * 750 mV (uV | pull-down, then ip=1, ia=1).
++ */
++int q20_rail_fix;
++static int __init q20_railfix_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_rail_fix = 1;
++	return 0;
++}
++early_param("q20_railfix", q20_railfix_setup);
++
++u32 q20_rpm_fix_rail_vote(u32 id, u32 value)
++{
++	if (!q20_rail_fix)
++		return value;
++	switch (id) {
++	case MSM_RPM_ID_PM8921_S3_0:
++	case MSM_RPM_ID_PM8921_L25_0:
++		return (value & 0x007fffff) | 0x00800000;
++	case MSM_RPM_ID_PM8921_S3_1:
++		return 0x04800401;
++	case MSM_RPM_ID_PM8921_L25_1:
++		return 0x00000401;
++	default:
++		return value;
++	}
++}
++
++/*
++ * Extra sleep-set votes that BB10's sleep batch sends every time and that
++ * have to go in the same RPM request as the per-suspend set:
++ *   q20_rpminv=on   INVALIDATE_0..2 (fffefcff/ffffffff/ffffffff)
++ *   q20_fabsleep=on the fabric clocks and arbitration words at 0
++ *   q20_rpmctlsleep RPM_CTL when requested
++ * The caller appends these to the buffered PXO, timer and VDD words.
++ */
++static unsigned int q20_rpmctlsleep;
++
++int q20_suspend_extra_sleep_votes(struct msm_rpm_iv_pair *req, int max)
++{
++	int n = 0, i;
++
++	if (q20_rpminv) {
++		if (max < 3)
++			return 0;
++		req[n].id = MSM_RPM_ID_INVALIDATE_0;
++		req[n++].value = 0xfffefcff;
++		req[n].id = MSM_RPM_ID_INVALIDATE_0 + 1;
++		req[n++].value = 0xffffffff;
++		req[n].id = MSM_RPM_ID_INVALIDATE_0 + 2;
++		req[n++].value = 0xffffffff;
++	}
++	if (q20_fabsleep) {
++		if (max - n < 45)
++			return n;
++		for (i = 0; i < 12; i++) {
++			req[n].id = MSM_RPM_ID_APPS_FABRIC_ARB_0 + i;
++			req[n++].value = 0;
++		}
++		for (i = 0; i < 29; i++) {
++			req[n].id = MSM_RPM_ID_SYSTEM_FABRIC_ARB_0 + i;
++			req[n++].value = 0;
++		}
++		req[n].id = MSM_RPM_ID_APPS_FABRIC_CLK;
++		req[n++].value = 0;
++		req[n].id = MSM_RPM_ID_SYSTEM_FABRIC_CLK;
++		req[n++].value = 0;
++		req[n].id = MSM_RPM_ID_MM_FABRIC_CLK;
++		req[n++].value = 0;
++		req[n].id = MSM_RPM_ID_EBI1_CLK;
++		req[n++].value = 0;
++	}
++	if (q20_rpmctlsleep && n < max) {
++		req[n].id = q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_RPM_CTL];
++		req[n++].value = q20_rpmctlsleep;
++	}
++	return n;
++}
+ static int __init q20_tzimem_setup(char *p)
+ {
+ 	if (p && !strcmp(p, "on"))
+@@ -586,7 +670,6 @@ static void __init q20_tzdiag_dump(const char *tag)
+  * Also log the request, acknowledge and control pages for that resource.
+  */
+ static unsigned int q20_rpmctl;
+-static unsigned int q20_rpmctlsleep;
+ static int __init q20_rpmctl_setup(char *p)
+ {
+ 	if (!p || kstrtouint(p, 0, &q20_rpmctl))
+diff --git a/arch/arm/mach-msm/rpm_resources.c b/arch/arm/mach-msm/rpm_resources.c
+index b5d0b1d..6642d69 100644
+--- a/arch/arm/mach-msm/rpm_resources.c
++++ b/arch/arm/mach-msm/rpm_resources.c
+@@ -611,6 +611,12 @@ static void msm_rpmrs_L2_restore(struct msm_rpmrs_limits *limits,
+ }
+ #endif
+ 
++#ifdef CONFIG_Q20_SUSPEND
++extern int q20_suspend_extra_sleep_votes(struct msm_rpm_iv_pair *req,
++					 int max);
++extern u32 q20_rpm_fix_rail_vote(u32 id, u32 value);
++#endif
++
+ static int msm_rpmrs_flush_buffer(
+ 	uint32_t sclk_count, struct msm_rpmrs_limits *limits, int from_idle)
+ {
+@@ -627,7 +633,7 @@ static int msm_rpmrs_flush_buffer(
+ 
+ 	count = bitmap_weight(msm_rpmrs_buffered, MSM_RPM_ID_LAST);
+ 
+-	req = kmalloc(sizeof(*req) * count, GFP_ATOMIC);
++	req = kmalloc(sizeof(*req) * (count + 64), GFP_ATOMIC);
+ 	if (!req) {
+ 		rc = -ENOMEM;
+ 		goto flush_buffer_restore;
+@@ -637,16 +643,23 @@ static int msm_rpmrs_flush_buffer(
+ 	i = find_first_bit(msm_rpmrs_buffered, MSM_RPM_ID_LAST);
+ 
+ 	while (i < MSM_RPM_ID_LAST) {
++		u32 vote = msm_rpmrs_buffer[i];
++#ifdef CONFIG_Q20_SUSPEND
++		vote = q20_rpm_fix_rail_vote(i, vote);
++#endif
+ 		if (MSM_RPMRS_DEBUG_OUTPUT & msm_rpmrs_debug_mask)
+ 			pr_info("%s: reg %d: 0x%x\n",
+-				__func__, i, msm_rpmrs_buffer[i]);
++				__func__, i, vote);
+ 
+ 		req[count].id = i;
+-		req[count].value = msm_rpmrs_buffer[i];
++		req[count].value = vote;
+ 		count++;
+ 
+ 		i = find_next_bit(msm_rpmrs_buffered, MSM_RPM_ID_LAST, i + 1);
+ 	}
++#ifdef CONFIG_Q20_SUSPEND
++	count += q20_suspend_extra_sleep_votes(req + count, 64);
++#endif
+ 
+ 	rc = msm_rpm_set_noirq(MSM_RPM_CTX_SET_SLEEP, req, count);
+ 	kfree(req);
+-- 
+2.7.4
+

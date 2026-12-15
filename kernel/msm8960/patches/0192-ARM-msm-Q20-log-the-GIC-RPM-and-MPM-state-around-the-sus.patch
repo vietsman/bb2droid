@@ -1,0 +1,77 @@
+From 36bbb2b06ffe760d3cc2c21d7d8703ad26ec284a Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 03:13:03 +0000
+Subject: [PATCH] ARM: msm: Q20: log the GIC, RPM and MPM state around the
+ suspend SMC
+
+q20_diag=on is a test-only switch.  It reads the GIC pending/enabled words, the RPM request/ack control words and the MPM request/status words just before msm_pm_power_collapse() and right after it returns, so a RAM console from a failed suspend names the pending interrupt or RPM word.  It writes no register.
+---
+ arch/arm/mach-msm/pm-8x60.c | 44 ++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 44 insertions(+)
+
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index 4a6c3a1..88b4d1e 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -1128,6 +1128,48 @@ void msm_pm_cpu_enter_lowpower(unsigned int cpu)
+ 		msm_pm_swfi();
+ }
+ 
++#ifdef CONFIG_Q20_SUSPEND
++/*
++ * q20_diag=on: test-only.  Log the GIC/RPM/MPM state around the TrustZone
++ * call so a RAM console from a failed test says which interrupt or RPM word
++ * was pending.  It only reads registers; it does not change any state.
++ */
++static bool q20_suspend_diag;
++static int __init q20_diag_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_suspend_diag = true;
++	return 0;
++}
++early_param("q20_diag", q20_diag_setup);
++
++static void q20_suspend_diag_log(const char *tag)
++{
++	void __iomem *rpm = MSM_RPM_BASE;
++
++	if (!q20_suspend_diag)
++		return;
++
++	pr_info("q20: diag %s: gic pend %08x/%08x en %08x/%08x\n",
++		tag,
++		readl_relaxed(MSM_QGIC_DIST_BASE + GIC_DIST_PENDING_SET),
++		readl_relaxed(MSM_QGIC_DIST_BASE + GIC_DIST_PENDING_SET + 4),
++		readl_relaxed(MSM_QGIC_DIST_BASE + GIC_DIST_ENABLE_SET),
++		readl_relaxed(MSM_QGIC_DIST_BASE + GIC_DIST_ENABLE_SET + 4));
++	pr_info("q20: diag %s: rpm req ctx %08x sel %08x %08x %08x ack ctx %08x sel %08x %08x %08x\n",
++		tag, readl(rpm + 0x40c),
++		readl(rpm + 0x42c), readl(rpm + 0x430), readl(rpm + 0x434),
++		readl(rpm + 0xa0c),
++		readl(rpm + 0xa2c), readl(rpm + 0xa30), readl(rpm + 0xa34));
++	pr_info("q20: diag %s: mpm req %08x status %08x\n",
++		tag, readl(rpm + 0x9d8), readl(rpm + 0xdf8));
++}
++#else
++static void q20_suspend_diag_log(const char *tag)
++{
++}
++#endif
++
+ static int msm_pm_enter(suspend_state_t state)
+ {
+ 	bool allow[MSM_PM_SLEEP_MODE_NR];
+@@ -1193,7 +1235,9 @@ static int msm_pm_enter(suspend_state_t state)
+ 						msm_pm_max_sleep_time,
+ 						rs_limits, false, true);
+ 			if (!ret) {
++				q20_suspend_diag_log("before-sc");
+ 				collapsed = msm_pm_power_collapse(false);
++				q20_suspend_diag_log("after-sc");
+ 				if (pm_sleep_ops.exit_sleep) {
+ 					pm_sleep_ops.exit_sleep(rs_limits,
+ 						false, true, collapsed);
+-- 
+2.7.4
+

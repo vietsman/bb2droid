@@ -1,0 +1,36 @@
+From bc371f6146420a87de487f2c94cd264960e1e4fc Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 22:26:06 +0000
+Subject: [PATCH] ARM: msm: Q20: clear a pending WDT0 event early when
+ q20_wdt=off
+
+The WDT0_RST write that q20_wdt=takeover does in q20_wdt_pet() runs in
+map_io, before gic_init().  With q20_wdt=off the pets were skipped, so
+an event left by the previous boot could still be pending when the GIC
+was initialised; writing WDT0_RST only later in init_machine did not
+prevent the no-RPM power collapse from returning at once, while
+q20_wdt=takeover stayed collapsed.  Let q20_wdt=off do the same early
+WDT0_RST clears (a pet is a plain write of 1 to WDT0_RST and does not
+re-enable the watchdog; dead-man mode still touches nothing).
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-msm/board-q20.c b/arch/arm/mach-msm/board-q20.c
+index c137a3f..6b5ea24 100644
+--- a/arch/arm/mach-msm/board-q20.c
++++ b/arch/arm/mach-msm/board-q20.c
+@@ -150,7 +150,7 @@ early_param("q20_wdt_max", q20_wdt_max_setup);
+ /* A pet is a plain write of 1 to WDT0_RST; it neither enables nor reconfigures. */
+ static void q20_wdt_pet(void)
+ {
+-	if (q20_wdt_mode != Q20_WDT_TAKEOVER)
++	if (q20_wdt_mode == Q20_WDT_DEADMAN)
+ 		return;
+ 	__raw_writel(1, MSM_TMR0_BASE + Q20_WDT0_RST);
+ 	mb();
+-- 
+2.7.4
+

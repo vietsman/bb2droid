@@ -1,0 +1,31 @@
+From 092a8b6ae6b5604b1a9597bffc660666abcdd52a Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 02:34:22 +0000
+Subject: [PATCH] ARM: msm: Q20: format the LDO24 sleep votes like the LDO25
+ ones
+
+q20_rpm_mem=24 selects the reference board\x27s memory rail for the RPM sleep set, but q20_rpm_fix_rail_vote only rewrote LDO25 (and SMPS3).  Add the LDO24 word pair so a test can use the rail BB10\x27s powermgr votes.
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 152a1a2..f88244d 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -537,10 +537,12 @@ u32 q20_rpm_fix_rail_vote(u32 id, u32 value)
+ 		return value;
+ 	switch (id) {
+ 	case MSM_RPM_ID_PM8921_S3_0:
++	case MSM_RPM_ID_PM8921_L24_0:
+ 	case MSM_RPM_ID_PM8921_L25_0:
+ 		return (value & 0x007fffff) | 0x00800000;
+ 	case MSM_RPM_ID_PM8921_S3_1:
+ 		return 0x04800401;
++	case MSM_RPM_ID_PM8921_L24_1:
+ 	case MSM_RPM_ID_PM8921_L25_1:
+ 		return 0x00000401;
+ 	default:
+-- 
+2.7.4
+

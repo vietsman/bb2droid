@@ -1,0 +1,73 @@
+From 5ffef4ca5598a4b807af5402a508725ba20ed8e5 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 19:41:26 +0000
+Subject: [PATCH] ARM: msm: Q20: vote the fabric arbitration to minimum for the
+ sleep set
+
+BB10's CPU0 suspend mode includes afab.afab_min_level.  The kernel's RPM
+sleep set carries the APPS fabric halt bit (reg 35) but not the APPS or
+SYSTEM fabric arbitration words, so the RPM may still see the fabric as
+busy and never complete the APPS sleep handshake.
+
+q20_fabsleep=on sends the twelve APPS_FABRIC_ARB and thirty
+SYSTEM_FABRIC_ARB resources at 0 in the sleep set before the collapse.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 33 +++++++++++++++++++++++++++++++++
+ 1 file changed, 33 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 1c3fb09..9f6fc61 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -476,6 +476,22 @@ static bool q20_tzpage;
+  * kmalloc'd command buffer that scm_set_boot_addr() passes in DDR.
+  */
+ static bool q20_tzimem;
++
++/*
++ * q20_fabsleep=on: put the APPS and SYSTEM fabric arbitration words into
++ * the RPM sleep set at their minimum (0).  BB10's CPU0 suspend mode includes
++ * afab.afab_min_level; the kernel's sleep set carries only the fabric halt
++ * bit, so the RPM may still consider the fabric busy and never finish the
++ * APPS sleep handshake.
++ */
++static bool q20_fabsleep;
++static int __init q20_fabsleep_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_fabsleep = true;
++	return 0;
++}
++early_param("q20_fabsleep", q20_fabsleep_setup);
+ static int __init q20_tzimem_setup(char *p)
+ {
+ 	if (p && !strcmp(p, "on"))
+@@ -696,6 +712,23 @@ static void __init q20_suspend_deep_init(void)
+ 	if (q20_tzpage)
+ 		q20_tzpage_set_stub();
+ 
++	if (q20_fabsleep) {
++		struct msm_rpm_iv_pair req[64];
++		int n = 0, i;
++
++		for (i = 0; i < 12; i++) {
++			req[n].id = MSM_RPM_ID_APPS_FABRIC_ARB_0 + i;
++			req[n++].value = 0;
++		}
++		for (i = 0; i < 30; i++) {
++			req[n].id = MSM_RPM_ID_SYSTEM_FABRIC_ARB_0 + i;
++			req[n++].value = 0;
++		}
++		rc = msm_rpm_set(MSM_RPM_CTX_SET_SLEEP, req, n);
++		pr_info("q20: suspend: fabric ARB sleep set (%d words) rc %d\n",
++			n, rc);
++	}
++
+ 	if (q20_tzimem && q20_bc_phys_addr) {
+ 		void __iomem *imem = ioremap(0x2a03f000, 0x1000);
+ 		u32 *code = (u32 *)(Q20_BC_VIRT_OF(q20_bc_phys_addr) + 0x800);
+-- 
+2.7.4
+

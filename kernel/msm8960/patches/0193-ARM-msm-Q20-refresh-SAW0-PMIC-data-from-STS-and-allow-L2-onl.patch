@@ -1,0 +1,122 @@
+From fdf49dfd114771e6d0f281de921de943454b67b6 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 03:28:00 +0000
+Subject: [PATCH] ARM: msm: Q20: refresh SAW0 PMIC data from STS and allow
+ L2-only-first order
+
+BB10's cpu_vdd0.power_collapse_rpmhs calls
+spm_update_active_voltage_level before enabling the SPM: it reads SAW STS
+and writes it into PMIC_DATA_0/1.  A live BB10 read shows STS changing
+between 0x90 and 0x8c and SAW1 already updated to 0x0060008c/0x0c, while
+SAW0 still had the boot values 0x006000a4/0x24.  Refresh SAW0's PMIC words
+before CPU0 collapse.
+
+Add q20_l2first=on so the L2 SPM is programmed before the RPM send without
+also enabling CPU0's SPM early; that matches BB10's order (L2,
+send_handshake, cpu_vdd0.power_collapse_rpmhs).
+---
+ arch/arm/mach-msm/pm-8x60.c       | 45 +++++++++++++++++++++++++++++++++++++++
+ arch/arm/mach-msm/rpm_resources.c |  3 ++-
+ 2 files changed, 47 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index 88b4d1e..880ccae 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -519,6 +519,21 @@ early_param("q20_spmfirst", q20_spmfirst_setup);
+ module_param_named(spmfirst, q20_spm_first, int, 0644);
+ 
+ /*
++ * q20_l2first=on: program only the L2 SPM before the RPM sleep set.  Unlike
++ * q20_spmfirst it leaves CPU0's SPM for msm_pm_power_collapse(), after the
++ * RPM send and the PMIC-data update, which is the order of BB10's mode.
++ */
++int q20_l2_first;
++static int __init q20_l2first_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_l2_first = 1;
++	return 0;
++}
++early_param("q20_l2first", q20_l2first_setup);
++module_param_named(l2first, q20_l2_first, int, 0644);
++
++/*
+  * q20_cpupm=on: run the CPU PM notifiers (cpu_pm_enter/exit) in the system
+  * suspend path as the idle path does.  The idle no-RPM collapse stays asleep
+  * until an MPM wake, while the suspend path returned in 0 s with no MPM IRQ
+@@ -1143,6 +1158,29 @@ static int __init q20_diag_setup(char *p)
+ }
+ early_param("q20_diag", q20_diag_setup);
+ 
++/*
++ * BB10's cpu_vdd0.power_collapse_rpmhs calls spm_update_active_voltage_level()
++ * before enabling the SPM: it reads the live SAW STS byte and writes it into
++ * PMIC_DATA_0/PMIC_DATA_1 (ConfigPMICData0/1).  The Q20 board values were
++ * read from SAW0 once at boot, but STS changes with the active voltage (the
++ * BB10 phone shows 0x90 and 0x8c while idle, and SAW1's PMIC words were
++ * updated from its own STS to 0x0060008c/0x0c).  Refresh SAW0's two words
++ * before CPU0 power collapse.
++ */
++static void q20_spm_update_pmic_data(void)
++{
++	void __iomem *saw = MSM_SAW0_BASE;
++	u32 sts = readl_relaxed(saw + 0x14) & 0xff;
++	u32 d0 = readl_relaxed(saw + 0x28);
++	u32 d1 = readl_relaxed(saw + 0x2c);
++
++	d0 = (d0 & 0xff00ff00) | 0x00600000 | sts;
++	d1 = (d1 & 0xff00ff00) | (sts & 0x3f);
++	writel_relaxed(d0, saw + 0x28);
++	writel_relaxed(d1, saw + 0x2c);
++	mb();
++}
++
+ static void q20_suspend_diag_log(const char *tag)
+ {
+ 	void __iomem *rpm = MSM_RPM_BASE;
+@@ -1163,6 +1201,10 @@ static void q20_suspend_diag_log(const char *tag)
+ 		readl(rpm + 0xa2c), readl(rpm + 0xa30), readl(rpm + 0xa34));
+ 	pr_info("q20: diag %s: mpm req %08x status %08x\n",
+ 		tag, readl(rpm + 0x9d8), readl(rpm + 0xdf8));
++	pr_info("q20: diag %s: saw0 sts %08x pmic %08x %08x\n",
++		tag, readl_relaxed(MSM_SAW0_BASE + 0x14),
++		readl_relaxed(MSM_SAW0_BASE + 0x28),
++		readl_relaxed(MSM_SAW0_BASE + 0x2c));
+ }
+ #else
+ static void q20_suspend_diag_log(const char *tag)
+@@ -1235,6 +1277,9 @@ static int msm_pm_enter(suspend_state_t state)
+ 						msm_pm_max_sleep_time,
+ 						rs_limits, false, true);
+ 			if (!ret) {
++#ifdef CONFIG_Q20_SUSPEND
++				q20_spm_update_pmic_data();
++#endif
+ 				q20_suspend_diag_log("before-sc");
+ 				collapsed = msm_pm_power_collapse(false);
+ 				q20_suspend_diag_log("after-sc");
+diff --git a/arch/arm/mach-msm/rpm_resources.c b/arch/arm/mach-msm/rpm_resources.c
+index 6ff31a8..e3a2831 100644
+--- a/arch/arm/mach-msm/rpm_resources.c
++++ b/arch/arm/mach-msm/rpm_resources.c
+@@ -1083,6 +1083,7 @@ static void *msm_rpmrs_lowest_limits(bool from_idle,
+ }
+ 
+ extern int q20_spm_first;
++extern int q20_l2_first;
+ 
+ static int msm_rpmrs_enter_sleep(uint32_t sclk_count, void *limits,
+ 		bool from_idle, bool notify_rpm)
+@@ -1094,7 +1095,7 @@ static int msm_rpmrs_enter_sleep(uint32_t sclk_count, void *limits,
+ 		 * q20_spmfirst=on: BB10 programs the L2 SPM before it sends
+ 		 * the RPM sleep set, rather than after.
+ 		 */
+-		if (q20_spm_first) {
++		if (q20_spm_first || q20_l2_first) {
+ 			rc = msm_rpmrs_flush_L2(limits, notify_rpm);
+ 			if (rc)
+ 				return rc;
+-- 
+2.7.4
+

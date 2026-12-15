@@ -1,0 +1,58 @@
+From ca9d8ff8898e1664aa81e0b42152e0773499d61c Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 19:26:05 +0000
+Subject: [PATCH] ARM: msm: Q20: use the eMMC phone's own SPM PMIC data words
+
+The board first copied the SPM PMIC data words from C1A2's live SAW2
+(0x00600090 / 0x00000010).  The eMMC test phone leaves 0x006000a4 /
+0x00000024 in its own SAW2, and the SPM sequence writes these words
+before it waits for the RPM handshake.  Use the values from the phone
+under test; a wrong PMIC word can stall the collapse before the RPM
+acknowledgement.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 23f7fe8..1c3fb09 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -177,6 +177,11 @@ early_param("q20_wake", q20_wake_setup);
+  * PMIC, not the PM8922 this phone was handed over with.  The sequence bytes
+  * are the same; the mode order below keeps WFI, PC-without-RPM and PC-with-RPM
+  * at BB10's start addresses, with retention (unused) after them.
++ *
++ * The PMIC data words below are the eMMC phone's own live SAW2 values
++ * (0x006000a4 / 0x00000024, read on BLACKBERRY-976E at boot) rather than the
++ * C1A2 values (0x00600090 / 0x00000010) this file first used.  The SPM writes
++ * them before it waits for the RPM handshake, so they must match this phone.
+  */
+ static u8 q20_spm_wfi[] __initdata = {
+ 	0x03, 0x0f,
+@@ -257,8 +262,8 @@ static struct msm_spm_platform_data q20_spm_data[] __initdata = {
+ #endif
+ 		.reg_init_values[MSM_SPM_REG_SAW2_SPM_CTL] = 0x00,
+ 		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DLY] = 0x02000204,
+-		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_0] = 0x00600090,
+-		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_1] = 0x00000010,
++		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_0] = 0x006000a4,
++		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_1] = 0x00000024,
+ 		.vctl_timeout_us = 50,
+ 		.num_modes = ARRAY_SIZE(q20_spm_boot_seq),
+ 		.modes = q20_spm_boot_seq,
+@@ -272,8 +277,8 @@ static struct msm_spm_platform_data q20_spm_data[] __initdata = {
+ #endif
+ 		.reg_init_values[MSM_SPM_REG_SAW2_SPM_CTL] = 0x00,
+ 		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DLY] = 0x02000204,
+-		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_0] = 0x00600090,
+-		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_1] = 0x00000010,
++		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_0] = 0x006000a4,
++		.reg_init_values[MSM_SPM_REG_SAW2_PMIC_DATA_1] = 0x00000024,
+ 		.vctl_timeout_us = 50,
+ 		.num_modes = ARRAY_SIZE(q20_spm_secondary_seq),
+ 		.modes = q20_spm_secondary_seq,
+-- 
+2.7.4
+

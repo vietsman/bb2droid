@@ -1,0 +1,78 @@
+From 1de461d10f1ce0f981aa596b36bca6c1baf418bc Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 20:01:56 +0000
+Subject: [PATCH] ARM: msm: Q20: put RPM_CTL in the sleep set, the missing
+ handshake
+
+The no-RPM SPM test collapsed and resumed CPU0 repeatedly, so the SPM
+sequences and the TrustZone entry work; the normal path stalls in the
+SPM's RPM handshake.  BB10 runs an explicit "rpm_batch.send_handshake"
+before that handshake and its RPM request page holds RPM_CTL (hardware
+id 18) at 6.  The kernel's rpm_ctl sysfs writes the active set only.
+
+q20_rpmctlsleep=<n> writes the same RPM_CTL word into the RPM sleep set
+before the collapse, so the RPM can apply the handshake when the SPM
+asserts it.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 27 ++++++++++++++++++++++++++-
+ 1 file changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 9f6fc61..686f6da 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -568,6 +568,7 @@ static void __init q20_tzdiag_dump(const char *tag)
+  * Also log the request, acknowledge and control pages for that resource.
+  */
+ static unsigned int q20_rpmctl;
++static unsigned int q20_rpmctlsleep;
+ static int __init q20_rpmctl_setup(char *p)
+ {
+ 	if (!p || kstrtouint(p, 0, &q20_rpmctl))
+@@ -576,6 +577,21 @@ static int __init q20_rpmctl_setup(char *p)
+ }
+ early_param("q20_rpmctl", q20_rpmctl_setup);
+ 
++/*
++ * q20_rpmctlsleep=<n>: the same RPM_CTL word in the RPM sleep set.  BB10's
++ * power manager sends a "rpm_batch.send_handshake" before the SPM's RPM
++ * handshake and its request page keeps RPM_CTL at 6; the sysfs rpm_ctl
++ * writes the active set only.  The no-RPM SPM test showed the TZ/SPM entry
++ * works, so the missing handshake is what stalls the normal sequence.
++ */
++static int __init q20_rpmctlsleep_setup(char *p)
++{
++	if (!p || kstrtouint(p, 0, &q20_rpmctlsleep))
++		return -EINVAL;
++	return 0;
++}
++early_param("q20_rpmctlsleep", q20_rpmctlsleep_setup);
++
+ static void __init q20_suspend_rpmctl_log(u32 req, u32 ack, u32 ctl)
+ {
+ 	pr_info("q20: suspend: RPM_CTL (hw 18) request %#x ack %#x, ctrl 0x400 %#x\n",
+@@ -831,9 +847,18 @@ static void __init q20_suspend_deep_init(void)
+ 		req.id = q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_RPM_CTL];
+ 		req.value = q20_rpmctl;
+ 		rc = msm_rpm_set(MSM_RPM_CTX_SET_0, &req, 1);
+-		pr_info("q20: suspend: RPM_CTL set to %#x (rc %d)\n",
++		pr_info("q20: suspend: RPM_CTL active set to %#x (rc %d)\n",
+ 			q20_rpmctl, rc);
+ 	}
++	if (q20_rpmctlsleep) {
++		struct msm_rpm_iv_pair req;
++
++		req.id = q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_RPM_CTL];
++		req.value = q20_rpmctlsleep;
++		rc = msm_rpm_set(MSM_RPM_CTX_SET_SLEEP, &req, 1);
++		pr_info("q20: suspend: RPM_CTL sleep set to %#x (rc %d)\n",
++			q20_rpmctlsleep, rc);
++	}
+ 	{
+ 		void __iomem *rpm = (void __iomem *)MSM_RPM_BASE;
+ 		u32 req = readl(rpm + 0x600 + 18 * 4);
+-- 
+2.7.4
+

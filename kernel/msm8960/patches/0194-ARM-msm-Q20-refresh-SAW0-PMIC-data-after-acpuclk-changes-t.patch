@@ -1,0 +1,56 @@
+From f8e68b6df835e8bdb4fcfd3e0e9f902d1fd18e31 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 03:31:11 +0000
+Subject: [PATCH] ARM: msm: Q20: refresh SAW0 PMIC data after acpuclk changes
+ the CPU rate
+
+q20_spm_update_pmic_data() was called before msm_pm_power_collapse(), but
+msm_pm_power_collapse() calls acpuclk_power_collapse() first; if that
+changes the active voltage, the SAW STS byte and hence the PMIC words must
+be sampled after it.  Call the refresh inside msm_pm_spm_power_collapse()
+just before the final SPM mode write, as BB10's
+cpu_vdd0.power_collapse_rpmhs does, and log the refreshed values with
+q20_diag=on.
+---
+ arch/arm/mach-msm/pm-8x60.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index 880ccae..55dc974 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -636,6 +636,10 @@ static inline bool msm_pm_l2x0_power_collapse(void)
+ }
+ #endif
+ 
++#ifdef CONFIG_Q20_SUSPEND
++static void q20_spm_update_pmic_data(void);
++#endif
++
+ static bool __ref msm_pm_spm_power_collapse(
+ 	unsigned int cpu, bool from_idle, bool notify_rpm)
+ {
+@@ -654,6 +658,10 @@ static bool __ref msm_pm_spm_power_collapse(
+ 	if (from_idle == true || q20_suspend_cpupm)
+ 		cpu_pm_enter();
+ 
++#ifdef CONFIG_Q20_SUSPEND
++	if (!from_idle && notify_rpm)
++		q20_spm_update_pmic_data();
++#endif
+ 	ret = msm_spm_set_low_power_mode(
+ 			MSM_SPM_MODE_POWER_COLLAPSE,
+ 			q20_spm_no_hs ? false : notify_rpm);
+@@ -1179,6 +1187,9 @@ static void q20_spm_update_pmic_data(void)
+ 	writel_relaxed(d0, saw + 0x28);
+ 	writel_relaxed(d1, saw + 0x2c);
+ 	mb();
++	if (q20_suspend_diag)
++		pr_info("q20: diag update: saw0 sts %08x pmic %08x %08x\n",
++			sts, d0, d1);
+ }
+ 
+ static void q20_suspend_diag_log(const char *tag)
+-- 
+2.7.4
+

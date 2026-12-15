@@ -1,0 +1,32 @@
+From 70344178106f1b1b463d4a46f1cfb1d1d58f63f3 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 21:25:20 +0000
+Subject: [PATCH] ARM: msm: Q20: clear WDT0 when disabling the AP watchdog
+
+q20_wdt=off cleared only WDT0_EN.  A watchdog interrupt left pending by
+the previous boot is not cleared by disabling the counter, and a pending
+WDT0 IRQ makes TrustZone return from a no-RPM power collapse immediately
+(while q20_wdt=takeover writes WDT0_RST in q20_wdt_pet and does sleep
+until the un-petted watchdog bites).  Write WDT0_RST as well when
+turning the AP watchdog off so the watchdog leaves no pending event.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/arm/mach-msm/board-q20.c b/arch/arm/mach-msm/board-q20.c
+index 345df3a..c137a3f 100644
+--- a/arch/arm/mach-msm/board-q20.c
++++ b/arch/arm/mach-msm/board-q20.c
+@@ -182,6 +182,7 @@ static void __init q20_wdt_start(void)
+ 
+ 	if (q20_wdt_mode == Q20_WDT_OFF) {
+ 		__raw_writel(0, base + Q20_WDT0_EN);
++		__raw_writel(1, base + Q20_WDT0_RST);
+ 		mb();
+ 		pr_info("q20: watchdog: off (WDT0 disabled; the TZ watchdog remains)\n");
+ 		return;
+-- 
+2.7.4
+

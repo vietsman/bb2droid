@@ -1,0 +1,49 @@
+From 339fa56f453c1a86ae83a6214d96e26c93cb863f Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 01:34:54 +0000
+Subject: [PATCH] ARM: msm: Q20: do not vote RPM_CTL in the sleep set at
+ suspend
+
+The RPM rejects the RPM_CTL sleep-set vote after the invalidation request\n(-ENOSPC, the 0187 combined failure was this resource), and BB10 does not\nvote RPM_CTL in its sleep batch either.  Drop that vote from the per-suspend\nhelper; the invalidation and the 45 fabric votes both returned 0.
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 17 +++++------------
+ 1 file changed, 5 insertions(+), 12 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 8aa9838..152a1a2 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -553,7 +553,6 @@ u32 q20_rpm_fix_rail_vote(u32 id, u32 value)
+  * separate RPM sleep-set requests:
+  *   q20_rpminv=on   INVALIDATE_0..2 (fffefcff/ffffffff/ffffffff), first
+  *   q20_fabsleep=on the fabric clocks and arbitration words at 0
+- *   q20_rpmctlsleep RPM_CTL when requested
+  * The buffered PXO, timer and VDD words are flushed by rpm_resources.c after
+  * this.  RPM rejects INVALIDATE combined with the value words (-ENOSPC), so
+  * the invalidation is its own request.
+@@ -604,17 +603,11 @@ int q20_suspend_sleep_votes(void)
+ 			return rc;
+ 		}
+ 	}
+-	if (q20_rpmctlsleep) {
+-		req[0].id =
+-			q20_rpmrs_data.rpmrs_target_id[MSM_RPMRS_ID_RPM_CTL];
+-		req[0].value = q20_rpmctlsleep;
+-		rc = msm_rpm_set_noirq(MSM_RPM_CTX_SET_SLEEP, req, 1);
+-		if (rc) {
+-			pr_err("q20: suspend: RPM_CTL sleep vote failed: %d\n",
+-			       rc);
+-			return rc;
+-		}
+-	}
++	/*
++	 * Do not vote RPM_CTL in the sleep set here: the RPM rejects that
++	 * request after the invalidation (-ENOSPC).  BB10 does not vote it
++	 * in the sleep batch either; its active value stays 6.
++	 */
+ 	return 0;
+ }
+ 
+-- 
+2.7.4
+

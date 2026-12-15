@@ -1,0 +1,48 @@
+From 0345d58ac00cce85627de1a617572a21a9d6d1fc Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 23:13:30 +0000
+Subject: [PATCH] ARM: msm: Q20: send the fabric sleep votes in the RPM
+ with-handshake test
+
+QNX's sleep mode includes rpm_batch.send_handshake, which sends the RPM
+sleep set with the fabric votes: System Fabric Clock 0 and the apps and
+system fabric arbitration to minimum.  Patch 0177 tried the two
+arbitration blocks but sent 30 system arbitration words; MSM8960 has 29,
+so msm_rpm_set() returned -EINVAL and none of the votes were sent.  Send
+12 apps and 29 system arbitration words, plus the apps, system, mm and
+EBI1 fabric clocks at 0, as the QNX batch does.
+
+This is still behind q20_fabsleep=on for the handshake experiment.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 686f6da..9ed946b 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -736,10 +736,18 @@ static void __init q20_suspend_deep_init(void)
+ 			req[n].id = MSM_RPM_ID_APPS_FABRIC_ARB_0 + i;
+ 			req[n++].value = 0;
+ 		}
+-		for (i = 0; i < 30; i++) {
++		for (i = 0; i < 29; i++) {
+ 			req[n].id = MSM_RPM_ID_SYSTEM_FABRIC_ARB_0 + i;
+ 			req[n++].value = 0;
+ 		}
++		req[n].id = MSM_RPM_ID_APPS_FABRIC_CLK;
++		req[n++].value = 0;
++		req[n].id = MSM_RPM_ID_SYSTEM_FABRIC_CLK;
++		req[n++].value = 0;
++		req[n].id = MSM_RPM_ID_MM_FABRIC_CLK;
++		req[n++].value = 0;
++		req[n].id = MSM_RPM_ID_EBI1_CLK;
++		req[n++].value = 0;
+ 		rc = msm_rpm_set(MSM_RPM_CTX_SET_SLEEP, req, n);
+ 		pr_info("q20: suspend: fabric ARB sleep set (%d words) rc %d\n",
+ 			n, rc);
+-- 
+2.7.4
+

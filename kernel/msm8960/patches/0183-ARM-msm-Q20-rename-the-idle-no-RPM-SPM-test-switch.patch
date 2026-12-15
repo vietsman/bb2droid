@@ -1,0 +1,48 @@
+From 0dbad33d1735ca8b5b5026ddc341c50ac5facdcf Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 21:30:26 +0000
+Subject: [PATCH] ARM: msm: Q20: rename the idle no-RPM SPM test switch
+
+check-image.py flags every symbol whose name starts with q20_idle_ in
+the release profile as an aid of the test-only cpuidle driver
+(board-q20-idle.c).  The q20_rpmhs=off switch in pm-8x60.c is unrelated
+to that driver but was named q20_idle_no_rpmhs; now that the release
+kernel also builds CONFIG_Q20_SUSPEND the false positive stops
+q20_android_defconfig from passing the check.  Rename the variable to
+q20_spm_idle_nohs; the command-line switch q20_rpmhs=off is unchanged.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/pm-8x60.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index 0bcd4e3..eae5e65 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -549,11 +549,11 @@ early_param("q20_tzpc", q20_tzpc_setup);
+  * q20_rpmhs=off: program the SPM's power-collapse mode without the RPM
+  * handshake in the idle path, to tell an RPM stall from a TrustZone one.
+  */
+-static int q20_idle_no_rpmhs;
++static int q20_spm_idle_nohs;
+ static int __init q20_rpmhs_setup(char *p)
+ {
+ 	if (p && !strcmp(p, "off"))
+-		q20_idle_no_rpmhs = 1;
++		q20_spm_idle_nohs = 1;
+ 	return 0;
+ }
+ early_param("q20_rpmhs", q20_rpmhs_setup);
+@@ -1012,7 +1012,7 @@ int msm_pm_idle_enter(enum msm_pm_sleep_mode sleep_mode)
+ 			(sleep_mode == MSM_PM_SLEEP_MODE_POWER_COLLAPSE);
+ 		int collapsed = 0;
+ 
+-		if (q20_idle_no_rpmhs)
++		if (q20_spm_idle_nohs)
+ 			notify_rpm = 0;
+ 
+ 		timer_expiration = msm_pm_timer_enter_idle();
+-- 
+2.7.4
+

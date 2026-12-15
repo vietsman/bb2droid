@@ -1,0 +1,65 @@
+From 772a9d28f8aba50584f78f16039e98f4318b84e6 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 20:41:01 +0000
+Subject: [PATCH] ARM: msm: Q20: run the CPU PM notifiers in the suspend
+ collapse
+
+The no-RPM SPM sequence made the system suspend enter and exit the PM
+core, but it returned in 0 s with no MPM IRQ pending, while the same
+sequence on the idle path stays asleep until an MPM wake.  The idle path
+runs cpu_pm_enter()/cpu_pm_exit(); the system-suspend path does not.
+q20_cpupm=on adds those notifier calls to the suspend collapse so the
+CPU PM state (GIC, timers) is saved and restored there too.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/pm-8x60.c | 19 +++++++++++++++++--
+ 1 file changed, 17 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index a8d5754..0bcd4e3 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -500,6 +500,21 @@ static bool q20_multi_pc;
+  * and that the RPM handshake is what stalls the normal path.
+  */
+ static bool q20_spm_no_hs;
++
++/*
++ * q20_cpupm=on: run the CPU PM notifiers (cpu_pm_enter/exit) in the system
++ * suspend path as the idle path does.  The idle no-RPM collapse stays asleep
++ * until an MPM wake, while the suspend path returned in 0 s with no MPM IRQ
++ * pending; the missing CPU PM save/restore is the difference.
++ */
++static bool q20_suspend_cpupm;
++static int __init q20_cpupm_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_suspend_cpupm = true;
++	return 0;
++}
++early_param("q20_cpupm", q20_cpupm_setup);
+ static int __init q20_spmhs_setup(char *p)
+ {
+ 	if (p && !strcmp(p, "off"))
+@@ -604,7 +619,7 @@ static bool __ref msm_pm_spm_power_collapse(
+ 		pr_info("CPU%u: %s: notify_rpm %d\n",
+ 			cpu, __func__, (int) notify_rpm);
+ 
+-	if (from_idle == true)
++	if (from_idle == true || q20_suspend_cpupm)
+ 		cpu_pm_enter();
+ 
+ 	ret = msm_spm_set_low_power_mode(
+@@ -662,7 +677,7 @@ static bool __ref msm_pm_spm_power_collapse(
+ 	ret = msm_spm_set_low_power_mode(MSM_SPM_MODE_CLOCK_GATING, false);
+ 	WARN_ON(ret);
+ 
+-	if (from_idle == true)
++	if (from_idle == true || q20_suspend_cpupm)
+ 		cpu_pm_exit();
+ 
+ 	return collapsed;
+-- 
+2.7.4
+
