@@ -188,10 +188,39 @@ captured BB10 order.  Patch 0194 moves the refresh into
 `msm_pm_spm_power_collapse()` after `acpuclk_power_collapse()`, because
 that clock change can itself change the active voltage and STS byte.
 
+## Remaining host-side tables checked
+
+The last host-only checks were the Classic's DAL configuration, the QGIC
+wrapper and the RPM resource table:
+
+* `dalconfig-classicna.so` is a QNX DAL property binary.  Its interrupt
+  properties are for the TLMM GPIO interrupt controller and UARTs, not for
+  RPM/MPM wake routing: the GPIO block has
+  `NUMBER_OF_DIRECT_CONNECT_INTERRUPTS = 9`,
+  `GPIOINT_PHYSICAL_ADDRESS = 0x00800000`, `SUMMARY_INTR_ID = 0x30` (GIC
+  ID 48), `INTERRUPT_PLATFORM = 1` and a direct-connect map; each UART's
+  `WakeOnRx` is 0.  There is no RPM/MPM interrupt table or sleep vote in the
+  DAL config.  Its power-manager properties are `sleep_num_cores = 2`,
+  `sleep_target_index = 0` and `vddcx_corner_vote = 0`; `XO_SHUTDOWN_RSRC`
+  is a separate resource and is not part of the captured CPU0 mode (which
+  does not contain `pxo.shutdown`).
+* `qgic_asic_AF.so` is only the GIC HAL (`Set/Get/IsPending`,
+  `IsEnabled`, `SetTrigger`) over the APCS QGIC registers.  It adds no
+  sleep or wake configuration; the live GICD values already match Linux's
+  trigger/enable setup for the three RPM lines.
+* `rpm_qcore_asic_8x30.so` names the same resources the captured QNX mode
+  votes: `ldo24`, `smps3`, `/xo/pxo`, the Apps/System fabric clocks and
+  `vddcx`.  It has no LDO25 or RPM_CTL vote in that path.
+
+So the only host-side unknowns left are runtime outcomes (whether the RPM
+accepts the LDO24 vote on this board and whether the observed early return
+is a TZ abort or a wake IRQ), which the 0192–0194 diagnostics answer on the
+phone.
+
 ## The last on-device result before this note
 
-The last test run before this research note was the l6 bundle with
-`q20_rpm_levels=6` and a 20 s override.  The RPM timer words were
+The last l6 test before these patches had `q20_rpm_levels=6` and a 20 s
+override.  The RPM timer words were
 
 ```
 reg 24: 0x00000000
@@ -201,10 +230,16 @@ reg 26: 0x000a000c       (20 s at the measured 32.78 kHz)
 and the uptime gap was 0.18 s (`408.73` to `408.91`), with MPM pending 0.
 The same kernel with a 10 s override returned in about 0.4 s.  The wake time
 does not follow the RPM timer, so that result is an immediate wake or a
-TrustZone abort, not a timer wake.  No further device test was run after
-this result.
+TrustZone abort, not a timer wake.
 
-## Prepared next test (not run)
+After patch 0194 and the prepared bundle below were installed, the 10 s
+diagnostic test was run at 21:47.  The shell command detached, USB dropped
+one second later and the phone did not re-enumerate on Android; it later
+returned to BB10, consistent with the WDT0 bite after a hung/collapsed AP.
+That run has not been used as a result yet; its RAM console and TZ record
+still need to be pulled.
+
+## Prepared diagnostic test
 
 The exact single request is in patch 0191
 (`ARM: msm: Q20: send BB10's sleep set as one RPM request`).  Patch 0192
@@ -219,8 +254,10 @@ q20_rpm_levels=5 q20_rpm_mem=24 q20_l2first=on q20_tzpc=bare
 q20_fabsleep=on q20_rpminv=on q20_railfix=on q20_diag=on q20_tzdiag=on
 ```
 
-It builds to `/tmp/android-bundle-rpmtest5/boot.bundle.filled`.  The single
-test should set `sleep_time_override` to 10 s and then 20 s; if either returns
+It builds to `/tmp/android-bundle-rpmtest5/boot.bundle.filled` (sha256
+`c9ea4780f46c4b2ec7401178627fc7e35deaa84c8cf547b58765ddb830b93f43` before the
+0194 rebuild; the 0194 bundle was rebuilt and installed for the 21:47 run).
+The single test should set `sleep_time_override` to 10 s and then 20 s; if either returns
 in about the requested time, the timer path works.  If it returns immediately,
 the `q20: diag before-sc` line names the pending GIC/RPM/MPM bits and the
 SAW0 `STS`/PMIC words.  If it hangs, the WDT0 bite returns to BB10 and the
