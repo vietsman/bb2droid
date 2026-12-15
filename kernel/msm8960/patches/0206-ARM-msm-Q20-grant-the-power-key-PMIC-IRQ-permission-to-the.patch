@@ -1,0 +1,82 @@
+From 65b57cd7278d0bdc934969a76d086f9c007e4783 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 12:21:32 +0000
+Subject: [PATCH] ARM: msm: Q20: grant the power-key PMIC IRQ permission to the
+ Apps domain
+
+BB10's Interrupts_PMIC4::ConfigIRQ() selects the IRQ block in 0x1AC and
+sets the IRQ's bit in the permission register 0x1A6 before it writes the
+IRQ config at 0x1C2.  The PMIC latches a power-key press in block 6 bit 3
+without that permission bit, but does not assert its interrupt line, so
+MPM pin 5 never sees the press.
+
+Do the same in q20_kbd_pmic_irq_init() for the armed power-key press IRQ
+and log the permission byte before and after.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-input.c | 33 +++++++++++++++++++++++++++++++++
+ 1 file changed, 33 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-input.c b/arch/arm/mach-msm/board-q20-input.c
+index deb56a5..d3b817e 100644
+--- a/arch/arm/mach-msm/board-q20-input.c
++++ b/arch/arm/mach-msm/board-q20-input.c
+@@ -365,6 +365,15 @@ static int q20_in_attn_irq(const char *who, int gpio, int slot)
+ #define Q20_PM_IRQ_BLK_SEL	0x1C0
+ #define Q20_PM_IRQ_CFG		0x1C2
+ #define Q20_PM_IRQ_RT_STATUS	0x1C3
++/*
++ * BB10's Interrupts_PMIC4::ConfigIRQ() grants each IRQ to the Apps domain:
++ * it selects the block in 0x1AC and sets the IRQ's bit in the permission
++ * register 0x1A6 (the same pair the charger driver uses as CHG_BLOCK_SELECT
++ * and IRQ_BIT_PERM_USR).  Without the permission bit the PMIC latches the
++ * key press in 0x1C1/0x1C3 but never asserts its interrupt line.
++ */
++#define Q20_PM_IRQ_PERM_BLK_SEL	0x1AC
++#define Q20_PM_IRQ_BIT_PERM_USR	0x1A6
+ #define Q20_PM_IRQ_CFG_WRITE	0x80
+ #define Q20_PM_IRQ_CFG_CLR	0x08
+ #define Q20_PM_IRQ_CFG_MASK_ALL	0x06
+@@ -1064,6 +1073,8 @@ static void q20_kbd_pmic_irq_init(void)
+ {
+ 	unsigned long flags;
+ 	int block, bit;
++	u8 perm = 0, after = 0;
++	int perm_rc = -ENODEV;
+ 
+ 	spin_lock_irqsave(&q20_pmic_irq_blk_lock, flags);
+ 	for (block = 0; block < Q20_PM_IRQ_BLOCKS; block++) {
+@@ -1080,7 +1091,29 @@ static void q20_kbd_pmic_irq_init(void)
+ 				break;
+ 		}
+ 	}
++	/*
++	 * Match BB10's ConfigIRQ: grant the power-key press IRQ to the Apps
++	 * domain.  This is separate from the IRQ block select at 0x1C0: the
++	 * permission byte at 0x1A6 is indexed by the block in 0x1AC.
++	 */
++	if (q20_kbd_wr(Q20_PM_IRQ_PERM_BLK_SEL, Q20_PM_IRQ_PWRKEY_BLOCK) ||
++	    q20_kbd_rd(Q20_PM_IRQ_BIT_PERM_USR, &perm, 1))
++		perm_rc = -EIO;
++	else if (q20_kbd_wr(Q20_PM_IRQ_BIT_PERM_USR,
++			    perm | BIT(Q20_PM_IRQ_PWRKEY_BIT)))
++		perm_rc = -EIO;
++	else if (q20_kbd_rd(Q20_PM_IRQ_BIT_PERM_USR, &after, 1))
++		perm_rc = -EIO;
++	else
++		perm_rc = 0;
+ 	spin_unlock_irqrestore(&q20_pmic_irq_blk_lock, flags);
++	if (perm_rc)
++		pr_err("q20: kbd: PMIC power-key IRQ permission failed (%d)\n",
++		       perm_rc);
++	else
++		pr_info("q20: kbd: PMIC block %d IRQ permission 0x%02x -> 0x%02x (power-key bit %d)\n",
++			Q20_PM_IRQ_PWRKEY_BLOCK, perm, after,
++			Q20_PM_IRQ_PWRKEY_BIT);
+ 	pr_info("q20: kbd: PMIC interrupts cleared; power-key press armed on block %d bit %d\n",
+ 		Q20_PM_IRQ_PWRKEY_BLOCK, Q20_PM_IRQ_PWRKEY_BIT);
+ }
+-- 
+2.7.4
+

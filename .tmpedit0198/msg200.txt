@@ -1,0 +1,15 @@
+ARM: msm: Q20: pass BB10's r2=1 to the bare terminate-PC SMC
+
+QNX's swfi_core0/swfi_core1 reach the bare SMC with r2=1 (the L2 flush
+loop leaves 1 in r2), while scm_call_terminate_pc_bare() passed 0.  The
+Q20 TrustZone may use that register even without the argument-count
+bits, and CPU0's collapse is the one that never reaches RPM: the RPM log
+shows rpm_shutdown_req for core 1 after the hotplug collapse but nothing
+for core 0, so the secure side never signalled core 0 down.
+
+Pass 1 in r2, the value the working BB10 sequence has at that
+instruction.  q20_waitcpu1 will show whether CPU1's collapse still
+completes; if it does, the next run tests CPU0 with the same register
+state BB10 uses.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>

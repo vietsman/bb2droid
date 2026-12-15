@@ -1,0 +1,193 @@
+From 12788d18f2d6eb8c3cafb470490b9ee36cbb34f5 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 13:37:40 +0000
+Subject: [PATCH] ARM: msm: Q20: add runtime MPM wake experiment switches
+
+Add test-only knobs to isolate why GPIO 104 (PMIC IRQ, MPM pin 5)
+does not wake the AP from deep suspend on the Classic.  q20_mask
+overrides the suspend enable mask, q20_detect0 and q20_pol0 override
+the first-word detect and polarity masks, q20_clear selects the CLEAR
+value, q20_skip leaves the request page written earlier, and q20_send
+writes and sends the request page from sysfs.  q20_mpmfirst sends the
+MPM request before the RPM sleep set.  The q20_diag line also prints
+all four MPM request words and the pending words.  All defaults keep
+the previous behaviour.
+---
+ arch/arm/mach-msm/mpm.c           | 62 +++++++++++++++++++++++++++++++++++----
+ arch/arm/mach-msm/pm-8x60.c       | 20 +++++++++++++
+ arch/arm/mach-msm/rpm_resources.c |  5 +++-
+ 3 files changed, 81 insertions(+), 6 deletions(-)
+
+diff --git a/arch/arm/mach-msm/mpm.c b/arch/arm/mach-msm/mpm.c
+index ac6056e..4c84c50 100644
+--- a/arch/arm/mach-msm/mpm.c
++++ b/arch/arm/mach-msm/mpm.c
+@@ -90,6 +90,22 @@ static uint32_t msm_mpm_wake_irq[MSM_MPM_REG_WIDTH];
+ static uint32_t msm_mpm_detect_ctl[MSM_MPM_REG_WIDTH];
+ static uint32_t msm_mpm_polarity[MSM_MPM_REG_WIDTH];
+ 
++/*
++ * Q20 MPM bring-up aids.  Defaults leave the stock Linux request page
++ * untouched; each can be changed at run time from /sys/module/mpm.
++ */
++static uint32_t q20_mpm_mask;
++module_param_named(q20_mask, q20_mpm_mask, uint, 0644);
++static int q20_mpm_detect0 = -1;
++module_param_named(q20_detect0, q20_mpm_detect0, int, 0644);
++static int q20_mpm_pol0 = -1;
++module_param_named(q20_pol0, q20_mpm_pol0, int, 0644);
++/* -1: write 0xffffffff; >= 0: write this value; -2: do not write CLEAR. */
++static int q20_mpm_clear_val = -1;
++module_param_named(q20_clear, q20_mpm_clear_val, int, 0644);
++static int q20_mpm_skip_enter;
++module_param_named(q20_skip, q20_mpm_skip_enter, int, 0644);
++
+ 
+ /******************************************************************************
+  * Low Level Functions for Accessing MPM
+@@ -133,22 +149,38 @@ static irqreturn_t msm_mpm_irq(int irq, void *dev_id)
+ static void msm_mpm_set(bool wakeset)
+ {
+ 	uint32_t *irqs;
++	uint32_t en, det, pol, clr;
+ 	unsigned int reg;
+ 	int i;
+ 
+ 	irqs = wakeset ? msm_mpm_wake_irq : msm_mpm_enabled_irq;
+ 	for (i = 0; i < MSM_MPM_REG_WIDTH; i++) {
++		en = irqs[i];
++		det = msm_mpm_detect_ctl[i];
++		pol = msm_mpm_polarity[i];
++
++		if (wakeset && q20_mpm_mask)
++			en &= (i == 0) ? q20_mpm_mask : 0;
++		if (i == 0 && q20_mpm_detect0 >= 0)
++			det = (uint32_t)q20_mpm_detect0;
++		if (i == 0 && q20_mpm_pol0 >= 0)
++			pol = (uint32_t)q20_mpm_pol0;
++
+ 		reg = MSM_MPM_REQUEST_REG_ENABLE;
+-		msm_mpm_write(reg, i, irqs[i]);
++		msm_mpm_write(reg, i, en);
+ 
+ 		reg = MSM_MPM_REQUEST_REG_DETECT_CTL;
+-		msm_mpm_write(reg, i, msm_mpm_detect_ctl[i]);
++		msm_mpm_write(reg, i, det);
+ 
+ 		reg = MSM_MPM_REQUEST_REG_POLARITY;
+-		msm_mpm_write(reg, i, msm_mpm_polarity[i]);
++		msm_mpm_write(reg, i, pol);
+ 
+-		reg = MSM_MPM_REQUEST_REG_CLEAR;
+-		msm_mpm_write(reg, i, 0xffffffff);
++		if (q20_mpm_clear_val != -2) {
++			clr = q20_mpm_clear_val >= 0 ?
++				(uint32_t)q20_mpm_clear_val : 0xffffffff;
++			reg = MSM_MPM_REQUEST_REG_CLEAR;
++			msm_mpm_write(reg, i, clr);
++		}
+ 	}
+ 
+ 	/* Ensure that the set operation is complete before sending the
+@@ -158,6 +190,24 @@ static void msm_mpm_set(bool wakeset)
+ 	msm_mpm_send_interrupt();
+ }
+ 
++static int q20_mpm_send_set(const char *val, const struct kernel_param *kp)
++{
++	int v, ret;
++
++	ret = kstrtoint(val, 0, &v);
++	if (ret)
++		return ret;
++	if (v)
++		msm_mpm_set(true);
++	return 0;
++}
++static struct kernel_param_ops q20_mpm_send_ops = {
++	.set = q20_mpm_send_set,
++	.get = param_get_int,
++};
++static int q20_mpm_send;
++module_param_cb(q20_send, &q20_mpm_send_ops, &q20_mpm_send, 0644);
++
+ static void msm_mpm_clear(void)
+ {
+ 	int i;
+@@ -430,6 +480,8 @@ bool msm_mpm_gpio_irqs_detectable(bool from_idle)
+ 
+ void msm_mpm_enter_sleep(uint32_t sclk_count, bool from_idle)
+ {
++	if (q20_mpm_skip_enter)
++		return;
+ 	msm_mpm_set(!from_idle);
+ }
+ 
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index 6c6f4b4..51c6f7d 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -573,6 +573,20 @@ early_param("q20_l2first", q20_l2first_setup);
+ module_param_named(l2first, q20_l2_first, int, 0644);
+ 
+ /*
++ * q20_mpmfirst=on: write the MPM wake request page and notify the RPM
++ * before sending the RPM sleep set, instead of after it.
++ */
++int q20_mpm_first;
++static int __init q20_mpmfirst_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_mpm_first = 1;
++	return 0;
++}
++early_param("q20mpmfirst", q20_mpmfirst_setup);
++module_param_named(mpmfirst, q20_mpm_first, int, 0644);
++
++/*
+  * q20_cpupm=on: run the CPU PM notifiers (cpu_pm_enter/exit) in the system
+  * suspend path as the idle path does.  The idle no-RPM collapse stays asleep
+  * until an MPM wake, while the suspend path returned in 0 s with no MPM IRQ
+@@ -1319,6 +1333,12 @@ static void q20_suspend_diag_log(const char *tag)
+ 		readl(rpm + 0xa2c), readl(rpm + 0xa30), readl(rpm + 0xa34));
+ 	pr_info("q20: diag %s: mpm req %08x status %08x\n",
+ 		tag, readl(rpm + 0x9d8), readl(rpm + 0xdf8));
++	pr_info("q20: diag %s: mpm enable %08x %08x detect %08x %08x polarity %08x %08x clear %08x %08x pending %08x %08x\n",
++		tag, readl(rpm + 0x9d8), readl(rpm + 0x9dc),
++		readl(rpm + 0x9e0), readl(rpm + 0x9e4),
++		readl(rpm + 0x9e8), readl(rpm + 0x9ec),
++		readl(rpm + 0x9f0), readl(rpm + 0x9f4),
++		readl(rpm + 0xdf8), readl(rpm + 0xdfc));
+ 	pr_info("q20: diag %s: saw0 sts %08x pmic %08x %08x\n",
+ 		tag, readl_relaxed(MSM_SAW0_BASE + 0x14),
+ 		readl_relaxed(MSM_SAW0_BASE + 0x28),
+diff --git a/arch/arm/mach-msm/rpm_resources.c b/arch/arm/mach-msm/rpm_resources.c
+index 090eb01..39ebaa2 100644
+--- a/arch/arm/mach-msm/rpm_resources.c
++++ b/arch/arm/mach-msm/rpm_resources.c
+@@ -1092,6 +1092,7 @@ static void *msm_rpmrs_lowest_limits(bool from_idle,
+ 
+ extern int q20_spm_first;
+ extern int q20_l2_first;
++extern int q20_mpm_first;
+ 
+ static int msm_rpmrs_enter_sleep(uint32_t sclk_count, void *limits,
+ 		bool from_idle, bool notify_rpm)
+@@ -1107,11 +1108,13 @@ static int msm_rpmrs_enter_sleep(uint32_t sclk_count, void *limits,
+ 			rc = msm_rpmrs_flush_L2(limits, notify_rpm);
+ 			if (rc)
+ 				return rc;
++			if (q20_mpm_first && msm_rpmrs_use_mpm(limits))
++				msm_mpm_enter_sleep(sclk_count, from_idle);
+ 			rc = msm_rpmrs_flush_buffer(sclk_count, limits,
+ 						    from_idle);
+ 			if (rc)
+ 				return rc;
+-			if (msm_rpmrs_use_mpm(limits))
++			if (!q20_mpm_first && msm_rpmrs_use_mpm(limits))
+ 				msm_mpm_enter_sleep(sclk_count, from_idle);
+ 			return 0;
+ 		}
+-- 
+2.7.4
+

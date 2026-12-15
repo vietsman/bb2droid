@@ -1,0 +1,88 @@
+From f5d177cfeb9d796c566564eb4314574b657e8483 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 08:42:15 +0000
+Subject: [PATCH] ARM: msm: Q20: add QNX's RPM sleep-set handshake as a runtime
+ test
+
+QNX's rpmsleep_end() does more around the sleep-set request than the Linux
+RPM driver: it writes 0x80000 to RPM page offset 0x284, sends the IPC,
+polls bit 12 at page offset 0x204, and writes 0x80000 again after the
+acknowledgement.  The Linux driver only writes the values, selector and
+context registers and waits for the ack interrupt.  The two extra words
+read as 0 while Android is awake.
+
+q20_rpm_sleepbit is runtime-writable and adds that handshake to
+MSM_RPM_CTX_SET_SLEEP requests only.  The poll is bounded at 10 ms and
+logs the 0x204 value so a timeout is visible before the TrustZone call.
+The default is 0, keeping the standard request for a control attempt.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/rpm.c | 39 +++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 39 insertions(+)
+
+diff --git a/arch/arm/mach-msm/rpm.c b/arch/arm/mach-msm/rpm.c
+index 7c64f14..1f91788 100644
+--- a/arch/arm/mach-msm/rpm.c
++++ b/arch/arm/mach-msm/rpm.c
+@@ -54,6 +54,16 @@ struct msm_rpm_notif_config {
+ static uint32_t msm_rpm_sel_mask_size;
+ static struct msm_rpm_platform_data msm_rpm_data;
+ 
++/*
++ * q20_rpm_sleepbit=1: repeat QNX rpmsleep_end()'s APSS sleep handshake
++ * around the sleep-set request.  QNX writes 0x80000 to RPM page 0x284,
++ * sends the IPC, polls bit 12 at page 0x204, and writes 0x80000 again
++ * after the acknowledgement.  The standard Linux driver never touches
++ * either word; runtime-writable for the Q20 test.
++ */
++static int q20_rpm_sleepbit;
++module_param_named(rpmsleepbit, q20_rpm_sleepbit, int, 0644);
++
+ static DEFINE_MUTEX(msm_rpm_mutex);
+ static DEFINE_SPINLOCK(msm_rpm_lock);
+ static DEFINE_SPINLOCK(msm_rpm_irq_lock);
+@@ -415,11 +425,40 @@ static int msm_rpm_set_exclusive_noirq(int ctx,
+ 
+ 	/* Ensure RPM data is written before sending the interrupt */
+ 	mb();
++	if (q20_rpm_sleepbit && ctx == MSM_RPM_CTX_SET_SLEEP) {
++		__raw_writel(0x80000,
++			msm_rpm_data.reg_base_addrs[MSM_RPM_PAGE_STATUS] +
++			0x284);
++		mb();
++	}
+ 	msm_rpm_send_req_interrupt();
+ 
++	if (q20_rpm_sleepbit && ctx == MSM_RPM_CTX_SET_SLEEP) {
++		void __iomem *sbase =
++			msm_rpm_data.reg_base_addrs[MSM_RPM_PAGE_STATUS];
++		u32 sb = 0;
++		int n;
++
++		for (n = 0; n < 1000; n++) {
++			sb = __raw_readl(sbase + 0x204);
++			if (sb & 0x1000)
++				break;
++			udelay(10);
++		}
++		pr_info("q20: rpm sleepbit: 0x204=%08x after %d us\n",
++			sb, n * 10);
++	}
++
+ 	msm_rpm_busy_wait_for_request_completion(false);
+ 	BUG_ON(msm_rpm_request);
+ 
++	if (q20_rpm_sleepbit && ctx == MSM_RPM_CTX_SET_SLEEP) {
++		__raw_writel(0x80000,
++			msm_rpm_data.reg_base_addrs[MSM_RPM_PAGE_STATUS] +
++			0x284);
++		mb();
++	}
++
+ 	err_chip->irq_unmask(irq_get_irq_data(msm_rpm_data.irq_err));
+ 	irq_chip->irq_unmask(irq_get_irq_data(irq));
+ 	spin_unlock_irqrestore(&msm_rpm_irq_lock, flags);
+-- 
+2.7.4
+

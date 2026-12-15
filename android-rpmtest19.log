@@ -1,0 +1,331 @@
+[06:30:49] watch start, waiting for /dev/cu.usbmodem*
+[06:30:49] PORT OPEN /dev/cu.usbmodemQ20LINEAGE1 (+0 s after watch start)
+[06:30:49] >>> rm -f /data/local/tmp/Q1797337680.b64
+[06:30:49] q20:/ # q20:/ #                                                                        rm -f /data/local/tmp/Q1797337680.b64
+[06:30:50] >>> rm -f /data/local/tmp/Q1797337850.b64
+[06:30:50] q20:/ # rm -f /data/local/tmp/Q1797337850.b64
+[06:30:51] /system/bin/sh: can't create /data/local/tmp/Q1797337850.b64: No such file or directory
+[06:30:52] >>> echo ==Q1797337850; base64 -d /data/local/tmp/Q1797337850.b64 > /data/local/tmp/Q1797337850.sh; sh /data/local/tmp/Q1797337850.sh; rm -f /data/local/tmp/Q1797337850.b64 /data/local/tmp/Q1797337850.sh; echo ==Q1797337850END
+[06:30:52] 1|q20:/ # echo ==Q1797337850; base64 -d /data/local/tmp/Q1797337850.b64 > /dat850; base64 -d /data/local/tmp/Q1797337850.b64 > /dat                         <a/local/tmp/Q1797337850.sl/tmp/Q1797337850.b64 > /data/local/tmp/Q1797337850.s                         <h; sh /data/local/tmp/Q17data/local/tmp/Q1797337850.sh; sh /data/local/tmp/Q17                         <97337850.sh; rm -f /data/0.sh; sh /data/local/tmp/Q1797337850.sh; rm -f /data/                         <local/tmp/Q1797337850.b64Q1797337850.sh; rm -f /data/local/tmp/Q1797337850.b64                         < /data/local/tmp/Q1797337ta/local/tmp/Q1797337850.b64 /data/local/tmp/Q1797337                         <850.sh; echo ==Q179733785b64 /data/local/tmp/Q1797337850.sh; echo ==Q179733785                         <0END
+[06:30:52] ==Q1797337850
+[06:30:52] /system/bin/sh: can't create /data/local/tmp/Q1797337850.sh: No such file or directory
+[06:30:52] sh: /data/local/tmp/Q1797337850.sh: No such file or directory
+[06:30:52] ==Q1797337850END
+[06:30:52] q20:/ # echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[06:30:52] ==ST 14.65
+[06:30:52] state=petting period_s=240 pets=1 ok=1 failed=0 skipped=0 counter=0xaf3d0e5c since_ok_s=13 next_s=226 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[06:30:52] [    0.562795] q20: tft: enable = 0: 0x46 -> 0x46
+[06:30:52] [    0.562856] q20: tft: register 0x2b1 now 0x46 (enable=0 mode=1 force=0 delay=1 pet=2)
+[06:30:52] [    0.718296] q20: tz: petting on CPU0 every 240 s with sha256-generic, first pet now (18 s after the last stock pet by the block)
+[06:30:52] [    0.728032] q20: tz: pet 1 counter=0xaf3d0e5c r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:30:56] >>> rm -f /data/local/tmp/Q1797337856.b64
+[06:30:56] q20:/ # rm -f /data/local/tmp/Q1797337856.b64
+[06:30:58] >>> echo ==Q1797337856; base64 -d /data/local/tmp/Q1797337856.b64 > /data/local/tmp/Q1797337856.sh; sh /data/local/tmp/Q1797337856.sh; rm -f /data/local/tmp/Q1797337856.b64 /data/local/tmp/Q1797337856.sh; echo ==Q1797337856END
+[06:30:58] q20:/ # echo ==Q1797337856; base64 -d /data/local/tmp/Q1797337856.b64 > /data/6; base64 -d /data/local/tmp/Q1797337856.b64 > /data/                         <local/tmp/Q1797337856.sh;tmp/Q1797337856.b64 > /data/local/tmp/Q1797337856.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797337856.sh; sh /data/local/tmp/Q1797                         <337856.sh; rm -f /data/losh; sh /data/local/tmp/Q1797337856.sh; rm -f /data/lo                         <cal/tmp/Q1797337856.b64 /797337856.sh; rm -f /data/local/tmp/Q1797337856.b64 /                         <data/local/tmp/Q179733785/local/tmp/Q1797337856.b64 /data/local/tmp/Q179733785                         <6.sh; echo ==Q1797337856E4 /data/local/tmp/Q1797337856.sh; echo ==Q1797337856E                         <ND
+[06:30:58] ==Q1797337856
+[06:30:58] ALIVE
+[06:30:58] 20.52 9.46
+[06:30:58] ==Q1797337856END
+[06:31:03] >>> rm -f /data/local/tmp/Q1797337863.b64
+[06:31:03] q20:/ # rm -f /data/local/tmp/Q1797337863.b64
+[06:31:05] >>> echo ==Q1797337863; base64 -d /data/local/tmp/Q1797337863.b64 > /data/local/tmp/Q1797337863.sh; sh /data/local/tmp/Q1797337863.sh; rm -f /data/local/tmp/Q1797337863.b64 /data/local/tmp/Q1797337863.sh; echo ==Q1797337863END
+[06:31:05] q20:/ # echo ==Q1797337863; base64 -d /data/local/tmp/Q1797337863.b64 > /data/3; base64 -d /data/local/tmp/Q1797337863.b64 > /data/                         <local/tmp/Q1797337863.sh;tmp/Q1797337863.b64 > /data/local/tmp/Q1797337863.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797337863.sh; sh /data/local/tmp/Q1797                         <337863.sh; rm -f /data/losh; sh /data/local/tmp/Q1797337863.sh; rm -f /data/lo                         <cal/tmp/Q1797337863.b64 /797337863.sh; rm -f /data/local/tmp/Q1797337863.b64 /                         <data/local/tmp/Q179733786/local/tmp/Q1797337863.b64 /data/local/tmp/Q179733786                         <3.sh; echo ==Q1797337863E4 /data/local/tmp/Q1797337863.sh; echo ==Q1797337863E                         <ND
+[06:31:05] ==Q1797337863
+[06:31:05] ALIVE
+[06:31:05] Linux localhost 3.4.113-q20+ #1 SMP PREEMPT Thu Dec 31 14:32:30 UTC 2020 armv7l
+[06:31:05] [    0.561239] q20: suspend: MPM pin 5 armed for idle and suspend (GPIO 104, PMIC IRQ)
+[06:31:05] [    0.730962] q20: kbd: PMIC block 6 IRQ permission 0xff -> 0xff (power-key bit 3)
+[06:31:05] [    0.730962] q20: kbd: PMIC interrupts cleared; power-key press armed on block 6 bit 3
+[06:31:05] [    0.731512] q20: kbd: power (PWRKEY press): status block 6 = 0x26, bit 3: idle, key used
+[06:31:06] STATE
+[06:31:06] Can't find service: power
+[06:31:06] 
+[06:31:06] CPU
+[06:31:07] 1
+[06:31:07] 0x00000001
+[06:31:07] 29.26 9.47
+[06:31:07] ==Q1797337863END
+[06:32:40] >>> rm -f /data/local/tmp/Q1797337960.b64
+[06:32:40] q20:/ # rm -f /data/local/tmp/Q1797337960.b64
+[06:32:42] >>> echo ==Q1797337960; base64 -d /data/local/tmp/Q1797337960.b64 > /data/local/tmp/Q1797337960.sh; sh /data/local/tmp/Q1797337960.sh; rm -f /data/local/tmp/Q1797337960.b64 /data/local/tmp/Q1797337960.sh; echo ==Q1797337960END
+[06:32:42] q20:/ # echo ==Q1797337960; base64 -d /data/local/tmp/Q1797337960.b64 > /data/0; base64 -d /data/local/tmp/Q1797337960.b64 > /data/                         <local/tmp/Q1797337960.sh;tmp/Q1797337960.b64 > /data/local/tmp/Q1797337960.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797337960.sh; sh /data/local/tmp/Q1797                         <337960.sh; rm -f /data/losh; sh /data/local/tmp/Q1797337960.sh; rm -f /data/lo                         <cal/tmp/Q1797337960.b64 /797337960.sh; rm -f /data/local/tmp/Q1797337960.b64 /                         <data/local/tmp/Q179733796/local/tmp/Q1797337960.b64 /data/local/tmp/Q179733796                         <0.sh; echo ==Q1797337960E4 /data/local/tmp/Q1797337960.sh; echo ==Q1797337960E                         <ND
+[06:32:42] ==Q1797337960
+[06:32:42] BOOT=1
+[06:32:42]   mWakefulness=Awake
+[06:32:42] GPIO_CFG
+[06:32:42] 0x00000003
+[06:32:42] 0x00000001
+[06:32:42] MODE
+[06:32:42] full
+[06:32:42] 1
+[06:32:43] 
+[06:32:43] CPU1=1
+[06:32:43] ==Q1797337960END
+[06:33:35] >>> rm -f /data/local/tmp/Q1797338014.b64
+[06:33:35] q20:/ # rm -f /data/local/tmp/Q1797338014.b64
+[06:33:37] >>> echo ==Q1797338014; base64 -d /data/local/tmp/Q1797338014.b64 > /data/local/tmp/Q1797338014.sh; sh /data/local/tmp/Q1797338014.sh; rm -f /data/local/tmp/Q1797338014.b64 /data/local/tmp/Q1797338014.sh; echo ==Q1797338014END
+[06:33:37] q20:/ # echo ==Q1797338014; base64 -d /data/local/tmp/Q1797338014.b64 > /data/4; base64 -d /data/local/tmp/Q1797338014.b64 > /data/                         <local/tmp/Q1797338014.sh;tmp/Q1797338014.b64 > /data/local/tmp/Q1797338014.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797338014.sh; sh /data/local/tmp/Q1797                         <338014.sh; rm -f /data/losh; sh /data/local/tmp/Q1797338014.sh; rm -f /data/lo                         <cal/tmp/Q1797338014.b64 /797338014.sh; rm -f /data/local/tmp/Q1797338014.b64 /                         <data/local/tmp/Q179733801/local/tmp/Q1797338014.b64 /data/local/tmp/Q179733801                         <4.sh; echo ==Q1797338014E4 /data/local/tmp/Q1797338014.sh; echo ==Q1797338014E                         <ND
+[06:33:37] ==Q1797338014
+[06:33:38] G18-DETACHED
+[06:33:38] ==Q1797338014END
+[06:33:58] >>> rm -f /data/local/tmp/Q1797338038.b64
+[06:33:58] q20:/ # rm -f /data/local/tmp/Q1797338038.b64
+[06:34:00] >>> echo ==Q1797338038; base64 -d /data/local/tmp/Q1797338038.b64 > /data/local/tmp/Q1797338038.sh; sh /data/local/tmp/Q1797338038.sh; rm -f /data/local/tmp/Q1797338038.b64 /data/local/tmp/Q1797338038.sh; echo ==Q1797338038END
+[06:34:00] q20:/ # echo ==Q1797338038; base64 -d /data/local/tmp/Q1797338038.b64 > /data/8; base64 -d /data/local/tmp/Q1797338038.b64 > /data/                         <local/tmp/Q1797338038.sh;tmp/Q1797338038.b64 > /data/local/tmp/Q1797338038.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797338038.sh; sh /data/local/tmp/Q1797                         <338038.sh; rm -f /data/losh; sh /data/local/tmp/Q1797338038.sh; rm -f /data/lo                         <cal/tmp/Q1797338038.b64 /797338038.sh; rm -f /data/local/tmp/Q1797338038.b64 /                         <data/local/tmp/Q179733803/local/tmp/Q1797338038.b64 /data/local/tmp/Q179733803                         <8.sh; echo ==Q1797338038E4 /data/local/tmp/Q1797338038.sh; echo ==Q1797338038E                         <ND
+[06:34:00] ==Q1797338038
+[06:34:00] ===== G18 gpio irq latch start 180.14 60.48 gpio=0x00000001
+[06:34:00] start gpio=0x00000001 uptime=180.55 60.96
+[06:34:00] change n=103 uptime=191.27 75.34 gpio=0x00000000
+[06:34:00] ===STATE
+[06:34:00] 0x00000001
+[06:34:00]   mWakefulness=Awake
+[06:34:00] ==Q1797338038END
+[06:34:12] >>> rm -f /data/local/tmp/Q1797338052.b64
+[06:34:12] q20:/ # rm -f /data/local/tmp/Q1797338052.b64
+[06:34:14] >>> echo ==Q1797338052; base64 -d /data/local/tmp/Q1797338052.b64 > /data/local/tmp/Q1797338052.sh; sh /data/local/tmp/Q1797338052.sh; rm -f /data/local/tmp/Q1797338052.b64 /data/local/tmp/Q1797338052.sh; echo ==Q1797338052END
+[06:34:14] q20:/ # echo ==Q1797338052; base64 -d /data/local/tmp/Q1797338052.b64 > /data/2; base64 -d /data/local/tmp/Q1797338052.b64 > /data/                         <local/tmp/Q1797338052.sh;tmp/Q1797338052.b64 > /data/local/tmp/Q1797338052.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797338052.sh; sh /data/local/tmp/Q1797                         <338052.sh; rm -f /data/losh; sh /data/local/tmp/Q1797338052.sh; rm -f /data/lo                         <cal/tmp/Q1797338052.b64 /797338052.sh; rm -f /data/local/tmp/Q1797338052.b64 /                         <data/local/tmp/Q179733805/local/tmp/Q1797338052.b64 /data/local/tmp/Q179733805                         <2.sh; echo ==Q1797338052E4 /data/local/tmp/Q1797338052.sh; echo ==Q1797338052E                         <ND
+[06:34:14] ==Q1797338052
+[06:34:14] NOW
+[06:34:14] 217.02 115.37
+[06:34:14] MODE
+[06:34:15] full
+[06:34:15] GPIO
+[06:34:15] 0x00000001
+[06:34:15] FILE
+[06:34:15] ===== G18 gpio irq latch start 180.14 60.48 gpio=0x00000001
+[06:34:15] start gpio=0x00000001 uptime=180.55 60.96
+[06:34:15] change n=103 uptime=191.27 75.34 gpio=0x00000000
+[06:34:15] change n=215 uptime=202.85 91.19 gpio=0x00000001
+[06:34:15] sample-end gpio=0x00000001 uptime=206.39 96.08
+[06:34:15] after-full gpio=0x00000001 uptime=206.97 97.15
+[06:34:15] ===== TRACE
+[06:34:15] 39 23.390 pmic block 5 bit 4 -> 0 (23, gpio 0)
+[06:34:15] 40 25.169 pmic block 3 bit 0 -> 1 (05, gpio 0)
+[06:34:15] 41 25.912 pmic block 15 bit 5 -> 1 (a0, gpio 0)
+[06:34:15] 42 26.876 pmic block 5 bit 4 -> 1 (33, gpio 0)
+[06:34:15] 43 27.332 pmic block 15 bit 5 -> 0 (80, gpio 0)
+[06:34:15] 44 32.120 pmic block 5 bit 4 -> 0 (23, gpio 0)
+[06:34:15] 45 37.769 pmic block 0 bit 1 -> 1 (0a, gpio 0)
+[06:34:15] 46 37.769 pmic block 0 bit 3 -> 1 (0a, gpio 0)
+[06:34:15] 47 39.134 pmic block 0 bit 1 -> 0 (00, gpio 0)
+[06:34:15] 48 39.134 pmic block 0 bit 3 -> 0 (00, gpio 0)
+[06:34:15] 49 63.119 pmic block 0 bit 4 -> 1 (10, gpio 0)
+[06:34:15] 50 64.505 pmic block 0 bit 4 -> 0 (00, gpio 0)
+[06:34:15] 52 120.308 kbl 255: 0
+[06:34:15] 58 126.449 kbl 0: 0
+[06:34:15] ===== DMESG
+[06:34:15] [    0.730962] q20: kbd: PMIC block 6 IRQ permission 0xff -> 0xff (power-key bit 3)
+[06:34:15] [    0.731512] q20: kbd: power (PWRKEY press): status block 6 = 0x26, bit 3: idle, key used
+[06:34:15] ===TAIL
+[06:34:15] 29 12.640 pmic block 31 bit 5 -> 1 (ff, gpio 0)
+[06:34:15] 30 12.640 pmic block 31 bit 6 -> 1 (ff, gpio 0)
+[06:34:15] 31 12.640 pmic block 31 bit 7 -> 1 (ff, gpio 0)
+[06:34:15] 32 13.279 pmic block 15 bit 5 -> 0 (80, gpio 0)
+[06:34:15] 33 15.620 pmic block 5 bit 4 -> 0 (23, gpio 0)
+[06:34:15] 34 17.369 pmic block 15 bit 5 -> 1 (a0, gpio 0)
+[06:34:15] 35 18.279 pmic block 5 bit 4 -> 1 (33, gpio 0)
+[06:34:15] 36 20.145 pmic block 3 bit 0 -> 1 (05, gpio 0)
+[06:34:15] 37 20.862 pmic block 15 bit 5 -> 0 (80, gpio 0)
+[06:34:15] 38 23.299 pmic block 3 bit 0 -> 0 (04, gpio 0)
+[06:34:15] 39 23.390 pmic block 5 bit 4 -> 0 (23, gpio 0)
+[06:34:15] 40 25.169 pmic block 3 bit 0 -> 1 (05, gpio 0)
+[06:34:15] 41 25.912 pmic block 15 bit 5 -> 1 (a0, gpio 0)
+[06:34:15] 42 26.876 pmic block 5 bit 4 -> 1 (33, gpio 0)
+[06:34:15] 43 27.332 pmic block 15 bit 5 -> 0 (80, gpio 0)
+[06:34:15] 44 32.120 pmic block 5 bit 4 -> 0 (23, gpio 0)
+[06:34:15] 45 37.769 pmic block 0 bit 1 -> 1 (0a, gpio 0)
+[06:34:15] 46 37.769 pmic block 0 bit 3 -> 1 (0a, gpio 0)
+[06:34:15] 47 39.134 pmic block 0 bit 1 -> 0 (00, gpio 0)
+[06:34:15] 48 39.134 pmic block 0 bit 3 -> 0 (00, gpio 0)
+[06:34:15] 49 63.119 pmic block 0 bit 4 -> 1 (10, gpio 0)
+[06:34:15] 50 64.505 pmic block 0 bit 4 -> 0 (00, gpio 0)
+[06:34:15] 52 120.308 kbl 255: 0
+[06:34:15] 58 126.449 kbl 0: 0
+[06:34:15] ===DMESG
+[06:34:15] [    0.730962] q20: kbd: PMIC block 6 IRQ permission 0xff -> 0xff (power-key bit 3)
+[06:34:15] [    0.731512] q20: kbd: power (PWRKEY press): status block 6 = 0x26, bit 3: idle, key used
+[06:34:15] ==Q1797338052END
+[06:35:52] q20:/ # echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[06:35:52] ==ST 314.78
+[06:35:52] state=petting period_s=240 pets=2 ok=2 failed=0 skipped=0 counter=0xaf3d0e5d since_ok_s=74 next_s=165 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[06:35:53] [   18.020601] init: createProcessGroup(0, 262) failed for service 'q20-wdt-guard': No such file or directory
+[06:35:53] [   18.158187] init: Service 'q20-wdt-guard' (pid 262) exited with status 0 oneshot service took 0.138000 seconds in background
+[06:35:53] [   18.158370] init: Sending signal 9 to service 'q20-wdt-guard' (pid 262) process group...
+[06:35:53] [  240.730321] q20: tz: pet 2 counter=0xaf3d0e5d r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:35:55] >>> rm -f /data/local/tmp/Q1797338155.b64
+[06:35:55] q20:/ # rm -f /data/local/tmp/Q1797338155.b64
+[06:35:57] >>> echo ==Q1797338155; base64 -d /data/local/tmp/Q1797338155.b64 > /data/local/tmp/Q1797338155.sh; sh /data/local/tmp/Q1797338155.sh; rm -f /data/local/tmp/Q1797338155.b64 /data/local/tmp/Q1797338155.sh; echo ==Q1797338155END
+[06:35:57] q20:/ # echo ==Q1797338155; base64 -d /data/local/tmp/Q1797338155.b64 > /data/5; base64 -d /data/local/tmp/Q1797338155.b64 > /data/                         <local/tmp/Q1797338155.sh;tmp/Q1797338155.b64 > /data/local/tmp/Q1797338155.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797338155.sh; sh /data/local/tmp/Q1797                         <338155.sh; rm -f /data/losh; sh /data/local/tmp/Q1797338155.sh; rm -f /data/lo                         <cal/tmp/Q1797338155.b64 /797338155.sh; rm -f /data/local/tmp/Q1797338155.b64 /                         <data/local/tmp/Q179733815/local/tmp/Q1797338155.b64 /data/local/tmp/Q179733815                         <5.sh; echo ==Q1797338155E4 /data/local/tmp/Q1797338155.sh; echo ==Q1797338155E                         <ND
+[06:35:57] ==Q1797338155
+[06:35:57] HI
+[06:35:57] ==Q1797338155END
+[06:40:52] q20:/ # echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[06:40:52] ==ST 614.93
+[06:40:52] state=petting period_s=240 pets=3 ok=3 failed=0 skipped=0 counter=0xaf3d0e5e since_ok_s=134 next_s=105 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[06:40:53] [  240.730321] q20: tz: pet 2 counter=0xaf3d0e5d r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:40:53] [  480.729925] q20: tz: pet 3 counter=0xaf3d0e5e r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:45:49] >>> rm -f /data/local/tmp/Q1797338748.b64
+[06:45:49] q20:/ # rm -f /data/local/tmp/Q1797338748.b64
+[06:45:52] >>> echo ==Q1797338748; base64 -d /data/local/tmp/Q1797338748.b64 > /data/local/tmp/Q1797338748.sh; sh /data/local/tmp/Q1797338748.sh; rm -f /data/local/tmp/Q1797338748.b64 /data/local/tmp/Q1797338748.sh; echo ==Q1797338748END
+[06:45:52] q20:/ # echo ==Q1797338748; base64 -d /data/local/tmp/Q1797338748.b64 > /data/8; base64 -d /data/local/tmp/Q1797338748.b64 > /data/                         <local/tmp/Q1797338748.sh;tmp/Q1797338748.b64 > /data/local/tmp/Q1797338748.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797338748.sh; sh /data/local/tmp/Q1797                         <338748.sh; rm -f /data/losh; sh /data/local/tmp/Q1797338748.sh; rm -f /data/lo                         <cal/tmp/Q1797338748.b64 /797338748.sh; rm -f /data/local/tmp/Q1797338748.b64 /                         <data/local/tmp/Q179733874/local/tmp/Q1797338748.b64 /data/local/tmp/Q179733874                         <8.sh; echo ==Q1797338748E4 /data/local/tmp/Q1797338748.sh; echo ==Q1797338748E                         <ND
+[06:45:52] ==Q1797338748
+[06:45:52] G19-DETACHED
+[06:45:52] echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -n 4
+[06:45:52] ==Q1797338748END
+[06:45:52] q20:/ # echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[06:45:53] ==ST 915.03
+[06:45:53] state=petting period_s=240 pets=4 ok=4 failed=0 skipped=0 counter=0xaf3d0e5f since_ok_s=194 next_s=45 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[06:45:54] [  480.729925] q20: tz: pet 3 counter=0xaf3d0e5e r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:45:54] [  720.729925] q20: tz: pet 4 counter=0xaf3d0e5f r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:46:03] port error: [Errno 6] Device not configured
+[06:46:04] PORT GONE 915 s after first open
+[06:46:17] PORT OPEN /dev/cu.usbmodemQ20LINEAGE1 (+928 s after watch start)
+[06:46:17] >>> rm -f /data/local/tmp/Q1797338774.b64
+[06:46:17] q20:/ # q20:/ # q20:/ #                                                                        rm -f /data/local/tmp/Q1797338774.b64
+[06:46:18] >>> echo ==Q1797338774; base64 -d /data/local/tmp/Q1797338774.b64 > /data/local/tmp/Q1797338774.sh; sh /data/local/tmp/Q1797338774.sh; rm -f /data/local/tmp/Q1797338774.b64 /data/local/tmp/Q1797338774.sh; echo ==Q1797338774END
+[06:46:18] q20:/ # echo ==Q1797338774; base64 -d /data/local/tmp/Q1797338774.b64 > /data/4; base64 -d /data/local/tmp/Q1797338774.b64 > /data/                         <local/tmp/Q1797338774.sh;tmp/Q1797338774.b64 > /data/local/tmp/Q1797338774.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797338774.sh; sh /data/local/tmp/Q1797                         <338774.sh; rm -f /data/losh; sh /data/local/tmp/Q1797338774.sh; rm -f /data/lo                         <cal/tmp/Q1797338774.b64 /797338774.sh; rm -f /data/local/tmp/Q1797338774.b64 /                         <data/local/tmp/Q179733877/local/tmp/Q1797338774.b64 /data/local/tmp/Q179733877                         <4.sh; echo ==Q1797338774E4 /data/local/tmp/Q1797338774.sh; echo ==Q1797338774E                         <ND
+[06:46:18] ==Q1797338774
+[06:46:18] ===== G19 pre-latched gpio suspend start 915.23 1419.48
+[06:46:18] after-wait gpio=0x00000000 n=86 uptime=924.34 1431.25
+[06:46:18] before mpm=0x05a1e7f3 uptime=926.35 1431.86 gpio=0x00000000
+[06:46:18] after mpm=0x05a78ae8 uptime=927.74 1432.42
+[06:46:18] ==Q1797338774END
+[06:46:20] q20:/ # echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[06:46:20] ==ST 932.51
+[06:46:20] state=petting period_s=240 pets=4 ok=4 failed=0 skipped=0 counter=0xaf3d0e5f since_ok_s=211 next_s=28 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[06:46:21] [  480.729925] q20: tz: pet 3 counter=0xaf3d0e5e r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:46:21] [  720.729925] q20: tz: pet 4 counter=0xaf3d0e5f r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:46:21] >>> rm -f /data/local/tmp/Q1797338781.b64
+[06:46:21] q20:/ # rm -f /data/local/tmp/Q1797338781.b64
+[06:46:23] >>> echo ==Q1797338781; base64 -d /data/local/tmp/Q1797338781.b64 > /data/local/tmp/Q1797338781.sh; sh /data/local/tmp/Q1797338781.sh; rm -f /data/local/tmp/Q1797338781.b64 /data/local/tmp/Q1797338781.sh; echo ==Q1797338781END
+[06:46:23] q20:/ # echo ==Q1797338781; base64 -d /data/local/tmp/Q1797338781.b64 > /data/1; base64 -d /data/local/tmp/Q1797338781.b64 > /data/                         <local/tmp/Q1797338781.sh;tmp/Q1797338781.b64 > /data/local/tmp/Q1797338781.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797338781.sh; sh /data/local/tmp/Q1797                         <338781.sh; rm -f /data/losh; sh /data/local/tmp/Q1797338781.sh; rm -f /data/lo                         <cal/tmp/Q1797338781.b64 /797338781.sh; rm -f /data/local/tmp/Q1797338781.b64 /                         <data/local/tmp/Q179733878/local/tmp/Q1797338781.b64 /data/local/tmp/Q179733878                         <1.sh; echo ==Q1797338781E4 /data/local/tmp/Q1797338781.sh; echo ==Q1797338781E                         <ND
+[06:46:23] ==Q1797338781
+[06:46:23] ===== G19 pre-latched gpio suspend start 915.23 1419.48
+[06:46:23] after-wait gpio=0x00000000 n=86 uptime=924.34 1431.25
+[06:46:23] before mpm=0x05a1e7f3 uptime=926.35 1431.86 gpio=0x00000000
+[06:46:23] after mpm=0x05a78ae8 uptime=927.74 1432.42
+[06:46:23] end uptime=930.97 1432.81 gpio=0x00000001 cpu1=1 screen=  mWakefulness=Awake
+[06:46:23] mode hotplug
+[06:46:23] cpu1 possible 1 present 1 online 1
+[06:46:23] attempts 2 lost 0 refused 0
+[06:46:23] entry 0x9074e940
+[06:46:23] park 0xbff7b000 magic 0x4b303251 version 0x484c0008 release 0x9074e940 state 0x4b500002 looks 3973640 taken 0x9074e940 sctlr 0x10c57878 mpidr 0x80000001 mode 0
+[06:46:23] trace magic 0x53303251 stage 0x21 cpsr 0xa000019f sctlr 0x10c57878 mpidr 0x80000001 r7 0xbff7b000 r0 0x9074e940 actlr 0x00000000 ttbcr 0x0 gicc_ctlr 0x1 gicc_pmr 0xf0 pen_looks 537 attempt 1 drained 1 first 0x1
+[06:46:23] stub looks before the release 3973094 -> 3973587
+[06:46:23] delay loop of one jiffy: cpu0 10010 us cpu1 10010 us
+[06:46:23] [  926.565908] G19-ENTER
+[06:46:23] [  926.567861] PM: suspend entry 2026-12-13 23:30:25.684967099 UTC
+[06:46:23] [  927.202777] msm_pm_set_max_sleep_time: Requested 10000000000 ns Giving 327686 sclk ticks
+[06:46:23] [  927.202777] q20: diag after-sc: gic pend 02020000/00408a40 en 00000000/00780000
+[06:46:23] [  927.202777] msm_mpm_exit_sleep: pending.0: 0x00000000
+[06:46:23] [  927.202777] msm_mpm_exit_sleep: pending.1: 0x00000000
+[06:46:23] [  927.204638] q20: smp: CPU1 is online (attempt 2)
+[06:46:23] [  927.260002] PM: suspend exit 2026-12-13 23:30:26.377155844 UTC
+[06:46:23] [  927.746924] G19-RESUME
+[06:46:23] ==Q1797338781END
+[06:51:20] q20:/ # echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[06:51:20] ==ST 1232.72
+[06:51:20] state=petting period_s=240 pets=6 ok=6 failed=0 skipped=0 counter=0xaf3d0e61 since_ok_s=32 next_s=207 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[06:51:21] [  720.729925] q20: tz: pet 4 counter=0xaf3d0e5f r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:51:21] [  960.730596] q20: tz: pet 5 counter=0xaf3d0e60 r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:51:21] [ 1200.730596] q20: tz: pet 6 counter=0xaf3d0e61 r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:53:16] >>> rm -f /data/local/tmp/Q1797339195.b64
+[06:53:16] q20:/ # rm -f /data/local/tmp/Q1797339195.b64
+[06:53:18] >>> echo ==Q1797339195; base64 -d /data/local/tmp/Q1797339195.b64 > /data/local/tmp/Q1797339195.sh; sh /data/local/tmp/Q1797339195.sh; rm -f /data/local/tmp/Q1797339195.b64 /data/local/tmp/Q1797339195.sh; echo ==Q1797339195END
+[06:53:18] q20:/ # echo ==Q1797339195; base64 -d /data/local/tmp/Q1797339195.b64 > /data/5; base64 -d /data/local/tmp/Q1797339195.b64 > /data/                         <local/tmp/Q1797339195.sh;tmp/Q1797339195.b64 > /data/local/tmp/Q1797339195.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797339195.sh; sh /data/local/tmp/Q1797                         <339195.sh; rm -f /data/losh; sh /data/local/tmp/Q1797339195.sh; rm -f /data/lo                         <cal/tmp/Q1797339195.b64 /797339195.sh; rm -f /data/local/tmp/Q1797339195.b64 /                         <data/local/tmp/Q179733919/local/tmp/Q1797339195.b64 /data/local/tmp/Q179733919                         <5.sh; echo ==Q1797339195E4 /data/local/tmp/Q1797339195.sh; echo ==Q1797339195E                         <ND
+[06:53:18] ==Q1797339195
+[06:53:18] 0x00200000 0x01e00000
+[06:53:18] 0x00200004 0x00dc0000
+[06:53:18] 0x00200008 0x00000000
+[06:53:18] 0x0020000c 0x00000000
+[06:53:18] 0x00200010 0x000003ac
+[06:53:18] 0x00200014 0x00000000
+[06:53:18] 0x00200018 0x00000040
+[06:53:18] 0x0020001c 0x00000000
+[06:53:18] 0x00200020 0x00000000
+[06:53:18] 0x00200024 0x067afeff
+[06:53:18] 0x00200028 0x00071e00
+[06:53:18] 0x0020002c 0x00000000
+[06:53:18] 0x00200030 0x00050000
+[06:53:18] 0x00200034 0x000000ca
+[06:53:18] 0x00200038 0x00000000
+[06:53:18] 0x0020003c 0x00000000
+[06:53:18] ==Q1797339195END
+[06:55:54] >>> rm -f /data/local/tmp/Q1797339354.b64
+[06:55:54] q20:/ # rm -f /data/local/tmp/Q1797339354.b64
+[06:55:58] >>> echo ==Q1797339354; base64 -d /data/local/tmp/Q1797339354.b64 > /data/local/tmp/Q1797339354.sh; sh /data/local/tmp/Q1797339354.sh; rm -f /data/local/tmp/Q1797339354.b64 /data/local/tmp/Q1797339354.sh; echo ==Q1797339354END
+[06:55:58] q20:/ # echo ==Q1797339354; base64 -d /data/local/tmp/Q1797339354.b64 > /data/4; base64 -d /data/local/tmp/Q1797339354.b64 > /data/                         <local/tmp/Q1797339354.sh;tmp/Q1797339354.b64 > /data/local/tmp/Q1797339354.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797339354.sh; sh /data/local/tmp/Q1797                         <339354.sh; rm -f /data/losh; sh /data/local/tmp/Q1797339354.sh; rm -f /data/lo                         <cal/tmp/Q1797339354.b64 /797339354.sh; rm -f /data/local/tmp/Q1797339354.b64 /                         <data/local/tmp/Q179733935/local/tmp/Q1797339354.b64 /data/local/tmp/Q179733935                         <4.sh; echo ==Q1797339354E4 /data/local/tmp/Q1797339354.sh; echo ==Q1797339354E                         <ND
+[06:55:58] ==Q1797339354
+[06:55:58] G20-DETACHED
+[06:55:58] ==Q1797339354END
+[06:56:07] port error: [Errno 6] Device not configured
+[06:56:07] PORT GONE 1518 s after first open
+[06:56:20] PORT OPEN /dev/cu.usbmodemQ20LINEAGE1 (+1531 s after watch start)
+[06:56:20] >>> rm -f /data/local/tmp/Q1797339377.b64
+[06:56:20] q20:/ # q20:/ # q20:/ #                                                                        rm -f /data/local/tmp/Q1797339377.b64
+[06:56:21] >>> echo ==Q1797339377; base64 -d /data/local/tmp/Q1797339377.b64 > /data/local/tmp/Q1797339377.sh; sh /data/local/tmp/Q1797339377.sh; rm -f /data/local/tmp/Q1797339377.b64 /data/local/tmp/Q1797339377.sh; echo ==Q1797339377END
+[06:56:21] q20:/ # echo ==Q1797339377; base64 -d /data/local/tmp/Q1797339377.b64 > /data/7; base64 -d /data/local/tmp/Q1797339377.b64 > /data/                         <local/tmp/Q1797339377.sh;tmp/Q1797339377.b64 > /data/local/tmp/Q1797339377.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797339377.sh; sh /data/local/tmp/Q1797                         <339377.sh; rm -f /data/losh; sh /data/local/tmp/Q1797339377.sh; rm -f /data/lo                         <cal/tmp/Q1797339377.b64 /797339377.sh; rm -f /data/local/tmp/Q1797339377.b64 /                         <data/local/tmp/Q179733937/local/tmp/Q1797339377.b64 /data/local/tmp/Q179733937                         <7.sh; echo ==Q1797339377E4 /data/local/tmp/Q1797339377.sh; echo ==Q1797339377E                         <ND
+[06:56:21] ==Q1797339377
+[06:56:22] ===== G20 pre-latched gpio suspend start 1510.72 2538.82
+[06:56:22] after-wait gpio=0x00000000 n=64 uptime=1517.71 2548.59
+[06:56:22] before mpm=0x06cfc350 uptime=1520.09 2549.81 gpio=0x00000000
+[06:56:22] after mpm=0x06d52f9c uptime=1520.90 2550.46 gpio_before_restore=0x00000000
+[06:56:22] ==Q1797339377END
+[06:56:23] q20:/ # echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[06:56:23] ==ST 1525.54
+[06:56:23] state=petting period_s=240 pets=7 ok=7 failed=0 skipped=0 counter=0xaf3d0e62 since_ok_s=84 next_s=155 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[06:56:24] [  960.730596] q20: tz: pet 5 counter=0xaf3d0e60 r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:56:24] [ 1200.730596] q20: tz: pet 6 counter=0xaf3d0e61 r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:56:24] [ 1440.730596] q20: tz: pet 7 counter=0xaf3d0e62 r0=0 status=0 hdr=c/c/1 smc=1 ok
+[06:56:24] >>> rm -f /data/local/tmp/Q1797339384.b64
+[06:56:24] q20:/ # rm -f /data/local/tmp/Q1797339384.b64
+[06:56:26] >>> echo ==Q1797339384; base64 -d /data/local/tmp/Q1797339384.b64 > /data/local/tmp/Q1797339384.sh; sh /data/local/tmp/Q1797339384.sh; rm -f /data/local/tmp/Q1797339384.b64 /data/local/tmp/Q1797339384.sh; echo ==Q1797339384END
+[06:56:26] q20:/ # echo ==Q1797339384; base64 -d /data/local/tmp/Q1797339384.b64 > /data/4; base64 -d /data/local/tmp/Q1797339384.b64 > /data/                         <local/tmp/Q1797339384.sh;tmp/Q1797339384.b64 > /data/local/tmp/Q1797339384.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797339384.sh; sh /data/local/tmp/Q1797                         <339384.sh; rm -f /data/losh; sh /data/local/tmp/Q1797339384.sh; rm -f /data/lo                         <cal/tmp/Q1797339384.b64 /797339384.sh; rm -f /data/local/tmp/Q1797339384.b64 /                         <data/local/tmp/Q179733938/local/tmp/Q1797339384.b64 /data/local/tmp/Q179733938                         <4.sh; echo ==Q1797339384E4 /data/local/tmp/Q1797339384.sh; echo ==Q1797339384E                         <ND
+[06:56:26] ==Q1797339384
+[06:56:26] ===== G20 pre-latched gpio suspend start 1510.72 2538.82
+[06:56:26] after-wait gpio=0x00000000 n=64 uptime=1517.71 2548.59
+[06:56:26] before mpm=0x06cfc350 uptime=1520.09 2549.81 gpio=0x00000000
+[06:56:26] after mpm=0x06d52f9c uptime=1520.90 2550.46 gpio_before_restore=0x00000000
+[06:56:26] end uptime=1524.14 2550.78 gpio=0x00000001 cpu1=1 screen=  mWakefulness=Awake
+[06:56:26] mode hotplug
+[06:56:26] cpu1 possible 1 present 1 online 1
+[06:56:26] attempts 3 lost 0 refused 0
+[06:56:26] entry 0x9074e940
+[06:56:26] park 0xbff7b000 magic 0x4b303251 version 0x484c0008 release 0x9074e940 state 0x4b500002 looks 3973640 taken 0x9074e940 sctlr 0x10c57878 mpidr 0x80000001 mode 0
+[06:56:26] trace magic 0x53303251 stage 0x21 cpsr 0xa000019f sctlr 0x10c57878 mpidr 0x80000001 r7 0xbff7b000 r0 0x9074e940 actlr 0x00000000 ttbcr 0x0 gicc_ctlr 0x1 gicc_pmr 0xf0 pen_looks 537 attempt 1 drained 1 first 0x1
+[06:56:26] stub looks before the release 3973094 -> 3973587
+[06:56:26] delay loop of one jiffy: cpu0 10010 us cpu1 10010 us
+[06:56:26] [  926.567861] PM: suspend entry 2026-12-13 23:30:25.684967099 UTC
+[06:56:26] [  927.202777] msm_pm_set_max_sleep_time: Requested 10000000000 ns Giving 327686 sclk ticks
+[06:56:26] [  927.202777] q20: diag after-sc: gic pend 02020000/00408a40 en 00000000/00780000
+[06:56:26] [  927.202777] msm_mpm_exit_sleep: pending.0: 0x00000000
+[06:56:26] [  927.202777] msm_mpm_exit_sleep: pending.1: 0x00000000
+[06:56:26] [  927.204638] q20: smp: CPU1 is online (attempt 2)
+[06:56:26] [  927.260002] PM: suspend exit 2026-12-13 23:30:26.377155844 UTC
+[06:56:26] [ 1520.172897] G20-ENTER
+[06:56:26] [ 1520.173752] PM: suspend entry 2026-12-13 23:40:19.290245537 UTC
+[06:56:26] [ 1520.737768] msm_pm_set_max_sleep_time: Requested 10000000000 ns Giving 327686 sclk ticks
+[06:56:26] [ 1520.737768] q20: diag after-sc: gic pend 02020000/00408a40 en 00000000/00780000
+[06:56:26] [ 1520.737768] msm_mpm_exit_sleep: pending.0: 0x00000000
+[06:56:26] [ 1520.737768] msm_mpm_exit_sleep: pending.1: 0x00000000
+[06:56:26] [ 1520.739630] q20: smp: CPU1 is online (attempt 3)
+[06:56:26] [ 1520.765206] PM: suspend exit 2026-12-13 23:40:19.881730354 UTC
+[06:56:26] [ 1520.922325] G20-RESUME
+[06:56:26] ==Q1797339384END
+[06:59:40] >>> rm -f /data/local/tmp/Q1797339580.b64
+[06:59:40] q20:/ # rm -f /data/local/tmp/Q1797339580.b64
+[06:59:42] >>> echo ==Q1797339580; base64 -d /data/local/tmp/Q1797339580.b64 > /data/local/tmp/Q1797339580.sh; sh /data/local/tmp/Q1797339580.sh; rm -f /data/local/tmp/Q1797339580.b64 /data/local/tmp/Q1797339580.sh; echo ==Q1797339580END
+[06:59:42] q20:/ # echo ==Q1797339580; base64 -d /data/local/tmp/Q1797339580.b64 > /data/0; base64 -d /data/local/tmp/Q1797339580.b64 > /data/                         <local/tmp/Q1797339580.sh;tmp/Q1797339580.b64 > /data/local/tmp/Q1797339580.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797339580.sh; sh /data/local/tmp/Q1797                         <339580.sh; rm -f /data/losh; sh /data/local/tmp/Q1797339580.sh; rm -f /data/lo                         <cal/tmp/Q1797339580.b64 /797339580.sh; rm -f /data/local/tmp/Q1797339580.b64 /                         <data/local/tmp/Q179733958/local/tmp/Q1797339580.b64 /data/local/tmp/Q179733958                         <0.sh; echo ==Q1797339580E4 /data/local/tmp/Q1797339580.sh; echo ==Q1797339580E                         <ND
+[06:59:42] ==Q1797339580
+[06:59:42] 0x001089d8 0x00000000
+[06:59:42] 0x001089dc 0x00000000
+[06:59:42] 0x001089e0 0x00000000
+[06:59:42] 0x001089e4 0x00000000
+[06:59:42] 0x001089e8 0x00000000
+[06:59:42] 0x001089ec 0x00000000
+[06:59:42] 0x001089f0 0x00000000
+[06:59:42] 0x001089f4 0x00000000
+[06:59:42] 0x00108df8 0x00000000
+[06:59:42] 0x00108dfc 0x00000000
+[06:59:42] ==Q1797339580END
+[07:00:49] watch end; first open 0 s after start; 0 reopen(s) after a stall

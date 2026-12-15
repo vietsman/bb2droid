@@ -1,0 +1,15 @@
+ARM: msm: Q20: add QNX's RPM sleep-set handshake as a runtime test
+
+QNX's rpmsleep_end() does more around the sleep-set request than the Linux
+RPM driver: it writes 0x80000 to RPM page offset 0x284, sends the IPC,
+polls bit 12 at page offset 0x204, and writes 0x80000 again after the
+acknowledgement.  The Linux driver only writes the values, selector and
+context registers and waits for the ack interrupt.  The two extra words
+read as 0 while Android is awake.
+
+q20_rpm_sleepbit is runtime-writable and adds that handshake to
+MSM_RPM_CTX_SET_SLEEP requests only.  The poll is bounded at 10 ms and
+logs the 0x204 value so a timeout is visible before the TrustZone call.
+The default is 0, keeping the standard request for a control attempt.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>

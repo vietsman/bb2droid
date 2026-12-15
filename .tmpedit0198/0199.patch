@@ -1,0 +1,106 @@
+From 558802d9b4d08f1b16c1a53eeabd9cda0fe3b166 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 06:27:11 +0000
+Subject: [PATCH] ARM: msm: Q20: wait for CPU1's RPM core bit before CPU0's
+ collapse
+
+The new RPM master-stat log shows the APSS active-core mask still has
+CPU1's bit set when CPU0's suspend path starts, even after the CPU1
+hotplug path has sent its RPM sleep set and taken the TrustZone call.
+That can simply be CPU0 arriving before CPU1's core is marked down, but
+it also fits the failed runs: the RPM never sees a sleep request with
+every core down and does not arm the timer.
+
+q20_waitcpu1=<ms> polls the APSS active-core word after
+disable_nonboot_cpus() until CPU1's bit clears, and logs how long it
+took.  If the bit does not clear within the limit, the run logs that and
+skips CPU0's sleep set and TrustZone call, so the phone comes back and
+the RAM console can be read instead of hanging until the watchdog.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/pm-8x60.c | 47 +++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 47 insertions(+)
+
+diff --git a/arch/arm/mach-msm/pm-8x60.c b/arch/arm/mach-msm/pm-8x60.c
+index 316ce08..6c6f4b4 100644
+--- a/arch/arm/mach-msm/pm-8x60.c
++++ b/arch/arm/mach-msm/pm-8x60.c
+@@ -512,6 +512,23 @@ early_param("q20_cpu1rpm", q20_cpu1rpm_setup);
+ 
+ static bool q20_suspend_diag;
+ static void q20_rpm_master_log(const char *tag);
++
++/*
++ * q20_waitcpu1=<ms>: after disable_nonboot_cpus() has marked CPU1 offline,
++ * wait until the APSS active-core mask (RPM master stats word 0) no longer
++ * has CPU1's bit before CPU0 sends its own sleep set and enters TrustZone.
++ * If it does not clear in time, log it and do not collapse CPU0, so the run
++ * comes back and the RAM console can be read instead of hanging.
++ */
++static int q20_wait_cpu1_ms;
++static bool q20_cpu1_awake;
++static int __init q20_waitcpu1_setup(char *p)
++{
++	if (!p || kstrtoint(p, 0, &q20_wait_cpu1_ms) || q20_wait_cpu1_ms < 0)
++		return -EINVAL;
++	return 0;
++}
++early_param("q20_waitcpu1", q20_waitcpu1_setup);
+ #endif
+ 
+ /*
+@@ -1335,6 +1352,27 @@ static int msm_pm_enter(suspend_state_t state)
+ 
+ #ifdef CONFIG_Q20_SUSPEND
+ 	q20_rpm_master_log("suspend-entry");
++	if (q20_wait_cpu1_ms > 0) {
++		void __iomem *m = ioremap_nocache(0x10BB00, 0x10);
++		u32 active;
++		int waited = 0;
++
++		if (m) {
++			active = readl_relaxed(m + 0x04);
++			while ((active & 0x2) && waited < q20_wait_cpu1_ms) {
++				udelay(1000);
++				waited++;
++				active = readl_relaxed(m + 0x04);
++			}
++			iounmap(m);
++		} else {
++			active = 0xffffffff;
++		}
++		pr_info("q20: cpu1: apss active %#x after %d ms (limit %d ms)\n",
++			active, waited, q20_wait_cpu1_ms);
++		if (active & 0x2)
++			q20_cpu1_awake = true;
++	}
+ #endif
+ 
+ 	for (i = 0; i < MSM_PM_SLEEP_MODE_NR; i++) {
+@@ -1369,6 +1407,12 @@ static int msm_pm_enter(suspend_state_t state)
+ 		else
+ 			pr_err("q20 diag: no lowest_limits op\n");
+ 
++#ifdef CONFIG_Q20_SUSPEND
++		if (q20_cpu1_awake) {
++			pr_err("q20: cpu1: APSS active bit did not clear; not collapsing CPU0\n");
++			goto skip_collapse;
++		}
++#endif
+ 		if (rs_limits) {
+ 			if (q20_spm_first) {
+ 				ret = msm_spm_set_low_power_mode(
+@@ -1402,6 +1446,9 @@ static int msm_pm_enter(suspend_state_t state)
+ 			pr_err("%s: cannot find the lowest power limit\n",
+ 				__func__);
+ 		}
++#ifdef CONFIG_Q20_SUSPEND
++skip_collapse:
++#endif
+ 		time = msm_pm_timer_exit_suspend(time, period);
+ 		if (collapsed)
+ 			msm_pm_add_stat(MSM_PM_STAT_SUSPEND, time);
+-- 
+2.7.4
+

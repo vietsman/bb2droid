@@ -1,0 +1,20 @@
+ARM: msm: Q20: clear PMIC IRQ latches and arm the power-key interrupt
+
+q20_wake=mpm enables MPM pin 5 (GPIO 104, the PM8922 interrupt line)
+as a wake source, but nothing on this board enables the PMIC's own
+power-key interrupt or clears latched PMIC interrupts: the pm8xxx-irq
+and pmic8xxx-pwrkey drivers do not probe on the Q20.  A latched
+USB/charger event holds GPIO 104 low permanently, so a power-key press
+makes no edge for the MPM to see, and the power key cannot wake the AP
+from deep suspend.
+
+When the keyboard driver first reads the PMIC status blocks, mask and
+clear every PMIC interrupt bit, leaving only the PWRKEY press (block 6
+bit 3) armed as a rising-edge interrupt; on every later read of block 6
+clear its latch as well.  The block config register selects one bit in
+its BITS field, so clearing one bit leaves the rest of the block alone.
+While Linux runs the 40 ms poll clears the key latch again; while
+suspended there are no reads, so the key press holds the line low until
+the MPM wakes the AP.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>

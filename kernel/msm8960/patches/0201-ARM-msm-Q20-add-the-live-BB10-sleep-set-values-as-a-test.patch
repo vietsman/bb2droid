@@ -1,0 +1,132 @@
+From 5fb1f44cfba35076cc8f6a5c50ced1bf15bbceec Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 07:32:01 +0000
+Subject: [PATCH] ARM: msm: Q20: add the live BB10 sleep-set values as a test
+ mode
+
+The RPM request page captured after a real BB10 suspend (unplug, 20 s,
+replug) holds the sleep set QNX actually sent: S1
+0x0092b128/0x069323e8, SMPS3 0x0088339c/0x04800401, LDO24
+0x008b71b0/0x00000401, Apps Fabric Clock 0x6978, System Fabric Clock
+0x1eb86, Daytona Fabric Clock 0xfa00, EBI1 0, and nonzero Apps/System
+Fabric Arbitration words.  The Linux request did not vote S1/S2 or
+those fabric/ARB values, and forced both rails to 950 mV.
+
+q20_bb10set=1 (runtime-writable module parameter) adds that live set:
+S1 as two words, all 12 Apps and 29 System ARB words, the four fabric
+clocks, and the live SMPS3/LDO24 values in q20_rpm_fix_rail_vote().  The
+timer and invalidation stay as before.  Default 0, so the older set is
+still available for a control attempt in the same Android boot.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 67 +++++++++++++++++++++++++++++++++--
+ 1 file changed, 65 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index 6f94811..76f8c8e 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -496,6 +496,25 @@ early_param("q20_fabsleep", q20_fabsleep_setup);
+ module_param_named(fabsleep, q20_fabsleep, int, 0644);
+ 
+ /*
++ * q20_bb10set=1: use the exact sleep-set values captured from BB10's own
++ * system suspend in the RPM request pages after the unplug/replug test.
++ * The live request had S1 0x0092b128/0x069323e8, SMPS3
++ * 0x0088339c/0x04800401, LDO24 0x008b71b0/0x00000401, Apps Fabric Clock
++ * 0x6978, System Fabric Clock 0x1eb86, Daytona Fabric Clock 0xfa00 and
++ * nonzero Apps/System Fabric Arbitration words.  Runtime-writable so one
++ * Android boot can compare this set with the older one.
++ */
++static int q20_bb10_set;
++module_param_named(bb10set, q20_bb10_set, int, 0644);
++
++static const u32 q20_bb10_apps_arb[12] = {
++	[0] = 0x001e001e, [4] = 0x1f000000, [8] = 0x00001f00,
++};
++static const u32 q20_bb10_sys_arb[29] = {
++	[0] = 0x001e001e, [6] = 0x1f000000, [14] = 0x00001f00,
++};
++
++/*
+  * q20_rpminv=on: invalidate the stale RPM sleep-set votes before voting the
+  * fabric words, like BB10's rpm.handshake LPR does.  BB10 writes the 3-word
+  * selector mask fffefcff/ffffffff/ffffffff to RPM INVALIDATE_0..2 in the sleep
+@@ -533,6 +552,20 @@ module_param_named(railfix, q20_rail_fix, int, 0644);
+ 
+ u32 q20_rpm_fix_rail_vote(u32 id, u32 value)
+ {
++	if (q20_bb10_set) {
++		switch (id) {
++		case MSM_RPM_ID_PM8921_S3_0:
++			return 0x0088339c;
++		case MSM_RPM_ID_PM8921_S3_1:
++			return 0x04800401;
++		case MSM_RPM_ID_PM8921_L24_0:
++			return 0x008b71b0;
++		case MSM_RPM_ID_PM8921_L24_1:
++			return 0x00000401;
++		default:
++			break;
++		}
++	}
+ 	if (!q20_rail_fix)
+ 		return value;
+ 	switch (id) {
+@@ -569,12 +602,19 @@ u32 q20_rpm_fix_rail_vote(u32 id, u32 value)
+  */
+ int q20_suspend_sleep_extra_count(void)
+ {
+-	return (q20_rpminv ? 3 : 0) + (q20_fabsleep ? 3 : 0);
++	int extra = q20_rpminv ? 3 : 0;
++
++	if (q20_bb10_set)
++		extra += 2 + 12 + 29 + 4;	/* S1 pair, ARB arrays, clocks */
++	else if (q20_fabsleep)
++		extra += 3;
++	return extra;
+ }
+ 
+ int q20_suspend_sleep_extra(struct msm_rpm_iv_pair *req, int max)
+ {
+ 	int n = 0;
++	int i;
+ 
+ 	if (q20_rpminv) {
+ 		if (max < n + 3)
+@@ -586,7 +626,30 @@ int q20_suspend_sleep_extra(struct msm_rpm_iv_pair *req, int max)
+ 		req[n].id = MSM_RPM_ID_INVALIDATE_0 + 2;
+ 		req[n++].value = 0xffffffff;
+ 	}
+-	if (q20_fabsleep) {
++	if (q20_bb10_set) {
++		if (max < n + 2 + 12 + 29 + 4)
++			return -EINVAL;
++		req[n].id = MSM_RPM_ID_PM8921_S1_0;
++		req[n++].value = 0x0092b128;
++		req[n].id = MSM_RPM_ID_PM8921_S1_0 + 1;
++		req[n++].value = 0x069323e8;
++		for (i = 0; i < ARRAY_SIZE(q20_bb10_apps_arb); i++) {
++			req[n].id = MSM_RPM_ID_APPS_FABRIC_ARB_0 + i;
++			req[n++].value = q20_bb10_apps_arb[i];
++		}
++		for (i = 0; i < ARRAY_SIZE(q20_bb10_sys_arb); i++) {
++			req[n].id = MSM_RPM_ID_SYSTEM_FABRIC_ARB_0 + i;
++			req[n++].value = q20_bb10_sys_arb[i];
++		}
++		req[n].id = MSM_RPM_ID_APPS_FABRIC_CLK;
++		req[n++].value = 0x00006978;
++		req[n].id = MSM_RPM_ID_SYSTEM_FABRIC_CLK;
++		req[n++].value = 0x0001eb86;
++		req[n].id = MSM_RPM_ID_DAYTONA_FABRIC_CLK;
++		req[n++].value = 0x0000fa00;
++		req[n].id = MSM_RPM_ID_EBI1_CLK;
++		req[n++].value = 0;
++	} else if (q20_fabsleep) {
+ 		if (max < n + 3)
+ 			return -EINVAL;
+ 		req[n].id = MSM_RPM_ID_APPS_FABRIC_CLK;
+-- 
+2.7.4
+

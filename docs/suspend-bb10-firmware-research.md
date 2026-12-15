@@ -447,3 +447,156 @@ The next phone test should combine the exact single RPM request, LDO24 950 mV,
 `q20_rpm_levels=5`, `q20_tzpc=bare`, and the diagnostic reads above.  That is
 one boot to answer both "does the exact BB10 sleep set work" and "what woke
 the AP when it did not".
+
+## Live BB10 suspend and the exact sleep set (2026-12-15)
+
+The power-key test with the charger connected did not enter CPU0 power
+collapse: RPM `apss num_shutdowns` stayed 0 and the RPM log had only CPU1
+idle shutdown/bringup.  A real reference suspend was obtained by unplugging
+the USB cable, waiting 20 s, and plugging it back in (the phone did not wake
+from the replug; a power-key press woke it).  The preserved logs then showed:
+
+* RPM `apss num_shutdowns 18` and `xo shutdown` enter count 1, 33 ms.
+* `Sleep_Info_c0` contains the real CPU0 solve.  The long-suspend mode chosen
+  was
+  `spm_core0.handshake_with_rpm + rpm.handshake + pxo.shutdown +
+  mpm_warmup.slow_warmup + vdd_dig_svs.svs_min_level +
+  l2_cache.no_retention + afab.afab_min_level + rpm_batch.send_handshake +
+  cpu_vdd0.power_collapse_rpmhs + swfi_core0.l2cache_power_collapse`.
+  This is the full mode, not the shorter CPU0 string used for the first
+  Linux match: it includes `pxo.shutdown` and `mpm_warmup.slow_warmup`.
+
+The RPM request page at `0x108600` retained the sleep set QNX actually sent:
+
+```
+Inval 0xfffefcff/ffffffff/ffffffff
+timer word 17 = 0x000005c8          (1480 ticks; the 33 ms suspend)
+word 27 Apps Fabric Clock    = 0x00006978
+word 28 System Fabric Clock  = 0x0001eb86
+word 30 Daytona Fabric Clock = 0x0000fa00
+word 34 EBI1 Clock           = 0 (not present)
+Apps Fabric Arbitration      = 0x001e001e, 0x1f000000, 0x00001f00
+                               at indices 0, 4, 8
+System Fabric Arbitration    = 0x001e001e, 0x1f000000, 0x00001f00
+                               at indices 0, 6, 14
+S1  0x0092b128 / 0x069323e8
+S3  0x0088339c / 0x04800401
+LDO24 0x008b71b0 / 0x00000401
+```
+
+The timer word is in 32.768 kHz ticks and the live value corresponds to the
+short 33 ms suspend, so the RPM timer unit is not a 1 MHz or absolute-target
+mystery.  The 547 s request that hung until the watchdog is consistent with a
+normal future timer, not an immediate one.
+
+The Linux request differed in more than the timer: it did not vote S1/S2,
+sent Apps/System/EBI1 fabric clocks as 0 instead of QNX's live values, did
+not send the fabric arbitration words, and forced SMPS3/LDO24 to 950 mV
+instead of the live 0x88339c/0x8b71b0 values.  Patch 0201 adds the live BB10
+set as the runtime `q20_bb10set` module parameter.  The next Android boot
+compares the exact set with the older set in the same boot; this is the
+remaining test for the early-wake problem.
+
+
+## BB10 PMIC interrupt permission and the MPM USB wake source (2026-12-15)
+
+Disassembling the BB10 PMIC libraries (`pmic_89xx.so`, `libpmic_lib.so`,
+`libpmic_drv.so`) with REA explains why Linux's polled power-key driver saw
+the key press in the PMIC real-time status but the PMIC interrupt line never
+asserted:
+
+* `PmicObjects::Application::PWRKEYAPP::PWRKEYAPP` gets its configuration
+  from `AppsSettingsRegisters::PWRKEYAPPSpecificConfig` (`pmic_89xx.so`,
+  file offset / address `0x7f2f0`): press IRQ 51 (block 6 bit 3), release
+  IRQ 50 (block 6 bit 2), trigger type 2, domain 2, delay 200.
+* `Interrupts_PMIC4::ConfigIRQ` (`0x5ec02`) selects the block in **0x1AC**
+  (`CHG_BLOCK_SELECT` in the Linux charger driver), sets the IRQ's bit in
+  **0x1A6** (`IRQ_BIT_PERM_USR`) for the Apps domain (`domain != 0`),
+  selects the block in **0x1C0** (`IRQ_BLOCK_SEL`) and then writes
+  **0x1C2** (`IRQ_CONFIG`).  The Apps register table in
+  `INTERRUPTRegConfig` starts with `0x1BB` (root), `0x1C0` (block select),
+  `0x1C2` (config), `0x1BC..0x1BF` (master status), `0x1C1` (IT status),
+  `0x1C3` (RT status) and `0x1A6` (permission).
+* Linux `drivers/power/pm8921-charger.c` names the same pair
+  (`CHG_BLOCK_SELECT 0x1AC`, `IRQ_BIT_PERM_USR 0x1A6`) and writes a bit to
+  `0x1A6` after selecting its block.  Patch 0206 writes the power-key
+  permission bit and logs the old/new byte; on the phone the permission
+  byte was already `0xff`, so patch 0206 is a harmless diagnostic, not the
+  wake fix.  The PMIC line does latch low on a key press (confirmed in G18
+  and G21).
+
+Also, `msm_mpm_irqs_m2a[25] = USB1_HS_IRQ` in `devices-8960.c`.  The
+`q20_wake=mpm` request word observed at suspend (`0x02000020`) contains
+MPM pin 25 as well as pin 5 because `msm_otg_suspend()` calls
+`enable_irq_wake(motg->irq)` when `vbus=0` lets `msm_otg` suspend.  With
+the USB cable attached for the serial console, USB PHY events on pin 25
+can therefore end a deep suspend early; that is independent of the PMIC
+power-key pin 5.
+
+## BB10 MPM wake lifecycle and the fix in patch 0208 (2026-12-15)
+
+REA analysis of the BB10 power manager (`libamss_asic_8960.so`,
+`powermgr_asic_8960.so`, `gpio_drv_asic_AF.so`, `libpmic_drv.so` and
+`libhwio-msm8960.so`, with the extra rootfs libraries extracted read-only
+from `bb10wireless`) shows that the remaining difference is when MPM is
+armed and whether its enable mask is cleared:
+
+* **Arming happens at PMIC/GPIO setup.**  `libpmic_drv.so`
+  `configUsrIrqGpio()` loads `gpio_drv_asic_AF.so` and calls the GPIO
+  service for GPIO 104 (`0x68`): `gpiolib_set_config(handle, 0x68, ...)`
+  and then `gpiolib_set_interrupt_cfg(handle, 0x68, 2, 0)`.  Trigger type 2
+  is level-low.  The GPIO driver (`gpio_drv_asic_AF.so`) loads
+  `libamss_asic_8960.so` and calls `gpioint_set_cfg`; its
+  `gpioint_set_cfg` (`0x4c6e0`) invokes `gpioint_mapMPMWakeup` (`0x4c6ac`,
+  pointer stored at `0x5e5d0`).  For trigger type 2 that maps to
+  `(detect=0, polarity=0)` and calls `mpmint_config_gpio_wakeup(104, 0, 0)`,
+  which calls `HAL_mpmint_SetTrigger(5, 0)` and `HAL_mpmint_Enable(5)`.
+  Each writes the RPM MPM request page and sends the APCS notification
+  (`APCS_GCC+8 = 2`).  This is the same pin mapping and trigger that the
+  earlier live BB10 page showed.
+* **Init.** `libamss_asic_8960.so`'s full `mpmint_init` calls
+  `HAL_mpmint_Init`, which sets all trigger bits, runs `All_Disable`,
+  `All_Clear`, and attaches a no-op stub to IRQ 52.  The `pmic_service`
+  path calls this `mpmint_init` before configuring GPIO 104, and then the
+  GPIO setup above re-enables pin 5.
+* **No disable or pre-suspend clear.**  BB10's suspend path is
+  `qnpPowerMgr_sleep` -> `pwrMgrUtils_sleep` -> `sleep_perform_lpm` ->
+  LPRs including `rpm.handshake` and `rpm_batch.send_handshake`.  None of
+  these call an MPM function, write the MPM request page, or send an APCS
+  MPM notification.  `HAL_mpmint_Disable` is only used when a GPIO
+  interrupt is disabled, not at suspend or resume.  BB10 does not write
+  `CLEAR` before suspend.
+* **No enable clear after wake.**  `HAL_mpmint_All_Clear` (used at init
+  and, if called, by `mpmint_trigger_interrupts`) writes only the clear
+  register and sends an APCS notification; it never clears the enable mask.
+  `mpmint_trigger_interrupts` and `mpmint_update_wakeup_interrupts` have
+  no callers in the shipped base/proc_boot binaries (they are exported but
+  unused on this path), so normal suspend/resume leaves the enable bits set
+  exactly as they were when PMIC/GPIO setup armed them.
+* **Notification order.**  The MPM request page and APCS notification are
+  made long before the RPM sleep handshake, during PMIC/GPIO setup, and
+  remain in force across subsequent suspends.  There is no MPM notification
+  after `rpm.handshake` or `rpm_batch.send_handshake`.
+
+Linux did the opposite: `msm_mpm_set()` wrote ENABLE, DETECT, POLARITY and
+`CLEAR=0xffffffff` only after `msm_rpmrs_flush_buffer()` had sent and been
+acknowledged for the RPM sleep set; `msm_mpm_clear()` after every wake wrote
+`ENABLE=0` and notified RPM again.  Thus RPM saw the MPM pin disabled at the
+sleep handshake, and the last-moment re-enable after the sleep set was too
+late; the timer wake still worked because the timer is part of the RPM sleep
+vote itself.  This explains why the PMIC line could stay low through a
+suspend (G19/G20) or be pressed during suspend (G21) while MPM pending was
+always 0.
+
+Patch 0207 added the runtime MPM experiment switches and full MPM request
+diagnostics used to test this.  Patch 0208 implements the BB10 lifecycle:
+
+* do not write `CLEAR` while arming (default `q20_clear` skips it);
+* `msm_mpm_clear()` clears pending bits but leaves `ENABLE` set after wake;
+* send the MPM request before `msm_rpmrs_flush_buffer()` in both suspend
+  paths (`q20_mpmfirst` defaults to on);
+* arm the MPM wake request once from `q20_suspend_levels_init()` while RPM
+  is awake.
+
+Patch 0208 has not been built or run on the phone yet; this note records
+the firmware analysis and the code change only.

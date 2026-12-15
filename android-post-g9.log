@@ -1,0 +1,457 @@
+[05:41:17] watch start, waiting for /dev/cu.usbmodem*
+[05:41:17] PORT OPEN /dev/cu.usbmodemQ20LINEAGE1 (+0 s after watch start)
+[05:41:20] >>> rm -f /data/local/tmp/Q1797334880.b64
+[05:41:20] q20:/ #                                                                        rm -f /data/local/tmp/Q1797334880.b64
+[05:41:20] q20:/ # echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[05:41:20] ==ST 1438.75
+[05:41:20] state=petting period_s=240 pets=6 ok=6 failed=0 skipped=0 counter=0x3cfecb4e since_ok_s=238 next_s=1 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[05:41:21] [  960.732702] q20: tz: pet 5 counter=0x3cfecb4d r0=0 status=0 hdr=c/c/1 smc=1 ok
+[05:41:21] [ 1200.732702] q20: tz: pet 6 counter=0x3cfecb4e r0=0 status=0 hdr=c/c/1 smc=1 ok
+[05:41:22] >>> echo ==Q1797334880; base64 -d /data/local/tmp/Q1797334880.b64 > /data/local/tmp/Q1797334880.sh; sh /data/local/tmp/Q1797334880.sh; rm -f /data/local/tmp/Q1797334880.b64 /data/local/tmp/Q1797334880.sh; echo ==Q1797334880END
+[05:41:22] q20:/ # echo ==Q1797334880; base64 -d /data/local/tmp/Q1797334880.b64 > /data/0; base64 -d /data/local/tmp/Q1797334880.b64 > /data/                         <local/tmp/Q1797334880.sh;tmp/Q1797334880.b64 > /data/local/tmp/Q1797334880.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797334880.sh; sh /data/local/tmp/Q1797                         <334880.sh; rm -f /data/losh; sh /data/local/tmp/Q1797334880.sh; rm -f /data/lo                         <cal/tmp/Q1797334880.b64 /797334880.sh; rm -f /data/local/tmp/Q1797334880.b64 /                         <data/local/tmp/Q179733488/local/tmp/Q1797334880.b64 /data/local/tmp/Q179733488                         <0.sh; echo ==Q1797334880E4 /data/local/tmp/Q1797334880.sh; echo ==Q1797334880E                         <ND
+[05:41:22] ==Q1797334880
+[05:41:22] [ 1306.540668] binder: release 6467:6469 transaction 104155 out, still active
+[05:41:22] [ 1306.541522] G12-ENTER
+[05:41:22] [ 1306.541980] PM: suspend entry 2026-12-13 23:36:47.715330273 UTC
+[05:41:22] [ 1306.542041] PM: Syncing filesystems ... done.
+[05:41:22] [ 1306.676636] q20: system suspend allowed (deep)
+[05:41:22] [ 1306.676758] Freezing user space processes ... (elapsed 0.002 seconds) done.
+[05:41:22] [ 1306.679902] Freezing remaining freezable tasks ... (elapsed 0.002 seconds) done.
+[05:41:22] [ 1306.757820] PM: suspend of devices complete after 75.568 msecs
+[05:41:22] [ 1306.757973] PM: late suspend of devices complete after 0.061 msecs
+[05:41:22] [ 1306.758522] PM: noirq suspend of devices complete after 0.488 msecs
+[05:41:22] [ 1306.758644] Disabling non-boot CPUs ...
+[05:41:22] [ 1306.758705] q20: smp: test: letting CPU1 go offline through the TZ power-collapse path
+[05:41:22] [ 1306.760598] q20: cpu1: RPM sleep set before collapse: 327680 ticks rc 0
+[05:41:22] [ 1306.760720] q20: rpm master cpu1-before-sc: apss 3/0x7 mpss 352/0x0 lpass 10/0x0 wcnss 0/0x1 spss 0/0x1
+[05:41:22] [ 1306.760781] CPU1: msm_pm_power_collapse: idle 0
+[05:41:22] [ 1306.760872] CPU1: msm_pm_power_collapse: pre power down
+[05:41:22] [ 1306.760933] CPU1: msm_pm_spm_power_collapse: notify_rpm 1
+[05:41:22] [ 1306.761025] q20: diag update: saw1 sts 000000a4 pmic 006000a4 00000024
+[05:41:22] [ 1306.761238] msm_pm_enter
+[05:41:22] [ 1306.761238] q20: rpm master suspend-entry: apss 3/0x5 mpss 352/0x0 lpass 10/0x0 wcnss 0/0x1 spss 0/0x1
+[05:41:22] [ 1306.761238] q20: cpu1: apss active 0x5 after 0 ms (limit 2000 ms)
+[05:41:22] [ 1306.761238] msm_pm_enter: power collapse
+[05:41:22] [ 1306.761238] msm_pm_set_max_sleep_time: Requested 60000000000 ns Giving 1966117 sclk ticks
+[05:41:22] [ 1306.761238] q20: diag update: saw0 sts 000000a4 pmic 006000a4 00000024
+[05:41:22] [ 1306.761238] q20: diag before-sc: gic pend 02020000/00008a00 en 00000000/00780000
+[05:41:22] [ 1306.761238] q20: diag before-sc: rpm req ctx 00000000 sel 00000000 00000000 00000000 ack ctx 00000000 sel 00000000 00000000 00000000
+[05:41:22] [ 1306.761238] q20: diag before-sc: mpm req 02000020 status 00000000
+[05:41:22] [ 1306.761238] q20: diag before-sc: saw0 sts 000000a4 pmic 006000a4 00000024
+[05:41:22] [ 1306.761238] q20: rpm master before-sc: apss 3/0x5 mpss 352/0x0 lpass 10/0x0 wcnss 0/0x1 spss 0/0x1
+[05:41:22] [ 1306.761238] CPU0: msm_pm_power_collapse: idle 0
+[05:41:22] [ 1306.761238] CPU0: msm_pm_power_collapse: pre power down
+[05:41:22] [ 1306.761238] CPU0: msm_pm_spm_power_collapse: notify_rpm 1
+[05:41:22] [ 1306.761238] q20: diag update: saw0 sts 000000a4 pmic 006000a4 00000024
+[05:41:22] [ 1306.761238] CPU0: msm_pm_spm_power_collapse: msm_pm_collapse returned, collapsed 1
+[05:41:22] [ 1306.761238] CPU0: msm_pm_power_collapse: post power up
+[05:41:22] [ 1306.761238] CPU0: msm_pm_power_collapse: return
+[05:41:22] [ 1306.761238] q20: diag after-sc: gic pend 02020000/00008a00 en 00000000/00780000
+[05:41:22] [ 1306.761238] q20: diag after-sc: rpm req ctx 00000000 sel 00000000 00000000 00000000 ack ctx 00000000 sel 00000000 00000000 00000000
+[05:41:22] [ 1306.761238] q20: diag after-sc: mpm req 02000020 status 00000000
+[05:41:22] [ 1306.761238] q20: diag after-sc: saw0 sts 000000a4 pmic 006000a4 00000024
+[05:41:22] [ 1306.761238] q20: rpm master after-sc: apss 4/0x5 mpss 352/0x0 lpass 10/0x0 wcnss 0/0x1 spss 0/0x1
+[05:41:22] [ 1306.761238] msm_mpm_exit_sleep: pending.0: 0x00000000
+[05:41:22] [ 1306.761238] msm_mpm_exit_sleep: pending.1: 0x00000000
+[05:41:22] [ 1306.761238] msm_pm_enter: return
+[05:41:22] [ 1306.761330] Enabling non-boot CPUs ...
+[05:41:22] [ 1306.761696] q20: smp: CPU1 was booted before; releasing its TrustZone warm-boot holding pen
+[05:41:22] [ 1306.762856] q20: smp: CPU1 answered its warm release (stage 0x14)
+[05:41:22] [ 1306.763009] q20: smp: online: stage 0x20 cpsr 0xa000019f sctlr 0x10c57878 mpidr 0x80000001 r7 0xbff7b000 r0 0x9074e8a0 actlr 0x00000000 ttbcr 0x0 gicc_ctlr 0x1 gicc_pmr 0xf0 pen looks 543 drained 1 first 0x1
+[05:41:22] [ 1306.763161] q20: smp: CPU1 is online (attempt 5)
+[05:41:22] [ 1306.783640] q20: smp: CPU1 answered a function call IPI.  One jiffy of the delay loop took 10010 us on CPU0 and 10010 us on CPU1 (nominal 10000)
+[05:41:22] [ 1306.784220] CPU1 is up
+[05:41:22] [ 1306.784312] PM: noirq resume of devices complete after 0.030 msecs
+[05:41:22] [ 1306.784922] PM: early resume of devices complete after 0.030 msecs
+[05:41:22] [ 1306.785166] PM: resume of devices complete after 0.122 msecs
+[05:41:22] [ 1306.785289] Restarting tasks ... done.
+[05:41:22] [ 1306.800549] PM: suspend exit 2026-12-13 23:36:47.973864139 UTC
+[05:41:23] ===IRQS
+[05:41:23]            CPU0       CPU1       
+[05:41:23]  17:          0          0       GIC  dg_timer
+[05:41:23]  18:      86223      80180       GIC  gp_timer
+[05:41:23]  40:        323          0       GIC  q20-touch
+[05:41:23]  44:        110          0       GIC  q20-trackpad
+[05:41:23]  51:          2          0       GIC  rpm_drv
+[05:41:23]  52:          0          0       GIC  mpm_drv
+[05:41:23]  53:          0          0       GIC  rpm_err
+[05:41:23]  54:          1          0       GIC  pm_drv
+[05:41:23] 107:       3377          0       GIC  q20-fb-mdp
+[05:41:23] 112:       1600          0       GIC  kgsl-3d0
+[05:41:23] 114:       1900          0       GIC  q20-fb-dsi
+[05:41:23] 132:      38149          0       GIC  msm_otg, msm_hsusb
+[05:41:23] 136:    3697444          0       GIC  msm-sdcc (cmd), msm-sdcc (pio)
+[05:41:23] 181:        244          0       GIC  qup_err_intr
+[05:41:23] 183:       2280          0       GIC  qup_err_intr
+[05:41:23] 226:       3110          0       GIC  qup_err_intr
+[05:41:23] IPI0:          0          0  CPU start interrupts
+[05:41:23] IPI1:          0          0  Timer broadcast interrupts
+[05:41:23] IPI2:     100551     128423  Rescheduling interrupts
+[05:41:23] IPI3:          0          0  Function call interrupts
+[05:41:23] IPI4:         21         28  Single function call interrupts
+[05:41:23] IPI5:          0          0  CPU stop interrupts
+[05:41:23] IPI6:          0          0  CPU backtrace
+[05:41:23] Err:          0
+[05:41:23] ==Q1797334880END
+[05:42:30] >>> rm -f /data/local/tmp/Q1797334950.b64
+[05:42:30] q20:/ # rm -f /data/local/tmp/Q1797334950.b64
+[05:42:32] >>> echo ==Q1797334950; base64 -d /data/local/tmp/Q1797334950.b64 > /data/local/tmp/Q1797334950.sh; sh /data/local/tmp/Q1797334950.sh; rm -f /data/local/tmp/Q1797334950.b64 /data/local/tmp/Q1797334950.sh; echo ==Q1797334950END
+[05:42:32] q20:/ # echo ==Q1797334950; base64 -d /data/local/tmp/Q1797334950.b64 > /data/0; base64 -d /data/local/tmp/Q1797334950.b64 > /data/                         <local/tmp/Q1797334950.sh;tmp/Q1797334950.b64 > /data/local/tmp/Q1797334950.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797334950.sh; sh /data/local/tmp/Q1797                         <334950.sh; rm -f /data/losh; sh /data/local/tmp/Q1797334950.sh; rm -f /data/lo                         <cal/tmp/Q1797334950.b64 /797334950.sh; rm -f /data/local/tmp/Q1797334950.b64 /                         <data/local/tmp/Q179733495/local/tmp/Q1797334950.b64 /data/local/tmp/Q179733495                         <0.sh; echo ==Q1797334950E4 /data/local/tmp/Q1797334950.sh; echo ==Q1797334950E                         <ND
+[05:42:32] ==Q1797334950
+[05:42:32] ==== /sys/module/board_q20_suspend/parameters
+[05:42:32] bb10set=1
+[05:42:33] fabsleep=1
+[05:42:33] maskpm=0
+[05:42:33] railfix=1
+[05:42:33] rpminv=1
+[05:42:33] ==== /sys/module/pm_8x60/parameters
+[05:42:33] debug_mask=7
+[05:42:33] l2first=1
+[05:42:33] sleep_time_override=0
+[05:42:33] spmfirst=0
+[05:42:33] ==== /sys/module/board_q20/parameters
+[05:42:33] *=WAKE
+[05:43:43] watch start, waiting for /dev/cu.usbmodem*
+[05:43:43] PORT OPEN /dev/cu.usbmodemQ20LINEAGE1 (+0 s after watch start)
+[05:43:46] >>> rm -f /data/local/tmp/Q1797335026.b64
+[05:43:46] 130|q20:/ #                                                                    rm -f /data/local/tmp/Q1797335026.b64
+[05:43:46] q20:/ # echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[05:43:46] ==ST 1584.84
+[05:43:46] state=petting period_s=240 pets=7 ok=7 failed=0 skipped=0 counter=0x3cfecb4f since_ok_s=144 next_s=95 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[05:43:47] [ 1200.732702] q20: tz: pet 6 counter=0x3cfecb4e r0=0 status=0 hdr=c/c/1 smc=1 ok
+[05:43:47] [ 1440.733404] q20: tz: pet 7 counter=0x3cfecb4f r0=0 status=0 hdr=c/c/1 smc=1 ok
+[05:43:48] >>> echo ==Q1797335026; base64 -d /data/local/tmp/Q1797335026.b64 > /data/local/tmp/Q1797335026.sh; sh /data/local/tmp/Q1797335026.sh; rm -f /data/local/tmp/Q1797335026.b64 /data/local/tmp/Q1797335026.sh; echo ==Q1797335026END
+[05:43:48] q20:/ # echo ==Q1797335026; base64 -d /data/local/tmp/Q1797335026.b64 > /data/6; base64 -d /data/local/tmp/Q1797335026.b64 > /data/                         <local/tmp/Q1797335026.sh;tmp/Q1797335026.b64 > /data/local/tmp/Q1797335026.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335026.sh; sh /data/local/tmp/Q1797                         <335026.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335026.sh; rm -f /data/lo                         <cal/tmp/Q1797335026.b64 /797335026.sh; rm -f /data/local/tmp/Q1797335026.b64 /                         <data/local/tmp/Q179733502/local/tmp/Q1797335026.b64 /data/local/tmp/Q179733502                         <6.sh; echo ==Q1797335026E4 /data/local/tmp/Q1797335026.sh; echo ==Q1797335026E                         <ND
+[05:43:48] ==Q1797335026
+[05:43:48] RECOVERED
+[05:43:48] 1586.95 2599.79
+[05:43:48] ==Q1797335026END
+[05:44:30] >>> rm -f /data/local/tmp/Q1797335070.b64
+[05:44:30] q20:/ # rm -f /data/local/tmp/Q1797335070.b64
+[05:44:34] >>> echo ==Q1797335070; base64 -d /data/local/tmp/Q1797335070.b64 > /data/local/tmp/Q1797335070.sh; sh /data/local/tmp/Q1797335070.sh; rm -f /data/local/tmp/Q1797335070.b64 /data/local/tmp/Q1797335070.sh; echo ==Q1797335070END
+[05:44:34] q20:/ # echo ==Q1797335070; base64 -d /data/local/tmp/Q1797335070.b64 > /data/0; base64 -d /data/local/tmp/Q1797335070.b64 > /data/                         <local/tmp/Q1797335070.sh;tmp/Q1797335070.b64 > /data/local/tmp/Q1797335070.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335070.sh; sh /data/local/tmp/Q1797                         <335070.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335070.sh; rm -f /data/lo                         <cal/tmp/Q1797335070.b64 /797335070.sh; rm -f /data/local/tmp/Q1797335070.b64 /                         <data/local/tmp/Q179733507/local/tmp/Q1797335070.b64 /data/local/tmp/Q179733507                         <0.sh; echo ==Q1797335070E4 /data/local/tmp/Q1797335070.sh; echo ==Q1797335070E                         <ND
+[05:44:34] ==Q1797335070
+[05:44:34] G13-DETACHED
+[05:44:34] ==Q1797335070END
+[05:44:35] port error: [Errno 6] Device not configured
+[05:44:36] PORT GONE 53 s after first open
+[05:45:03] PORT OPEN /dev/cu.usbmodemQ20LINEAGE1 (+79 s after watch start)
+[05:45:03] >>> rm -f /data/local/tmp/Q1797335099.b64
+[05:45:03] q20:/ # q20:/ # q20:/ #                                                                        rm -f /data/local/tmp/Q1797335099.b64
+[05:45:04] >>> echo ==Q1797335099; base64 -d /data/local/tmp/Q1797335099.b64 > /data/local/tmp/Q1797335099.sh; sh /data/local/tmp/Q1797335099.sh; rm -f /data/local/tmp/Q1797335099.b64 /data/local/tmp/Q1797335099.sh; echo ==Q1797335099END
+[05:45:04] q20:/ # echo ==Q1797335099; base64 -d /data/local/tmp/Q1797335099.b64 > /data/9; base64 -d /data/local/tmp/Q1797335099.b64 > /data/                         <local/tmp/Q1797335099.sh;tmp/Q1797335099.b64 > /data/local/tmp/Q1797335099.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335099.sh; sh /data/local/tmp/Q1797                         <335099.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335099.sh; rm -f /data/lo                         <cal/tmp/Q1797335099.b64 /797335099.sh; rm -f /data/local/tmp/Q1797335099.b64 /                         <data/local/tmp/Q179733509/local/tmp/Q1797335099.b64 /data/local/tmp/Q179733509                         <9.sh; echo ==Q1797335099E4 /data/local/tmp/Q1797335099.sh; echo ==Q1797335099E                         <ND
+[05:45:04] ==Q1797335099
+[05:45:04] ALIVE
+[05:45:04] ===== G13 20s no-press start 1632.85 2687.95
+[05:45:04] before mpm=0x0469ca6f uptime=1638.51 gpio=0x00000001
+[05:45:04] after mpm=0x04741744 uptime=1639.07
+[05:45:04] end uptime=1640.13 cpu1=1 gpio=0x00000001
+[05:45:04] screen=  mWakefulness=Awake
+[05:45:04] ==Q1797335099END
+[05:45:06] q20:/ # echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[05:45:06] ==ST 1644.43
+[05:45:06] state=petting period_s=240 pets=7 ok=7 failed=0 skipped=0 counter=0x3cfecb4f since_ok_s=203 next_s=36 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[05:45:07] [ 1200.732702] q20: tz: pet 6 counter=0x3cfecb4e r0=0 status=0 hdr=c/c/1 smc=1 ok
+[05:45:07] [ 1440.733404] q20: tz: pet 7 counter=0x3cfecb4f r0=0 status=0 hdr=c/c/1 smc=1 ok
+[05:45:16] >>> rm -f /data/local/tmp/Q1797335116.b64
+[05:45:16] q20:/ # rm -f /data/local/tmp/Q1797335116.b64
+[05:45:19] >>> echo ==Q1797335116; base64 -d /data/local/tmp/Q1797335116.b64 > /data/local/tmp/Q1797335116.sh; sh /data/local/tmp/Q1797335116.sh; rm -f /data/local/tmp/Q1797335116.b64 /data/local/tmp/Q1797335116.sh; echo ==Q1797335116END
+[05:45:19] q20:/ # echo ==Q1797335116; base64 -d /data/local/tmp/Q1797335116.b64 > /data/6; base64 -d /data/local/tmp/Q1797335116.b64 > /data/                         <local/tmp/Q1797335116.sh;tmp/Q1797335116.b64 > /data/local/tmp/Q1797335116.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335116.sh; sh /data/local/tmp/Q1797                         <335116.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335116.sh; rm -f /data/lo                         <cal/tmp/Q1797335116.b64 /797335116.sh; rm -f /data/local/tmp/Q1797335116.b64 /                         <data/local/tmp/Q179733511/local/tmp/Q1797335116.b64 /data/local/tmp/Q179733511                         <6.sh; echo ==Q1797335116E4 /data/local/tmp/Q1797335116.sh; echo ==Q1797335116E                         <ND
+[05:45:19] ==Q1797335116
+[05:45:19] ===== G13 20s no-press start 1632.85 2687.95
+[05:45:19] before mpm=0x0469ca6f uptime=1638.51 gpio=0x00000001
+[05:45:19] after mpm=0x04741744 uptime=1639.07
+[05:45:19] end uptime=1640.13 cpu1=1 gpio=0x00000001
+[05:45:19] screen=  mWakefulness=Awake
+[05:45:19] [ 1306.541980] PM: suspend entry 2026-12-13 23:36:47.715330273 UTC
+[05:45:19] [ 1306.761238] msm_pm_set_max_sleep_time: Requested 60000000000 ns Giving 1966117 sclk ticks
+[05:45:19] [ 1306.763161] q20: smp: CPU1 is online (attempt 5)
+[05:45:19] [ 1306.800549] PM: suspend exit 2026-12-13 23:36:47.973864139 UTC
+[05:45:19] [ 1635.935876] G13-SCREENOFF
+[05:45:19] [ 1638.677582] G13-ENTER
+[05:45:19] [ 1638.679841] PM: suspend entry 2026-12-13 23:42:19.852487269 UTC
+[05:45:19] [ 1638.988798] msm_pm_set_max_sleep_time: Requested 20000000000 ns Giving 655372 sclk ticks
+[05:45:19] [ 1638.990660] q20: smp: CPU1 is online (attempt 6)
+[05:45:19] [ 1639.021516] PM: suspend exit 2026-12-13 23:42:20.194162838 UTC
+[05:45:19] [ 1639.084449] G13-RESUME
+[05:45:19] NOW
+[05:45:19] 1657.25 2718.41
+[05:45:19] 0x047d342d
+[05:45:19] STATE
+[05:45:19]   mWakefulness=Awake
+[05:45:19] Failed to write while dumping service power: Broken pipe
+[05:45:19] q20_test
+[05:45:19] KEYS
+[05:45:20] [ 1306.541980] PM: suspend entry 2026-12-13 23:36:47.715330273 UTC
+[05:45:20] [ 1306.800549] PM: suspend exit 2026-12-13 23:36:47.973864139 UTC
+[05:45:20] [ 1635.935876] G13-SCREENOFF
+[05:45:20] [ 1638.677582] G13-ENTER
+[05:45:20] [ 1638.679841] PM: suspend entry 2026-12-13 23:42:19.852487269 UTC
+[05:45:20] [ 1639.021516] PM: suspend exit 2026-12-13 23:42:20.194162838 UTC
+[05:45:20] [ 1639.084449] G13-RESUME
+[05:45:20] ==Q1797335116END
+[05:46:10] >>> rm -f /data/local/tmp/Q1797335170.b64
+[05:46:10] q20:/ # rm -f /data/local/tmp/Q1797335170.b64
+[05:46:12] >>> echo ==Q1797335170; base64 -d /data/local/tmp/Q1797335170.b64 > /data/local/tmp/Q1797335170.sh; sh /data/local/tmp/Q1797335170.sh; rm -f /data/local/tmp/Q1797335170.b64 /data/local/tmp/Q1797335170.sh; echo ==Q1797335170END
+[05:46:12] q20:/ # echo ==Q1797335170; base64 -d /data/local/tmp/Q1797335170.b64 > /data/0; base64 -d /data/local/tmp/Q1797335170.b64 > /data/                         <local/tmp/Q1797335170.sh;tmp/Q1797335170.b64 > /data/local/tmp/Q1797335170.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335170.sh; sh /data/local/tmp/Q1797                         <335170.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335170.sh; rm -f /data/lo                         <cal/tmp/Q1797335170.b64 /797335170.sh; rm -f /data/local/tmp/Q1797335170.b64 /                         <data/local/tmp/Q179733517/local/tmp/Q1797335170.b64 /data/local/tmp/Q179733517                         <0.sh; echo ==Q1797335170E4 /data/local/tmp/Q1797335170.sh; echo ==Q1797335170E                         <ND
+[05:46:12] ==Q1797335170
+[05:46:12] Failed to write while dumping service power: Broken pipe
+[05:46:12] READY
+[05:46:12]   mWakefulness=Awake
+[05:46:12] Failed to write while dumping service power: Broken pipe
+[05:46:12] 0x00000001
+[05:46:13] 1
+[05:46:13] ==Q1797335170END
+[05:47:11] >>> rm -f /data/local/tmp/Q1797335231.b64
+[05:47:11] q20:/ # rm -f /data/local/tmp/Q1797335231.b64
+[05:47:15] >>> echo ==Q1797335231; base64 -d /data/local/tmp/Q1797335231.b64 > /data/local/tmp/Q1797335231.sh; sh /data/local/tmp/Q1797335231.sh; rm -f /data/local/tmp/Q1797335231.b64 /data/local/tmp/Q1797335231.sh; echo ==Q1797335231END
+[05:47:15] q20:/ # echo ==Q1797335231; base64 -d /data/local/tmp/Q1797335231.b64 > /data/1; base64 -d /data/local/tmp/Q1797335231.b64 > /data/                         <local/tmp/Q1797335231.sh;tmp/Q1797335231.b64 > /data/local/tmp/Q1797335231.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335231.sh; sh /data/local/tmp/Q1797                         <335231.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335231.sh; rm -f /data/lo                         <cal/tmp/Q1797335231.b64 /797335231.sh; rm -f /data/local/tmp/Q1797335231.b64 /                         <data/local/tmp/Q179733523/local/tmp/Q1797335231.b64 /data/local/tmp/Q179733523                         <1.sh; echo ==Q1797335231E4 /data/local/tmp/Q1797335231.sh; echo ==Q1797335231E                         <ND
+[05:47:15] ==Q1797335231
+[05:47:15] G14-DETACHED
+[05:47:15] ==Q1797335231END
+[05:47:16] port error: [Errno 6] Device not configured
+[05:47:17] PORT GONE 214 s after first open
+[05:47:41] PORT OPEN /dev/cu.usbmodemQ20LINEAGE1 (+238 s after watch start)
+[05:47:42] >>> rm -f /data/local/tmp/Q1797335262.b64
+[05:47:42] q20:/ # q20:/ # q20:/ #                                                                        rm -f /data/local/tmp/Q1797335262.b64
+[05:47:44] >>> echo ==Q1797335262; base64 -d /data/local/tmp/Q1797335262.b64 > /data/local/tmp/Q1797335262.sh; sh /data/local/tmp/Q1797335262.sh; rm -f /data/local/tmp/Q1797335262.b64 /data/local/tmp/Q1797335262.sh; echo ==Q1797335262END
+[05:47:44] q20:/ # echo ==Q1797335262; base64 -d /data/local/tmp/Q1797335262.b64 > /data/2; base64 -d /data/local/tmp/Q1797335262.b64 > /data/                         <local/tmp/Q1797335262.sh;tmp/Q1797335262.b64 > /data/local/tmp/Q1797335262.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335262.sh; sh /data/local/tmp/Q1797                         <335262.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335262.sh; rm -f /data/lo                         <cal/tmp/Q1797335262.b64 /797335262.sh; rm -f /data/local/tmp/Q1797335262.b64 /                         <data/local/tmp/Q179733526/local/tmp/Q1797335262.b64 /data/local/tmp/Q179733526                         <2.sh; echo ==Q1797335262E4 /data/local/tmp/Q1797335262.sh; echo ==Q1797335262E                         <ND
+[05:47:44] ==Q1797335262
+[05:47:44] ALIVE
+[05:47:44] ===== G14 pwrkey 30s start 1773.77 2939.58
+[05:47:44] after vbus=0 gpio=0x00000001 uptime=1776.90 2944.99
+[05:47:44] before mpm=0x04ba5dad uptime=1779.69 gpio=0x00000001 screen=  mWakefulness=Dozing
+[05:47:44] after mpm=0x04c39175 uptime=1780.57
+[05:47:44] end uptime=1783.67 gpio=0x00000001 cpu1=1 screen=  mWakefulness=Asleep
+[05:47:44] irq= 54:          2          0       GIC  pm_drv
+[05:47:44] ===== Q20SMP
+[05:47:44] mode hotplug
+[05:47:44] cpu1 possible 1 present 1 online 1
+[05:47:44] attempts 7 lost 0 refused 0
+[05:47:44] entry 0x9074e8a0
+[05:47:44] park 0xbff7b000 magic 0x4b303251 version 0x484c0008 release 0x9074e8a0 state 0x4b500002 looks 4019565 taken 0x9074e8a0 sctlr 0x10c57878 mpidr 0x80000001 mode 0
+[05:47:44] trace magic 0x53303251 stage 0x21 cpsr 0xa000019f sctlr 0x10c57878 mpidr 0x80000001 r7 0xbff7b000 r0 0x9074e8a0 actlr 0x00000000 ttbcr 0x0 gicc_ctlr 0x1 gicc_pmr 0xf0 pen_looks 543 attempt 1 drained 1 first 0x1
+[05:47:44] stub looks before the release 4019017 -> 4019509
+[05:47:44] delay loop of one jiffy: cpu0 10010 us cpu1 9980 us
+[05:47:44] ===== DMESG
+[05:47:44] STATE
+[05:47:44]   mWakefulness=Asleep
+[05:47:44] Failed to write while dumping service power: Broken pipe
+[05:47:44] WAKE
+[05:47:44] q20_test
+[05:47:44] GPIO
+[05:47:44] 0x00000001
+[05:47:44] TIME
+[05:47:44] 1785.20 2953.63
+[05:47:44] ==Q1797335262END
+[05:47:45] q20:/ # echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[05:47:45] ==ST 1785.76
+[05:47:45] state=petting period_s=240 pets=8 ok=8 failed=0 skipped=0 counter=0x3cfecb50 since_ok_s=105 next_s=134 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[05:47:45] [ 1200.732702] q20: tz: pet 6 counter=0x3cfecb4e r0=0 status=0 hdr=c/c/1 smc=1 ok
+[05:47:45] [ 1440.733404] q20: tz: pet 7 counter=0x3cfecb4f r0=0 status=0 hdr=c/c/1 smc=1 ok
+[05:47:45] [ 1680.734075] q20: tz: pet 8 counter=0x3cfecb50 r0=0 status=0 hdr=c/c/1 smc=1 ok
+[05:48:12] >>> rm -f /data/local/tmp/Q1797335292.b64
+[05:48:12] q20:/ # rm -f /data/local/tmp/Q1797335292.b64
+[05:48:14] >>> echo ==Q1797335292; base64 -d /data/local/tmp/Q1797335292.b64 > /data/local/tmp/Q1797335292.sh; sh /data/local/tmp/Q1797335292.sh; rm -f /data/local/tmp/Q1797335292.b64 /data/local/tmp/Q1797335292.sh; echo ==Q1797335292END
+[05:48:14] q20:/ # echo ==Q1797335292; base64 -d /data/local/tmp/Q1797335292.b64 > /data/2; base64 -d /data/local/tmp/Q1797335292.b64 > /data/                         <local/tmp/Q1797335292.sh;tmp/Q1797335292.b64 > /data/local/tmp/Q1797335292.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335292.sh; sh /data/local/tmp/Q1797                         <335292.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335292.sh; rm -f /data/lo                         <cal/tmp/Q1797335292.b64 /797335292.sh; rm -f /data/local/tmp/Q1797335292.b64 /                         <data/local/tmp/Q179733529/local/tmp/Q1797335292.b64 /data/local/tmp/Q179733529                         <2.sh; echo ==Q1797335292E4 /data/local/tmp/Q1797335292.sh; echo ==Q1797335292E                         <ND
+[05:48:14] ==Q1797335292
+[05:48:16] [ 1306.761238] q20: diag after-sc: saw0 sts 000000a4 pmic 006000a4 00000024
+[05:48:16] [ 1306.761238] msm_mpm_exit_sleep: pending.0: 0x00000000
+[05:48:16] [ 1306.761238] msm_mpm_exit_sleep: pending.1: 0x00000000
+[05:48:16] [ 1306.763161] q20: smp: CPU1 is online (attempt 5)
+[05:48:16] [ 1306.800549] PM: suspend exit 2026-12-13 23:36:47.973864139 UTC
+[05:48:16] [ 1638.679841] PM: suspend entry 2026-12-13 23:42:19.852487269 UTC
+[05:48:16] [ 1638.988798] msm_pm_set_max_sleep_time: Requested 20000000000 ns Giving 655372 sclk ticks
+[05:48:16] [ 1638.988798] q20: diag after-sc: gic pend 02020000/00408a00 en 00000000/00780000
+[05:48:16] [ 1638.988798] q20: diag after-sc: rpm req ctx 00000000 sel 00000000 00000000 00000000 ack ctx 00000000 sel 00000000 00000000 00000000
+[05:48:16] [ 1638.988798] q20: diag after-sc: mpm req 02000020 status 00000000
+[05:48:16] [ 1638.988798] q20: diag after-sc: saw0 sts 000000a4 pmic 006000a4 00000024
+[05:48:16] [ 1638.988798] msm_mpm_exit_sleep: pending.0: 0x00000000
+[05:48:16] [ 1638.988798] msm_mpm_exit_sleep: pending.1: 0x00000000
+[05:48:16] [ 1638.990660] q20: smp: CPU1 is online (attempt 6)
+[05:48:16] [ 1639.021516] PM: suspend exit 2026-12-13 23:42:20.194162838 UTC
+[05:48:16] [ 1776.912925] G14-SCREENOFF
+[05:48:16] [ 1780.229787] G14-ENTER
+[05:48:16] [ 1780.230092] PM: suspend entry 2026-12-13 23:44:41.402096601 UTC
+[05:48:16] [ 1780.418922] msm_pm_set_max_sleep_time: Requested 30000000000 ns Giving 983058 sclk ticks
+[05:48:16] [ 1780.418922] q20: diag after-sc: gic pend 02020000/00008a00 en 00000000/00780000
+[05:48:16] [ 1780.418922] q20: diag after-sc: rpm req ctx 00000000 sel 00000000 00000000 00000000 ack ctx 00000000 sel 00000000 00000000 00000000
+[05:48:16] [ 1780.418922] q20: diag after-sc: mpm req 02000020 status 00000000
+[05:48:16] [ 1780.418922] q20: diag after-sc: saw0 sts 000000a4 pmic 006000a4 00000024
+[05:48:16] [ 1780.418922] msm_mpm_exit_sleep: pending.0: 0x00000000
+[05:48:16] [ 1780.418922] msm_mpm_exit_sleep: pending.1: 0x00000000
+[05:48:16] [ 1780.420784] q20: smp: CPU1 is online (attempt 7)
+[05:48:16] [ 1780.455607] PM: suspend exit 2026-12-13 23:44:41.627549695 UTC
+[05:48:16] [ 1780.586876] G14-RESUME
+[05:48:16] [ 1793.414893] q20: kbd: power (PWRKEY press): status block 6 = 0x2a, bit 3: key 116 down
+[05:48:16] [ 1793.945429] q20: kbd: power (PWRKEY press): status block 6 = 0x06, bit 3: key 116 up
+[05:48:16] STATE
+[05:48:16]   mWakefulness=Awake
+[05:48:16] Failed to write while dumping service power: Broken pipe
+[05:48:16] 1817.10 3003.13
+[05:48:16] ALIVE
+[05:48:16] ==Q1797335292END
+[05:49:14] >>> rm -f /data/local/tmp/Q1797335354.b64
+[05:49:14] q20:/ # rm -f /data/local/tmp/Q1797335354.b64
+[05:49:16] >>> echo ==Q1797335354; base64 -d /data/local/tmp/Q1797335354.b64 > /data/local/tmp/Q1797335354.sh; sh /data/local/tmp/Q1797335354.sh; rm -f /data/local/tmp/Q1797335354.b64 /data/local/tmp/Q1797335354.sh; echo ==Q1797335354END
+[05:49:16] q20:/ # echo ==Q1797335354; base64 -d /data/local/tmp/Q1797335354.b64 > /data/4; base64 -d /data/local/tmp/Q1797335354.b64 > /data/                         <local/tmp/Q1797335354.sh;tmp/Q1797335354.b64 > /data/local/tmp/Q1797335354.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335354.sh; sh /data/local/tmp/Q1797                         <335354.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335354.sh; rm -f /data/lo                         <cal/tmp/Q1797335354.b64 /797335354.sh; rm -f /data/local/tmp/Q1797335354.b64 /                         <data/local/tmp/Q179733535/local/tmp/Q1797335354.b64 /data/local/tmp/Q179733535                         <4.sh; echo ==Q1797335354E4 /data/local/tmp/Q1797335354.sh; echo ==Q1797335354E                         <ND
+[05:49:16] ==Q1797335354
+[05:49:16] TFT
+[05:49:16] 0x46 (enable=0 mode=1 force=0 delay=1 pet=2)
+[05:49:16] kicks 0 errors 0 last_kick_ms_ago -1 pm8922 1 period_s 20
+[05:49:16] IRQ54
+[05:49:16]  54:          2          0       GIC  pm_drv
+[05:49:16] MPM
+[05:49:16] 0x04f3c92c
+[05:49:16] 1876.96 3116.82
+[05:49:16] KBDTRACE
+[05:49:16] 163 1793.945 side power (PWRKEY press): block 6 = 06: key 116 up
+[05:49:16] 164 1793.945 power key up (PMIC power key bit)
+[05:49:16] 167 1802.434 kbl 0: 0
+[05:49:16] WAKE
+[05:49:16] q20_test
+[05:49:16]   mWakefulness=Awake
+[05:49:16] Failed to write while dumping service power: Broken pipe
+[05:49:16] ==Q1797335354END
+[05:50:21] >>> rm -f /data/local/tmp/Q1797335421.b64
+[05:50:21] q20:/ # rm -f /data/local/tmp/Q1797335421.b64
+[05:50:23] >>> echo ==Q1797335421; base64 -d /data/local/tmp/Q1797335421.b64 > /data/local/tmp/Q1797335421.sh; sh /data/local/tmp/Q1797335421.sh; rm -f /data/local/tmp/Q1797335421.b64 /data/local/tmp/Q1797335421.sh; echo ==Q1797335421END
+[05:50:23] q20:/ # echo ==Q1797335421; base64 -d /data/local/tmp/Q1797335421.b64 > /data/1; base64 -d /data/local/tmp/Q1797335421.b64 > /data/                         <local/tmp/Q1797335421.sh;tmp/Q1797335421.b64 > /data/local/tmp/Q1797335421.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335421.sh; sh /data/local/tmp/Q1797                         <335421.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335421.sh; rm -f /data/lo                         <cal/tmp/Q1797335421.b64 /797335421.sh; rm -f /data/local/tmp/Q1797335421.b64 /                         <data/local/tmp/Q179733542/local/tmp/Q1797335421.b64 /data/local/tmp/Q179733542                         <1.sh; echo ==Q1797335421E4 /data/local/tmp/Q1797335421.sh; echo ==Q1797335421E                         <ND
+[05:50:23] ==Q1797335421
+[05:50:23] Failed to write while dumping service power: Broken pipe
+[05:50:23] READY
+[05:50:23]   mWakefulness=Awake
+[05:50:23] Failed to write while dumping service power: Broken pipe
+[05:50:23] 0x00000001
+[05:50:23] 1
+[05:50:23] ==Q1797335421END
+[05:51:01] >>> rm -f /data/local/tmp/Q1797335461.b64
+[05:51:01] q20:/ # rm -f /data/local/tmp/Q1797335461.b64
+[05:51:03] >>> echo ==Q1797335461; base64 -d /data/local/tmp/Q1797335461.b64 > /data/local/tmp/Q1797335461.sh; sh /data/local/tmp/Q1797335461.sh; rm -f /data/local/tmp/Q1797335461.b64 /data/local/tmp/Q1797335461.sh; echo ==Q1797335461END
+[05:51:03] q20:/ # echo ==Q1797335461; base64 -d /data/local/tmp/Q1797335461.b64 > /data/1; base64 -d /data/local/tmp/Q1797335461.b64 > /data/                         <local/tmp/Q1797335461.sh;tmp/Q1797335461.b64 > /data/local/tmp/Q1797335461.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335461.sh; sh /data/local/tmp/Q1797                         <335461.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335461.sh; rm -f /data/lo                         <cal/tmp/Q1797335461.b64 /797335461.sh; rm -f /data/local/tmp/Q1797335461.b64 /                         <data/local/tmp/Q179733546/local/tmp/Q1797335461.b64 /data/local/tmp/Q179733546                         <1.sh; echo ==Q1797335461E4 /data/local/tmp/Q1797335461.sh; echo ==Q1797335461E                         <ND
+[05:51:03] ==Q1797335461
+[05:51:03] READY
+[05:51:03]   mWakefulness=Awake
+[05:51:03] Failed to write while dumping service power: Broken pipe
+[05:51:03] 0x00000001
+[05:51:03] 
+[05:51:03] 1
+[05:51:03] ==Q1797335461END
+[05:52:24] >>> rm -f /data/local/tmp/Q1797335544.b64
+[05:52:24] q20:/ # rm -f /data/local/tmp/Q1797335544.b64
+[05:52:28] >>> echo ==Q1797335544; base64 -d /data/local/tmp/Q1797335544.b64 > /data/local/tmp/Q1797335544.sh; sh /data/local/tmp/Q1797335544.sh; rm -f /data/local/tmp/Q1797335544.b64 /data/local/tmp/Q1797335544.sh; echo ==Q1797335544END
+[05:52:28] q20:/ # echo ==Q1797335544; base64 -d /data/local/tmp/Q1797335544.b64 > /data/4; base64 -d /data/local/tmp/Q1797335544.b64 > /data/                         <local/tmp/Q1797335544.sh;tmp/Q1797335544.b64 > /data/local/tmp/Q1797335544.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335544.sh; sh /data/local/tmp/Q1797                         <335544.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335544.sh; rm -f /data/lo                         <cal/tmp/Q1797335544.b64 /797335544.sh; rm -f /data/local/tmp/Q1797335544.b64 /                         <data/local/tmp/Q179733554/local/tmp/Q1797335544.b64 /data/local/tmp/Q179733554                         <4.sh; echo ==Q1797335544E4 /data/local/tmp/Q1797335544.sh; echo ==Q1797335544E                         <ND
+[05:52:28] ==Q1797335544
+[05:52:28] G16-DETACHED
+[05:52:28] ==Q1797335544END
+[05:52:28] port error: [Errno 6] Device not configured
+[05:52:29] PORT GONE 526 s after first open
+[05:52:58] PORT OPEN /dev/cu.usbmodemQ20LINEAGE1 (+554 s after watch start)
+[05:52:58] >>> rm -f /data/local/tmp/Q1797335567.b64
+[05:52:58] q20:/ # q20:/ # q20:/ #                                                                        rm -f /data/local/tmp/Q1797335567.b64
+[05:52:58] >>> rm -f /data/local/tmp/Q1797335577.b64
+[05:52:58] q20:/ # rm -f /data/local/tmp/Q1797335577.b64
+[05:53:00] >>> echo ==Q1797335577; base64 -d /data/local/tmp/Q1797335577.b64 > /data/local/tmp/Q1797335577.sh; sh /data/local/tmp/Q1797335577.sh; rm -f /data/local/tmp/Q1797335577.b64 /data/local/tmp/Q1797335577.sh; echo ==Q1797335577END
+[05:53:00] q20:/ # echo ==Q1797335577; base64 -d /data/local/tmp/Q1797335577.b64 > /data/7; base64 -d /data/local/tmp/Q1797335577.b64 > /data/                         <local/tmp/Q1797335577.sh;tmp/Q1797335577.b64 > /data/local/tmp/Q1797335577.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335577.sh; sh /data/local/tmp/Q1797                         <335577.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335577.sh; rm -f /data/lo                         <cal/tmp/Q1797335577.b64 /797335577.sh; rm -f /data/local/tmp/Q1797335577.b64 /                         <data/local/tmp/Q179733557/local/tmp/Q1797335577.b64 /data/local/tmp/Q179733557                         <7.sh; echo ==Q1797335577E4 /data/local/tmp/Q1797335577.sh; echo ==Q1797335577E                         <ND
+[05:53:00] ==Q1797335577
+[05:53:00] ===== G16 cued pwrkey start 2069.31 3480.65
+[05:53:00] before mpm=0x055561bb uptime=2072.23 gpio=0x00000001 screen=  mWakefulness=Dozing
+[05:53:00] after mpm=0x056199d1 uptime=2073.39
+[05:53:00] end uptime=2075.54 gpio=0x00000001 cpu1=1 screen=  mWakefulness=Asleep
+[05:53:00] irq= 54:          2          0       GIC  pm_drv
+[05:53:00] ===== Q20SMP
+[05:53:00] mode hotplug
+[05:53:00] cpu1 possible 1 present 1 online 1
+[05:53:00] attempts 8 lost 0 refused 0
+[05:53:00] entry 0x9074e8a0
+[05:53:00] park 0xbff7b000 magic 0x4b303251 version 0x484c0008 release 0x9074e8a0 state 0x4b500002 looks 4019565 taken 0x9074e8a0 sctlr 0x10c57878 mpidr 0x80000001 mode 0
+[05:53:00] trace magic 0x53303251 stage 0x21 cpsr 0xa000019f sctlr 0x10c57878 mpidr 0x80000001 r7 0xbff7b000 r0 0x9074e8a0 actlr 0x00000000 ttbcr 0x0 gicc_ctlr 0x1 gicc_pmr 0xf0 pen_looks 543 attempt 1 drained 1 first 0x1
+[05:53:00] stub looks before the release 4019017 -> 4019509
+[05:53:00] delay loop of one jiffy: cpu0 10010 us cpu1 10010 us
+[05:53:00] ===== DMESG
+[05:53:00] [ 1638.679841] PM: suspend entry 2026-12-13 23:42:19.852487269 UTC
+[05:53:00] [ 1638.988798] msm_pm_set_max_sleep_time: Requested 20000000000 ns Giving 655372 sclk ticks
+[05:53:00] [ 1638.988798] q20: diag after-sc: gic pend 02020000/00408a00 en 00000000/00780000
+[05:53:00] [ 1638.988798] msm_mpm_exit_sleep: pending.0: 0x00000000
+[05:53:00] [ 1638.988798] msm_mpm_exit_sleep: pending.1: 0x00000000
+[05:53:00] [ 1638.990660] q20: smp: CPU1 is online (attempt 6)
+[05:53:00] [ 1639.021516] PM: suspend exit 2026-12-13 23:42:20.194162838 UTC
+[05:53:00] [ 1780.230092] PM: suspend entry 2026-12-13 23:44:41.402096601 UTC
+[05:53:00] [ 1780.418922] msm_pm_set_max_sleep_time: Requested 30000000000 ns Giving 983058 sclk ticks
+[05:53:00] [ 1780.418922] q20: diag after-sc: gic pend 02020000/00008a00 en 00000000/00780000
+[05:53:00] [ 1780.418922] msm_mpm_exit_sleep: pending.0: 0x00000000
+[05:53:00] [ 1780.418922] msm_mpm_exit_sleep: pending.1: 0x00000000
+[05:53:00] [ 1780.420784] q20: smp: CPU1 is online (attempt 7)
+[05:53:00] [ 1780.455607] PM: suspend exit 2026-12-13 23:44:41.627549695 UTC
+[05:53:00] [ 1793.414893] q20: kbd: power (PWRKEY press): status block 6 = 0x2a, bit 3: key 116 down
+[05:53:00] [ 1793.945429] q20: kbd: power (PWRKEY press): status block 6 = 0x06, bit 3: key 116 up
+[05:53:00] [ 2070.364229] G16-SCREENOFF
+[05:53:00] [ 2072.787211] G16-ENTER
+[05:53:00] [ 2072.787608] PM: suspend entry 2026-12-13 23:49:33.958908720 UTC
+[05:53:00] [ 2073.218800] msm_pm_set_max_sleep_time: Requested 30000000000 ns Giving 983058 sclk ticks
+[05:53:00] [ 2073.218800] q20: diag after-sc: gic pend 02020000/00008a40 en 00000000/00780000
+[05:53:00] [ 2073.218800] msm_mpm_exit_sleep: pending.0: 0x00000000
+[05:53:00] [ 2073.218800] msm_mpm_exit_sleep: pending.1: 0x00000000
+[05:53:00] [ 2073.220631] q20: smp: CPU1 is online (attempt 8)
+[05:53:00] [ 2073.246909] PM: suspend exit 2026-12-13 23:49:34.418179284 UTC
+[05:53:00] [ 2073.401769] G16-RESUME
+[05:53:00] ==Q1797335577END
+[05:53:01] q20:/ # echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[05:53:01] ==ST 2078.41
+[05:53:01] state=petting period_s=240 pets=9 ok=9 failed=0 skipped=0 counter=0x3cfecb51 since_ok_s=157 next_s=82 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[05:53:01] [ 1680.734075] q20: tz: pet 8 counter=0x3cfecb50 r0=0 status=0 hdr=c/c/1 smc=1 ok
+[05:53:01] [ 1920.734777] q20: tz: pet 9 counter=0x3cfecb51 r0=0 status=0 hdr=c/c/1 smc=1 ok
+[05:55:40] >>> rm -f /data/local/tmp/Q1797335740.b64
+[05:55:40] q20:/ # rm -f /data/local/tmp/Q1797335740.b64
+[05:55:42] >>> echo ==Q1797335740; base64 -d /data/local/tmp/Q1797335740.b64 > /data/local/tmp/Q1797335740.sh; sh /data/local/tmp/Q1797335740.sh; rm -f /data/local/tmp/Q1797335740.b64 /data/local/tmp/Q1797335740.sh; echo ==Q1797335740END
+[05:55:42] q20:/ # echo ==Q1797335740; base64 -d /data/local/tmp/Q1797335740.b64 > /data/0; base64 -d /data/local/tmp/Q1797335740.b64 > /data/                         <local/tmp/Q1797335740.sh;tmp/Q1797335740.b64 > /data/local/tmp/Q1797335740.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335740.sh; sh /data/local/tmp/Q1797                         <335740.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335740.sh; rm -f /data/lo                         <cal/tmp/Q1797335740.b64 /797335740.sh; rm -f /data/local/tmp/Q1797335740.b64 /                         <data/local/tmp/Q179733574/local/tmp/Q1797335740.b64 /data/local/tmp/Q179733574                         <0.sh; echo ==Q1797335740E4 /data/local/tmp/Q1797335740.sh; echo ==Q1797335740E                         <ND
+[05:55:42] ==Q1797335740
+[05:55:42] ls: /proc/q20_idle: No such file or directory
+[05:55:42]   mWakefulness=Awake
+[05:55:42] Failed to write while dumping service power: Broken pipe
+[05:55:42] 0x00000001
+[05:55:42]  54:          2          0       GIC  pm_drv
+[05:55:42] 186 2158.165 pmic block 30 bit 1 -> 0 (00, gpio 0)
+[05:55:42] 187 2158.165 pmic block 30 bit 3 -> 0 (00, gpio 0)
+[05:55:42] 188 2158.165 pmic block 30 bit 4 -> 0 (00, gpio 0)
+[05:55:43] ==Q1797335740END
+[05:55:48] >>> rm -f /data/local/tmp/Q1797335748.b64
+[05:55:48] q20:/ # rm -f /data/local/tmp/Q1797335748.b64
+[05:55:50] >>> echo ==Q1797335748; base64 -d /data/local/tmp/Q1797335748.b64 > /data/local/tmp/Q1797335748.sh; sh /data/local/tmp/Q1797335748.sh; rm -f /data/local/tmp/Q1797335748.b64 /data/local/tmp/Q1797335748.sh; echo ==Q1797335748END
+[05:55:50] q20:/ # echo ==Q1797335748; base64 -d /data/local/tmp/Q1797335748.b64 > /data/8; base64 -d /data/local/tmp/Q1797335748.b64 > /data/                         <local/tmp/Q1797335748.sh;tmp/Q1797335748.b64 > /data/local/tmp/Q1797335748.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797335748.sh; sh /data/local/tmp/Q1797                         <335748.sh; rm -f /data/losh; sh /data/local/tmp/Q1797335748.sh; rm -f /data/lo                         <cal/tmp/Q1797335748.b64 /797335748.sh; rm -f /data/local/tmp/Q1797335748.b64 /                         <data/local/tmp/Q179733574/local/tmp/Q1797335748.b64 /data/local/tmp/Q179733574                         <8.sh; echo ==Q1797335748E4 /data/local/tmp/Q1797335748.sh; echo ==Q1797335748E                         <ND
+[05:55:50] ==Q1797335748
+[05:55:50] ---
+[05:55:50] 149 751.102 pmic block 19 bit 3 -> 0 (00, gpio 0)
+[05:55:50] 150 930.072 side power (PWRKEY press): block 6 = 2a: key 116 down
+[05:55:50] 151 930.072 power key down (PMIC power key bit)
+[05:55:50] 152 930.073 kbl 255: 0
+[05:55:50] 153 931.192 pmic block 4 bit 0 -> 1 (01, gpio 0)
+[05:55:50] 154 932.152 side power (PWRKEY press): block 6 = 26: key 116 up
+[05:55:50] 155 932.153 power key up (PMIC power key bit)
+[05:55:50] 156 932.472 pmic block 4 bit 0 -> 0 (00, gpio 0)
+[05:55:50] 159 940.372 kbl 0: 0
+[05:55:50] 160 1793.414 side power (PWRKEY press): block 6 = 2a: key 116 down
+[05:55:50] 161 1793.414 power key down (PMIC power key bit)
+[05:55:50] 162 1793.415 kbl 255: 0
+[05:55:50] 163 1793.945 side power (PWRKEY press): block 6 = 06: key 116 up
+[05:55:50] 164 1793.945 power key up (PMIC power key bit)
+[05:55:50] 167 1802.434 kbl 0: 0
+[05:55:50] 168 2084.165 side power (PWRKEY press): block 6 = 2a: key 116 down
+[05:55:50] 169 2084.165 power key down (PMIC power key bit)
+[05:55:50] 170 2084.165 kbl 255: 0
+[05:55:50] 171 2085.356 pmic block 4 bit 0 -> 1 (01, gpio 0)
+[05:55:50] 172 2086.555 side power (PWRKEY press): block 6 = 06: key 116 up
+[05:55:50] 173 2086.555 power key up (PMIC power key bit)
+[05:55:50] 174 2086.635 pmic block 4 bit 0 -> 0 (00, gpio 0)
+[05:55:50] 182 2095.145 kbl 0: 0
+[05:55:50] 183 2156.885 pmic block 30 bit 1 -> 1 (1a, gpio 0)
+[05:55:50] 184 2156.885 pmic block 30 bit 3 -> 1 (1a, gpio 0)
+[05:55:50] 185 2156.885 pmic block 30 bit 4 -> 1 (1a, gpio 0)
+[05:55:50] 186 2158.165 pmic block 30 bit 1 -> 0 (00, gpio 0)
+[05:55:50] 187 2158.165 pmic block 30 bit 3 -> 0 (00, gpio 0)
+[05:55:50] 188 2158.165 pmic block 30 bit 4 -> 0 (00, gpio 0)
+[05:55:50] ==Q1797335748END
+[05:57:43] port error: [Errno 6] Device not configured
+[05:57:43] PORT GONE 840 s after first open
+[05:58:29] port did not come back, stop
+[05:58:29] watch end; first open 0 s after start; 0 reopen(s) after a stall

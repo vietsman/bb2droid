@@ -1,0 +1,116 @@
+From 2c36834b94b8c033ed7c3359ad25da13922872ca Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 10:47:17 +0000
+Subject: [PATCH] ARM: msm: Q20: clear PMIC IRQ latches and arm the power-key
+ interrupt
+
+q20_wake=mpm enables MPM pin 5 (GPIO 104, the PM8922 interrupt line)
+as a wake source, but nothing on this board enables the PMIC's own
+power-key interrupt or clears latched PMIC interrupts: the pm8xxx-irq
+and pmic8xxx-pwrkey drivers do not probe on the Q20.  A latched
+USB/charger event holds GPIO 104 low permanently, so a power-key press
+makes no edge for the MPM to see, and the power key cannot wake the AP
+from deep suspend.
+
+When the keyboard driver first reads the PMIC status blocks, mask and
+clear every PMIC interrupt bit, leaving only the PWRKEY press (block 6
+bit 3) armed as a rising-edge interrupt; on every later read of block 6
+clear its latch as well.  The block config register selects one bit in
+its BITS field, so clearing one bit leaves the rest of the block alone.
+While Linux runs the 40 ms poll clears the key latch again; while
+suspended there are no reads, so the key press holds the line low until
+the MPM wakes the AP.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-input.c | 52 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 52 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-input.c b/arch/arm/mach-msm/board-q20-input.c
+index 4e880d9..deb56a5 100644
+--- a/arch/arm/mach-msm/board-q20-input.c
++++ b/arch/arm/mach-msm/board-q20-input.c
+@@ -363,7 +363,16 @@ static int q20_in_attn_irq(const char *who, int gpio, int slot)
+ #define Q20_KEYP_TEST		0x14A
+ #define Q20_KEYP_RECENT		0x14B
+ #define Q20_PM_IRQ_BLK_SEL	0x1C0
++#define Q20_PM_IRQ_CFG		0x1C2
+ #define Q20_PM_IRQ_RT_STATUS	0x1C3
++#define Q20_PM_IRQ_CFG_WRITE	0x80
++#define Q20_PM_IRQ_CFG_CLR	0x08
++#define Q20_PM_IRQ_CFG_MASK_ALL	0x06
++/* PWRKEY press: block 6 bit 3; rising edge, mask falling, write, clear. */
++#define Q20_PM_IRQ_PWRKEY_BLOCK	6
++#define Q20_PM_IRQ_PWRKEY_BIT	3
++#define Q20_PM_IRQ_PWRKEY_CFG	((Q20_PM_IRQ_PWRKEY_BIT << 4) | 0x02 | \
++				 Q20_PM_IRQ_CFG_CLR | Q20_PM_IRQ_CFG_WRITE)
+ 
+ #define Q20_KBD_ROWS		6	/* rows with keys */
+ #define Q20_KBD_HW_ROWS_MAX	18
+@@ -945,6 +954,16 @@ static int q20_kbd_rt_status(u8 block, u8 *val)
+ 	rc = q20_kbd_wr(Q20_PM_IRQ_BLK_SEL, block);
+ 	if (!rc)
+ 		rc = q20_kbd_rd(Q20_PM_IRQ_RT_STATUS, val, 1);
++	if (!rc && block == Q20_PM_IRQ_PWRKEY_BLOCK)
++		/*
++		 * No PMIC IRQ driver probes on this board, so nothing else
++		 * enables the PMIC's power-key interrupt or clears its
++		 * latch.  Without that bit the PMIC interrupt line (GPIO
++		 * 104, MPM pin 5) never goes low and cannot wake the AP
++		 * from deep suspend.  Arm the press edge and clear the
++		 * latch on every read of block 6 while Linux is awake.
++		 */
++		rc = q20_kbd_wr(Q20_PM_IRQ_CFG, Q20_PM_IRQ_PWRKEY_CFG);
+ 	spin_unlock_irqrestore(&q20_pmic_irq_blk_lock, flags);
+ 	return rc;
+ }
+@@ -1034,6 +1053,38 @@ static void q20_kbd_poll_sides(void)
+ 	q20_kbd_blk_next = (q20_kbd_blk_next + 1) % Q20_PM_IRQ_BLOCKS;
+ }
+ 
++/*
++ * No PMIC IRQ driver probes on this board.  Clear every latched PMIC
++ * interrupt bit and leave only the power-key press (block 6 bit 3) armed
++ * as a rising-edge interrupt.  Otherwise an unrelated latched event
++ * (USB/charger) holds the PMIC interrupt line (GPIO 104, MPM pin 5) low
++ * all the time and a key press makes no edge for the MPM to see.
++ */
++static void q20_kbd_pmic_irq_init(void)
++{
++	unsigned long flags;
++	int block, bit;
++
++	spin_lock_irqsave(&q20_pmic_irq_blk_lock, flags);
++	for (block = 0; block < Q20_PM_IRQ_BLOCKS; block++) {
++		if (q20_kbd_wr(Q20_PM_IRQ_BLK_SEL, block))
++			break;
++		for (bit = 0; bit < 8; bit++) {
++			u8 cfg = (bit << 4) | Q20_PM_IRQ_CFG_MASK_ALL |
++				 Q20_PM_IRQ_CFG_CLR | Q20_PM_IRQ_CFG_WRITE;
++
++			if (block == Q20_PM_IRQ_PWRKEY_BLOCK &&
++			    bit == Q20_PM_IRQ_PWRKEY_BIT)
++				cfg = Q20_PM_IRQ_PWRKEY_CFG;
++			if (q20_kbd_wr(Q20_PM_IRQ_CFG, cfg))
++				break;
++		}
++	}
++	spin_unlock_irqrestore(&q20_pmic_irq_blk_lock, flags);
++	pr_info("q20: kbd: PMIC interrupts cleared; power-key press armed on block %d bit %d\n",
++		Q20_PM_IRQ_PWRKEY_BLOCK, Q20_PM_IRQ_PWRKEY_BIT);
++}
++
+ /* First use of q20_kbd=full: what the status bits say with no key held. */
+ static void q20_kbd_sides_as_found(void)
+ {
+@@ -1041,6 +1092,7 @@ static void q20_kbd_sides_as_found(void)
+ 	u8 all[Q20_PM_IRQ_BLOCKS];
+ 	int i;
+ 
++	q20_kbd_pmic_irq_init();
+ 	memset(all, 0, sizeof(all));
+ 	for (i = 0; i < Q20_PM_IRQ_BLOCKS; i++) {
+ 		q20_kbd_blk_log[i] = 8;
+-- 
+2.7.4
+

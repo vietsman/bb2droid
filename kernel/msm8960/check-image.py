@@ -2603,6 +2603,9 @@ DRIVER_CALL_OK = {
                                        'BB_PLL_ENA_SC0), GPU 0x04300000 (0x2000), GPU SMMU 0x07C00000 (0x100000). The only writes are those in the per-step list in the header of board-q20-gpu.c, '
                                        'and /proc/q20_gpu keeps the value before and after each write. GPU and SMMU accesses are made with external aborts caught. '
                                        'The MAXI_EN5 and PLL2 registers are only read'),
+    ('__arm_ioremap', 'q20_rpm_master_log'): ('(patch 0198): only with q20_diag=on. The suspend path maps one page of the RPM master stats '
+                                                     '0x0010BB00, reads num_shutdowns and active_cores of the five masters (APSS first) and unmaps at once. '
+                                                     'Read only; it shows whether CPU1 left the APSS active-core mask before CPU0 collapsed'),
     ('__arm_ioremap', 'q20_cpu_peek'): ('(patch 0048): only with q20_clkmeas=on and after cpu was written to /proc/q20_clk. Maps one page, reads one word and '
                                         'unmaps at once. It reads only the AUX source selection of the ACC 0x02088014, 0x02098014, 0x02011028, '
                                         'ID, STS0, STS1 and VCTL of SAW2 0x02089000 and 0x02099000, and the PTE fuse word 0x007000C0 (QFPROM). No write. Linux reads the SAW2, ACC and fuse '

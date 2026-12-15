@@ -1,0 +1,87 @@
+From 4139182b30e5153a80ec284a2ea385154587cf28 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 09:16:26 +0000
+Subject: [PATCH] ARM: msm: Q20: release CPU1 through TrustZone after hotplug
+ collapse
+
+CPU1 is started at boot through the loader's park stub, but when suspend's
+disable_nonboot_cpus() takes it offline it power-collapses through
+TrustZone with msm_secondary_startup as its wake vector.  On resume
+boot_secondary() still tried the park-stub protocol, saw the park page in
+the RELEASED state, failed with -ENODEV, and left CPU1 offline.
+
+Detect that CPU1 was booted before (park page RELEASED and the trace stage
+reached online) and take the stock warm-boot path instead: write
+pen_release for CPU1, raise its SGI, and wait for platform_secondary_init
+to clear pen_release.  The loader park page is not touched again.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/platsmp-q20.c | 44 +++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 44 insertions(+)
+
+diff --git a/arch/arm/mach-msm/platsmp-q20.c b/arch/arm/mach-msm/platsmp-q20.c
+index 7020a7c..d489220 100644
+--- a/arch/arm/mach-msm/platsmp-q20.c
++++ b/arch/arm/mach-msm/platsmp-q20.c
+@@ -364,6 +364,47 @@ static noinline int __cpuinit q20_smp_release(void)
+ 	return -EIO;
+ }
+ 
++/*
++ * CPU1 was booted through the loader's park stub earlier and has since
++ * power-collapsed through TrustZone (hotplug).  Its warm-boot vector is
++ * msm_secondary_startup, not the park stub: when TrustZone wakes it, it
++ * waits in the holding pen for pen_release.  Release it the way the stock
++ * MSM SMP code does, with a soft interrupt to wake the core, and never
++ * touch the park page again.
++ */
++static noinline int __cpuinit q20_smp_warm_release(unsigned int cpu)
++{
++	unsigned long timeout;
++	int ret = 0;
++
++	pr_info("q20: smp: CPU1 was booted before; releasing its TrustZone warm-boot holding pen\n");
++	spin_lock(&boot_lock);
++	write_pen_release(cpu_logical_map(cpu));
++	gic_raise_softirq(cpumask_of(cpu), 1);
++	timeout = jiffies + (1 * HZ);
++	while (time_before(jiffies, timeout)) {
++		smp_rmb();
++		if (pen_release == -1)
++			break;
++		dsb_sev();
++		udelay(10);
++	}
++	spin_unlock(&boot_lock);
++
++	if (pen_release != -1) {
++		q20_smp_lost = true;
++		write_pen_release(-1);
++		q20_smp_log_trace("warm no answer");
++		pr_crit("q20: smp: CPU1 did not reach platform_secondary_init from its warm-boot vector within 1 s (stage 0x%02x): LOST, CPU0 goes on alone\n",
++			q20_trace_rd(Q20S_STAGE));
++		ret = -ENOSYS;
++	} else {
++		pr_info("q20: smp: CPU1 answered its warm release (stage 0x%02x)\n",
++			q20_trace_rd(Q20S_STAGE));
++	}
++	return ret;
++}
++
+ int __cpuinit boot_secondary(unsigned int cpu, struct task_struct *idle)
+ {
+ 	unsigned long timeout;
+@@ -384,6 +425,9 @@ int __cpuinit boot_secondary(unsigned int cpu, struct task_struct *idle)
+ 
+ 	stage = q20_trace_rd(Q20S_MAGIC) == Q20S_MAGIC_VALUE ?
+ 		q20_trace_rd(Q20S_STAGE) : Q20S_ST_NONE;
++	if (q20_park_rd(Q20K_STATE) == Q20K_RELEASED &&
++	    stage >= Q20S_ST_ONLINE)
++		return q20_smp_warm_release(cpu);
+ 	if (stage != Q20S_ST_PEN) {
+ 		ret = q20_smp_release();
+ 		if (ret)
+-- 
+2.7.4
+

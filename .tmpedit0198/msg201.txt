@@ -1,0 +1,17 @@
+ARM: msm: Q20: add the live BB10 sleep-set values as a test mode
+
+The RPM request page captured after a real BB10 suspend (unplug, 20 s,
+replug) holds the sleep set QNX actually sent: S1
+0x0092b128/0x069323e8, SMPS3 0x0088339c/0x04800401, LDO24
+0x008b71b0/0x00000401, Apps Fabric Clock 0x6978, System Fabric Clock
+0x1eb86, Daytona Fabric Clock 0xfa00, EBI1 0, and nonzero Apps/System
+Fabric Arbitration words.  The Linux request did not vote S1/S2 or
+those fabric/ARB values, and forced both rails to 950 mV.
+
+q20_bb10set=1 (runtime-writable module parameter) adds that live set:
+S1 as two words, all 12 Apps and 29 System ARB words, the four fabric
+clocks, and the live SMPS3/LDO24 values in q20_rpm_fix_rail_vote().  The
+timer and invalidation stay as before.  Default 0, so the older set is
+still available for a control attempt in the same Android boot.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>

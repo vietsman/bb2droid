@@ -1,0 +1,86 @@
+[07:49:01] watch start, waiting for /dev/cu.usbmodem*
+[07:49:01] PORT OPEN /dev/cu.usbmodemQ20LINEAGE1 (+0 s after watch start)
+[07:49:04] q20:/ # q20:/ #                                                                        echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[07:49:04] ==ST 14.18
+[07:49:05] state=petting period_s=240 pets=1 ok=1 failed=0 skipped=0 counter=0x5951144b since_ok_s=13 next_s=226 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[07:49:05] [    0.563863] q20: tft: enable = 0: 0x46 -> 0x46
+[07:49:05] [    0.563924] q20: tft: register 0x2b1 now 0x46 (enable=0 mode=1 force=0 delay=1 pet=2)
+[07:49:05] [    0.721654] q20: tz: petting on CPU0 every 240 s with sha256-generic, first pet now (23 s after the last stock pet by the block)
+[07:49:05] [    0.729558] q20: tz: pet 1 counter=0x5951144b r0=0 status=0 hdr=c/c/1 smc=1 ok
+[07:49:53] >>> rm -f /data/local/tmp/Q1797342593.b64
+[07:49:53] q20:/ # rm -f /data/local/tmp/Q1797342593.b64
+[07:49:55] >>> echo ==Q1797342593; base64 -d /data/local/tmp/Q1797342593.b64 > /data/local/tmp/Q1797342593.sh; sh /data/local/tmp/Q1797342593.sh; rm -f /data/local/tmp/Q1797342593.b64 /data/local/tmp/Q1797342593.sh; echo ==Q1797342593END
+[07:49:55] q20:/ # echo ==Q1797342593; base64 -d /data/local/tmp/Q1797342593.b64 > /data/3; base64 -d /data/local/tmp/Q1797342593.b64 > /data/                         <local/tmp/Q1797342593.sh;tmp/Q1797342593.b64 > /data/local/tmp/Q1797342593.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797342593.sh; sh /data/local/tmp/Q1797                         <342593.sh; rm -f /data/losh; sh /data/local/tmp/Q1797342593.sh; rm -f /data/lo                         <cal/tmp/Q1797342593.b64 /797342593.sh; rm -f /data/local/tmp/Q1797342593.b64 /                         <data/local/tmp/Q179734259/local/tmp/Q1797342593.b64 /data/local/tmp/Q179734259                         <3.sh; echo ==Q1797342593E4 /data/local/tmp/Q1797342593.sh; echo ==Q1797342593E                         <ND
+[07:49:55] ==Q1797342593
+[07:49:55] UNAME=Linux localhost 3.4.113-q20+ #1 SMP PREEMPT Thu Dec 31 14:32:30 UTC 2020 armv7l
+[07:49:55] PARAMS_MPM
+[07:49:55] debug_mask  q20_detect0  q20_pol0  q20_skip
+[07:49:55] q20_clear   q20_mask     q20_send
+[07:49:55] PARAMS_PM
+[07:49:56] debug_mask l2first mpmfirst sleep_time_override spmfirst 
+[07:49:56] WAKE=
+[07:49:56] MODE=full
+[07:49:56] [    0.559987] q20: suspend: deep init: RPM, SPMs, MPM and TrustZone
+[07:49:56] [    0.562307] q20: suspend: MPM pin 5 armed for idle and suspend (GPIO 104, PMIC IRQ)
+[07:49:56] [    0.734472] q20: kbd: PMIC block 6 IRQ permission 0xff -> 0xff (power-key bit 3)
+[07:49:56] [    0.734472] q20: kbd: PMIC interrupts cleared; power-key press armed on block 6 bit 3
+[07:49:56] [    0.734839] q20: kbd: PMIC interrupt real-time status as found, blocks 0-31: 00 a4 00 05 00 23 06 01 00 00 00 00 00 00 00 a0 00 04 00 00 00 00 00 00 ff 80 25 01 50 00 00 00
+[07:49:56] [    1.119853] q20: kbd: PMIC interrupt status block 6 bit 5 -> 1 (block 0x26, not a GPIO block 0)
+[07:49:56] [    1.360018] q20: kbd: PMIC interrupt status block 15 bit 5 -> 0 (block 0x80, not a GPIO block 0)
+[07:49:56] [    1.624050] q20: kbd: PMIC interrupt status block 6 bit 5 -> 0 (block 0x06, not a GPIO block 0)
+[07:49:56] [    2.100198] q20: kbd: PMIC interrupt status block 6 bit 5 -> 1 (block 0x26, not a GPIO block 0)
+[07:49:56] [    2.620265] q20: kbd: PMIC interrupt status block 6 bit 5 -> 0 (block 0x06, not a GPIO block 0)
+[07:49:56] [    3.090370] q20: kbd: PMIC interrupt status block 6 bit 5 -> 1 (block 0x26, not a GPIO block 0)
+[07:49:56] [    3.544758] q20: kbd: PMIC interrupt status block 3 bit 0 -> 0 (block 0x04, not a GPIO block 0)
+[07:49:56] [    3.590508] q20: kbd: PMIC interrupt status block 6 bit 5 -> 0 (block 0x06, not a GPIO block 0)
+[07:49:56] [    3.644712] q20: kbd: PMIC interrupt status block 5 bit 4 -> 1 (block 0x33, not a GPIO block 0)
+[07:49:56] [    4.090279] q20: kbd: PMIC interrupt status block 6 bit 5 -> 1 (block 0x26, not a GPIO block 0)
+[07:49:56] [    4.610254] q20: kbd: PMIC interrupt status block 6 bit 5 -> 0 (block 0x06, not a GPIO block 0)
+[07:49:56] [    9.970486] q20: kbd: PMIC interrupt status block 3 bit 0 -> 1 (block 0x05, not a GPIO block 0)
+[07:49:56] [   10.050450] q20: kbd: PMIC interrupt status block 5 bit 4 -> 0 (block 0x23, not a GPIO block 0)
+[07:49:56] [   11.511063] q20: kbd: PMIC interrupt status block 3 bit 0 -> 0 (block 0x04, not a GPIO block 0)
+[07:49:56] [   11.590996] q20: kbd: PMIC interrupt status block 5 bit 4 -> 1 (block 0x33, not a GPIO block 0)
+[07:49:56] [   14.588951] q20: kbd: PMIC interrupt status block 15 bit 5 -> 1 (block 0xa0, not a GPIO block 0)
+[07:49:56] [   15.532092] q20: kbd: PMIC interrupt status block 5 bit 4 -> 0 (block 0x23, not a GPIO block 0)
+[07:49:56] [   17.351533] q20: kbd: PMIC interrupt status block 15 bit 5 -> 0 (block 0x80, not a GPIO block 0)
+[07:49:56] [   18.651243] q20: kbd: PMIC interrupt status block 15 bit 5 -> 1 (block 0xa0, not a GPIO block 0)
+[07:49:56] [   19.470959] q20: kbd: PMIC interrupt status block 3 bit 0 -> 1 (block 0x05, not a GPIO block 0)
+[07:49:56] [   21.582420] q20: kbd: PMIC interrupt status block 3 bit 0 -> 0 (block 0x04, not a GPIO block 0)
+[07:49:56] [   23.557912] q20: kbd: PMIC interrupt status block 15 bit 5 -> 0 (block 0x80, not a GPIO block 0)
+[07:49:56] [   24.433206] q20: kbd: PMIC interrupt status block 3 bit 0 -> 1 (block 0x05, not a GPIO block 0)
+[07:49:56] [   25.981107] q20: kbd: PMIC interrupt status block 3 bit 0 -> 0 (block 0x04, not a GPIO block 0)
+[07:49:56] [   26.061040] q20: kbd: PMIC interrupt status block 5 bit 4 -> 1 (block 0x33, not a GPIO block 0)
+[07:49:56] ==Q1797342593END
+[07:50:30] >>> rm -f /data/local/tmp/Q1797342630.b64
+[07:50:30] q20:/ # rm -f /data/local/tmp/Q1797342630.b64
+[07:50:34] >>> echo ==Q1797342630; base64 -d /data/local/tmp/Q1797342630.b64 > /data/local/tmp/Q1797342630.sh; sh /data/local/tmp/Q1797342630.sh; rm -f /data/local/tmp/Q1797342630.b64 /data/local/tmp/Q1797342630.sh; echo ==Q1797342630END
+[07:50:34] q20:/ # echo ==Q1797342630; base64 -d /data/local/tmp/Q1797342630.b64 > /data/0; base64 -d /data/local/tmp/Q1797342630.b64 > /data/                         <local/tmp/Q1797342630.sh;tmp/Q1797342630.b64 > /data/local/tmp/Q1797342630.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797342630.sh; sh /data/local/tmp/Q1797                         <342630.sh; rm -f /data/losh; sh /data/local/tmp/Q1797342630.sh; rm -f /data/lo                         <cal/tmp/Q1797342630.b64 /797342630.sh; rm -f /data/local/tmp/Q1797342630.b64 /                         <data/local/tmp/Q179734263/local/tmp/Q1797342630.b64 /data/local/tmp/Q179734263                         <0.sh; echo ==Q1797342630E4 /data/local/tmp/Q1797342630.sh; echo ==Q1797342630E                         <ND
+[07:50:34] ==Q1797342630
+[07:50:34] G22BASE-DETACHED
+[07:50:34] ==Q1797342630END
+[07:50:35] port error: [Errno 6] Device not configured
+[07:50:35] PORT GONE 94 s after first open
+[07:50:43] PORT OPEN /dev/cu.usbmodemQ20LINEAGE1 (+102 s after watch start)
+[07:50:43] >>> rm -f /data/local/tmp/Q1797342643.b64
+[07:50:43] q20:/ # q20:/ # q20:/ #                                                                        rm -f /data/local/tmp/Q1797342643.b64
+[07:50:45] >>> echo ==Q1797342643; base64 -d /data/local/tmp/Q1797342643.b64 > /data/local/tmp/Q1797342643.sh; sh /data/local/tmp/Q1797342643.sh; rm -f /data/local/tmp/Q1797342643.b64 /data/local/tmp/Q1797342643.sh; echo ==Q1797342643END
+[07:50:45] q20:/ # echo ==Q1797342643; base64 -d /data/local/tmp/Q1797342643.b64 > /data/3; base64 -d /data/local/tmp/Q1797342643.b64 > /data/                         <local/tmp/Q1797342643.sh;tmp/Q1797342643.b64 > /data/local/tmp/Q1797342643.sh;                         < sh /data/local/tmp/Q1797ta/local/tmp/Q1797342643.sh; sh /data/local/tmp/Q1797                         <342643.sh; rm -f /data/losh; sh /data/local/tmp/Q1797342643.sh; rm -f /data/lo                         <cal/tmp/Q1797342643.b64 /797342643.sh; rm -f /data/local/tmp/Q1797342643.b64 /                         <data/local/tmp/Q179734264/local/tmp/Q1797342643.b64 /data/local/tmp/Q179734264                         <3.sh; echo ==Q1797342643E4 /data/local/tmp/Q1797342643.sh; echo ==Q1797342643E                         <ND
+[07:50:45] ==Q1797342643
+[07:50:45] ===== G22 baseline mask=pin5 only start 104.52 23.27
+[07:50:45] mask=32 skip=0 detect0=-1 pol0=-1 clear=-1 mpmfirst=0 gpio=0x00000001
+[07:50:45] before mpm=0x013a5429
+[07:50:45] after mpm=0x013d0773
+[07:50:45] end uptime=106.87 23.30 gpio=0x00000001 cpu1=1
+[07:50:45] ===== DMESG
+[07:50:45] ==Q1797342643END
+[07:50:46] q20:/ # echo ==ST $(cut -d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20d' ' -f1 /proc/uptime); cat /sys/devices/platform/q20                         <-tz-wdt/stats 2>&1; dmesgat /sys/devices/platform/q20-tz-wdt/stats 2>&1; dmesg                         < | grep -E 'tz: pet|NOT Aq20-tz-wdt/stats 2>&1; dmesg | grep -E 'tz: pet|NOT A                         <CCEPTED|tft|wdt' | tail -esg | grep -E 'tz: pet|NOT ACCEPTED|tft|wdt' | tail -                         <n 4
+[07:50:46] ==ST 110.89
+[07:50:46] state=petting period_s=240 pets=1 ok=1 failed=0 skipped=0 counter=0x5951144b since_ok_s=110 next_s=129 last: r0=0 status=0 hdr=c/c/1 value=0x81ed0114 smc=1 tzbuf=0x81ed0000 park=0xbff7b000
+[07:50:47] [   19.005829] init: starting service 'q20-wdt-guard'...
+[07:50:47] [   19.008026] init: createProcessGroup(0, 260) failed for service 'q20-wdt-guard': No such file or directory
+[07:50:47] [   19.149519] init: Service 'q20-wdt-guard' (pid 260) exited with status 0 oneshot service took 0.142000 seconds in background
+[07:50:47] [   19.149671] init: Sending signal 9 to service 'q20-wdt-guard' (pid 260) process group...
+[07:52:22] port error: [Errno 6] Device not configured
+[07:52:22] PORT GONE 201 s after first open
+[07:53:08] port did not come back, stop
+[07:53:08] watch end; first open 0 s after start; 0 reopen(s) after a stall
