@@ -481,13 +481,13 @@ def check_config(cfg):
         extra.append(('Q20_GPU', 'y', 'GPU bus and core clock (PLL8 128 MHz), power domain, reset, chip ID, GPU SMMU (board-q20-gpu.c). '
                                       'Default q20_gpu=off: no mapping, read or write, and kgsl is not initialised either. No RPM, TZ or PMIC write. '
                                       'Only with q20_gpu_mhz=192 (patch 0049, default 128) PLL8 1/2 = 192 MHz, or q20_gpu_scale=on (patch 0148: BB10 levels 200/266.667/400 MHz on PLL2, '
-                                      'rail-gated): VDD_DIG is read (patch 0052: the S3 word of the RPM status, request and ACK pages; with q20_rail_pmic=on the PM8922 S3 register over SSBI, '
+                                      'rail-gated; patch 0149 passes the level bandwidth to board-q20-clkmeas.c, whose workqueue sends the MM_FABRIC_CLK request): VDD_DIG is read (patch 0052: the S3 word of the RPM status, request and ACK pages; with q20_rail_pmic=on the PM8922 S3 register over SSBI, '
                                       'read only). PLL2 is started only when MODE is off and L/M/N/CONFIG are the handoff values, writes MODE only, and is left running; no RPM/TZ/PMIC write'))
         extra.append(('MSM_KGSL', 'y', 'kgsl and adreno. kgsl_core_init and kgsl_3d_init go ahead only with q20_gpu=kgsl|manual-kgsl'))
         extra.append(('MSM_KGSL_2D', 'n', 'z180 (the 2D core) is not used'))
-        extra.append(('Q20_CLK_MEASURE', 'y', 'clock measurement (board-q20-clkmeas.c). Maps and creates /proc/q20_clk (root) only with q20_clkmeas=on or q20_mmfab= on the command line. '
-                                              'A measurement writes only the debug multiplexer and the six counter registers, and restores them. With q20_mmfab=<kHz> it sends one RPM request, '
-                                              'the multimedia fabric clock (patch 0041), which the display and the GPU need. No PLL or PMIC write'))
+        extra.append(('Q20_CLK_MEASURE', 'y', 'clock measurement and MM fabric vote manager (board-q20-clkmeas.c). Maps and creates /proc/q20_clk (root) only with q20_clkmeas=on or q20_mmfab= on the command line. '
+                                              'A measurement writes only the debug multiplexer and the six counter registers, and restores them. With q20_mmfab=<kHz> it sends the baseline RPM request for '
+                                              'the multimedia fabric clock (patch 0041), then with q20_gpu_scale=on a workqueue coalesces the GPU bandwidth votes (patch 0149; 143750/168750 kHz) and q20_standby=mmfab can rest it. No PLL or PMIC write'))
         # Patch 0050: gauge, charger state, TSENS, thermal protection. The other thermal drivers write to TSENS and the PMIC, so they stay off.
         extra.append(('Q20_BATT', 'y', '(patch 0050): board-q20-batt.c. Default q20_batt=off q20_thermal=off q20_chg=leave (no read, no write)'))
         extra.append(('THERMAL', 'y', '(patch 0050): /sys/class/thermal (only the zones of board-q20-batt.c are registered)'))
@@ -2601,8 +2601,8 @@ DRIVER_CALL_OK = {
     ('__arm_ioremap', 'q20_clk_init'): ('clock measurement: only with q20_clkmeas=on on the command line. GCC 0x00900000 (0x4000), MMCC 0x04000000 (0x1000), '
                                         'RPM page 0x00108000 (the whole 0x1000 since patch 0052, read only: regulator words of the status, request and ACK pages. Nothing is written to the control page). It writes the six registers CLK_TEST, PDM_CLK_NS, RINGOSC_NS, '
                                         'RINGOSC_TCXO_CTL, DBG_CFG_REG_HS and LS, and restores them after measuring (header of board-q20-clkmeas.c). '
-                                        'Only with q20_mmfab=manual|<kHz> on the command line it maps the whole RPM page (0x1000) and APCS IPC 0x02011000 (0x10) and writes a single MM_FABRIC_CLK request '
-                                        '(request page +29, REQ_SEL_0..2, REQ_CTX_0, IPC bit 2, clearing ACK) (patch 0041)'),
+                                        'Only with q20_mmfab=manual|<kHz> on the command line it maps the whole RPM page (0x1000) and APCS IPC 0x02011000 (0x10) and writes MM_FABRIC_CLK requests '
+                                        '(request page +29, REQ_SEL_0..2, REQ_CTX_0, IPC bit 2, clearing ACK): one at boot or manual echo, the standby 0/restore, and the coalesced GPU bandwidth votes of patch 0149 (q20_clk_mmfab_gpu_bw from board-q20-gpu.c)'),
     ('__arm_ioremap', 'q20_gpu_map'): ('GPU bring-up: only when q20_gpu= is not off. MMCC 0x04000000 (0x1000), GCC 0x00903000 (0x1000: BB_PLL8_STATUS, '
                                        'BB_PLL_ENA_SC0), GPU 0x04300000 (0x2000), GPU SMMU 0x07C00000 (0x100000). The only writes are those in the per-step list in the header of board-q20-gpu.c, '
                                        'and /proc/q20_gpu keeps the value before and after each write. GPU and SMMU accesses are made with external aborts caught. '
@@ -3556,8 +3556,8 @@ def check_night4_calls(start, edges):
         'GPU core clock ops only, the panel and fabric parts by board-q20-standby.c alone' if not bad else 'unexpected: ' + '; '.join(bad))
     r = callers_of('q20_rpm_mmfab')
     row('OK' if r and all(c in ('q20_clk_init', 'q20_clk_write', 'q20_clk_proc_write', 'q20_clk_sb_mmfab') or c.startswith('q20_clk_') for c in r)
-        else 'FAIL', 'MM fabric requests (q20_rpm_mmfab, patch 0041)',
-        'called by %s (board-q20-clkmeas.c: boot, echo mmfab, and the standby part)' % (', '.join(r) or 'nothing'))
+        else 'FAIL', 'MM fabric requests (q20_rpm_mmfab, patches 0041, 0149)',
+        'called by %s (board-q20-clkmeas.c: boot, echo mmfab, standby, and the GPU bandwidth vote workqueue)' % (', '.join(r) or 'nothing'))
 
 
 def check_night4(elf):

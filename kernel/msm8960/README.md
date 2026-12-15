@@ -420,8 +420,15 @@ levels and PLL2.  REA analysis of the shipped firmware gives the plan:
 
 * `GSLKernel-A225.so`'s DCVS table `gpu3d_perf_level[3]` has 200, 266 and 400 MHz (bandwidth
   2300, 2300 and 2700 MB/s) and starts at level 1, 266 MHz (`gpu_dcvs_reset()` sets the
-  current level to 1).  The board bandwidth vote is still the fixed `q20_mmfab=`; dynamic bus
-  scaling is not part of this patch.
+  current level to 1).  The bandwidth follows the level into the multimedia fabric (patch
+  0149): `libmmpm2_asic_8960.so`'s `gBusEfficiency` has factors 0 for the 3D client
+  `mmpm_3dgrp_port0_ebi` (group 2), so the 16-byte MM fabric takes 2300 MB/s / 16 = 143750 kHz
+  and 2700 MB/s / 16 = 168750 kHz.  `board-q20-gpu.c` passes the bandwidth of the rate actually
+  programmed through `q20_clk_mmfab_gpu_bw()`; `board-q20-clkmeas.c` keeps the maximum of the
+  `q20_mmfab=` baseline and that vote (or 0 while `q20_standby=mmfab` rests the fabric) and
+  sends one coalesced RPM request from a workqueue, so `clk_set_rate()` never sleeps.  The
+  27 MHz sleep level withdraws the GPU vote and leaves the baseline.  `echo mmfab` sets the
+  baseline; without `q20_mmfab=` the vote is a no-op.
 * `dalconfig-classicatt.so`'s `GRP3DClockConfig` has the clock rows: 200 MHz is PLL2 x 1/4,
   266.666 MHz PLL2 x 1/3 and 400 MHz PLL2 x 1/2 (with the PLL8 rows, including 128 MHz x 1/3
   and 192 MHz x 1/2).  `SourceConfig` gives PLL2 as 800 MHz from PXO: L 29, M 17, N 27.
@@ -433,7 +440,7 @@ levels and PLL2.  REA analysis of the shipped firmware gives the plan:
 | Switch | What happens |
 |---|---|
 | `q20_gpu_mhz=128` (default), `192` | The fixed GPU clock: PLL8 1/3 = 128 MHz or, with evidence of VDD_DIG 1.05 V or more, PLL8 1/2 = 192 MHz.  Unchanged from patch 0049/0052 |
-| `q20_gpu_scale=on` | Takes the VDD_DIG verdict once.  At nominal it gives kgsl two active levels, 266.667 and 200 MHz, at high adds 400 MHz, starting at 266 MHz (BB10's level 1); with fewer than 1.05 V or no evidence it refuses scaling and stays at the fixed rate.  The `q20` policy samples kgsl's busy/idle callbacks every 100 ms and moves one level at a time (busy >= 70% up, <= 25% down, 2 samples to move; `q20_gpu_sample_ms`, `q20_gpu_up_pct`, `q20_gpu_down_pct`, `q20_gpu_hold` under `/sys/module/msm_kgsl_core/parameters/`).  kgsl's `gpuclk`, `max_gpuclk`, `max_pwrlevel` and `min_pwrlevel` files act on the same levels; the last level is 27 MHz PXO when kgsl sleeps.  `q20_gpu_scale=on` takes precedence over `q20_gpu_mhz=` |
+| `q20_gpu_scale=on` | Takes the VDD_DIG verdict once.  At nominal it gives kgsl two active levels, 266.667 and 200 MHz, at high adds 400 MHz, starting at 266 MHz (BB10's level 1); with fewer than 1.05 V or no evidence it refuses scaling and stays at the fixed rate.  The `q20` policy samples kgsl's busy/idle callbacks every 100 ms and moves one level at a time (busy >= 70% up, <= 25% down, 2 samples to move; `q20_gpu_sample_ms`, `q20_gpu_up_pct`, `q20_gpu_down_pct`, `q20_gpu_hold` under `/sys/module/msm_kgsl_core/parameters/`).  kgsl's `gpuclk`, `max_gpuclk`, `max_pwrlevel` and `min_pwrlevel` files act on the same levels; the last level is 27 MHz PXO when kgsl sleeps.  The MM fabric vote follows the level actually programmed (2300 MB/s for 200/266.667 MHz and the PLL8 192 MHz fallback -> 143750 kHz, 2700 MB/s for 400 MHz -> 168750 kHz; 0 at 27 MHz sleep, leaving `q20_mmfab=` as the floor), coalesced on a workqueue (patch 0149; `cat /proc/q20_clk` shows `mmfab votes:`).  `q20_gpu_scale=on` takes precedence over `q20_gpu_mhz=` |
 | `q20_gpu_scale=off` (default) | No scaling policy attaches; kgsl has the old two-level fixed table |
 
 PLL2 is started lazily when the first PLL2 level is applied, only when `MODE` says it is off
@@ -501,7 +508,7 @@ of `q20_screenoff=on`, one switch per part:
 |---|---|
 | `off` (default) | nothing |
 | `panel` | Display Off (28h); back with one frame and Display On (29h), the reinit chain's order, through the display's DSI command path under its lock. No Sleep In or Out, no LM3585, rail, DSI PLL or lane change |
-| `mmfab` | the multimedia fabric request of `q20_mmfab=` (patch 0041) to 0 kHz while the GPU sleeps and no camera is held; back to the last value before the GPU wakes, before a camera powers up, and on the unblank |
+| `mmfab` | the multimedia fabric request (the `q20_mmfab=` baseline and the GPU bandwidth vote, patches 0041 and 0149) to 0 kHz while the GPU sleeps and no camera is held; back to the effective value before the GPU wakes, before a camera powers up, and on the unblank |
 | `on` | both; `panel,mmfab` works too |
 
 The first phone test of patch 0108 had Sleep In/Out in the panel part, a third part `gpu` (the
@@ -509,8 +516,9 @@ GFX3D core clock branch off while kgsl had the clock disabled) and a fabric that
 GPU was doing. The panel showed full-screen noise at every wake, and after about eight quick
 blank/unblank cycles the GPU hung (kgsl fault tolerance, "Device start failed", a BUG). Sleep In/Out
 and the `gpu` part are gone; `make-atags.py` refuses `q20_standby=` with `gpu`, which the kernel
-would ignore whole. kgsl has no msm_bus table on this board, so `q20_mmfab=` is the GPU's only vote
-for the fabric, and Android draws before the backlight comes back: the GPU core clock's prepare and
+would ignore whole. kgsl has no msm_bus table on this board: the fabric votes are `q20_mmfab=`
+and, with `q20_gpu_scale=on`, the GPU bandwidth vote of `board-q20-gpu.c` through the manager in
+`board-q20-clkmeas.c` (patch 0149), and Android draws before the backlight comes back: the GPU core clock's prepare and
 unprepare ops (`Q20_SB_GPU_CORE_OPS` on the `.get_rate` line of `board-q20-gpu.c`) tell standby
 when kgsl wakes the GPU from sleep or slumber and when it goes there. A GPU wake while the fabric
 rests brings it back before `clk_prepare()` returns; the fabric rests a second after the GPU sleeps

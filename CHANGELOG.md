@@ -16,7 +16,10 @@ are in UTC.
 - Q20 GPU frequency scaling (`q20_gpu_scale=on`): the Adreno 225 runs BB10's 200, 266.667 and
   400 MHz PLL2 levels (266.667/200 at VDD_DIG nominal, plus 400 at high), starting at 266 MHz,
   with a kgsl busy/idle policy and a 27 MHz PXO sleep rate; the boot configurations carry the
-  switch instead of the fixed 192 MHz `q20_gpu_mhz=192`.  Not yet run on a phone.
+  switch instead of the fixed 192 MHz `q20_gpu_mhz=192`.  The multimedia fabric rate follows the
+  GPU level from BB10's 2300/2300/2700 MB/s bandwidths (143750/168750 kHz on the 16-byte bus,
+  coalesced on a workqueue; `q20_mmfab=` stays the floor and `q20_standby=mmfab` can still rest
+  it).  Not yet run on a phone.
 
 - Q20 Camera Test (`tools/camera-test-app`, `org.bb2droid.camtest`), in every image as
   `/vendor/app/Q20CamTest`: a camera test app for the square screen and the keyboard. It shows

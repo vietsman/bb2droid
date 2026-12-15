@@ -212,7 +212,7 @@ REQUIRED = [
     (REC, 'cfg', 'Q20_GPU', 'y', 'Adreno 225 (board-q20-gpu.c, q20_gpu=kgsl, q20_gpu_scale=on levels). Without it only androidboot.q20.gfx=sw works'),
     (REC, 'cfg', 'MSM_KGSL', 'y', '/dev/kgsl-3d0 for the Adreno user-space driver'),
     (REC, 'cfg', 'EXTRA_FIRMWARE', r'^".*a225_pm4\.fw.*"$', 'the GPU microcode is built in (the Android images do not carry it)'),
-    (REC, 'cfg', 'Q20_CLK_MEASURE', 'y', 'q20_mmfab=: the multimedia fabric clock the display and the GPU need'),
+    (REC, 'cfg', 'Q20_CLK_MEASURE', 'y', 'q20_mmfab=: the multimedia fabric clock the display and the GPU need, with the dynamic GPU bandwidth vote (patch 0149)'),
     (REC, 'cfg', 'Q20_BATT', 'y', 'battery gauge, charger state, thermal shutdown (board-q20-batt.c)'),
     (REC, 'cfg', 'Q20_VIB', 'y', 'vibrator (board-q20-vib.c)'),
     (REC, 'cfg', 'Q20_SENSORS', 'y', 'accelerometer, gyroscope, magnetometer, light, proximity, holster (board-q20-sensors.c)'),
