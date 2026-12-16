@@ -23,6 +23,9 @@ are in UTC.
   values BB10 uses (read from the VFE on a Classic) and write YUV422, instead of the CPU
   converting the Bayer frames. On by default; `echo var isp 0` turns it off. Host-built only,
   not run on a phone.
+- Q20 Camera Test video recording (`V`/`5`): silent H.264 MP4 clips into the app's own Movies
+  folder, recorded through a MediaRecorder surface next to the preview. Host-built only, not
+  run on a phone.
 - Q20 USB host mode (`q20_usb_host`, test kernel): the OTG transceiver can switch to host
   from debugfs, the EHCI host controller is registered and VBUS is switched on TLMM 98 (no ID
   pin, so all board revisions). The PMIC LDO of BB10's path is not driven. On by default there

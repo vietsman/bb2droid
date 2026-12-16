@@ -23,6 +23,7 @@ import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.ExifInterface;
 import android.media.Image;
 import android.media.ImageReader;
+import android.media.MediaRecorder;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -75,6 +76,11 @@ final class Rig {
     private ImageReader reader;
     private Surface previewSurface;
     private SurfaceTexture texture;
+    private MediaRecorder recorder;
+    private Surface recordSurface;
+    private int rw;
+    private int rh;
+    private int[][] previews = new int[0][];
     private long shotAt;
     private long shotResultMs;
     private int shotOrientation;
@@ -99,6 +105,8 @@ final class Rig {
     volatile boolean small;
     volatile boolean ready;
     volatile boolean busy;
+    volatile boolean recording;
+    volatile String clip = "";
     volatile int results;
     volatile int previewFailures;
     volatile String state = "starting";
@@ -162,6 +170,10 @@ final class Rig {
         post(() -> doCapture(orientation));
     }
 
+    void record(boolean on) {
+        post(() -> on ? doRecordStart() : doRecordStop());
+    }
+
     private void post(Runnable r) {
         Handler h = bg;
         if (h != null) h.post(r);
@@ -211,7 +223,7 @@ final class Rig {
                 return;
             }
             int[][] stills = pairs(map.getOutputSizes(ImageFormat.JPEG));
-            int[][] previews = pairs(map.getOutputSizes(SurfaceTexture.class));
+            previews = pairs(map.getOutputSizes(SurfaceTexture.class));
             stillSizes = stills.length;
             previewSizes = list(previews);
             int si = smallStill ? Calc.nearest(stills, 1280, 720) : Calc.largest(stills);
@@ -254,14 +266,19 @@ final class Rig {
 
     private void configure(int g) {
         try {
-            reader = ImageReader.newInstance(jw, jh, ImageFormat.JPEG, 2);
-            reader.setOnImageAvailableListener(this::onStill, bg);
+            boolean rec = recordSurface != null;
+            if (!rec) {
+                reader = ImageReader.newInstance(jw, jh, ImageFormat.JPEG, 2);
+                reader.setOnImageAvailableListener(this::onStill, bg);
+            }
             texture.setDefaultBufferSize(pw, ph);
-            previewSurface = new Surface(texture);
+            if (previewSurface == null) previewSurface = new Surface(texture);
             SessionConfiguration sc = new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
-                    Arrays.asList(new OutputConfiguration(previewSurface), new OutputConfiguration(reader.getSurface())),
-                    exec, new SessionCallback(g));
-            set("configuring: preview " + pw + "x" + ph + " + JPEG " + jw + "x" + jh);
+                    Arrays.asList(new OutputConfiguration(previewSurface),
+                            new OutputConfiguration(rec ? recordSurface : reader.getSurface())),
+                    exec, new SessionCallback(g, rec));
+            set(rec ? "configuring: preview + record " + rw + "x" + rh
+                    : "configuring: preview " + pw + "x" + ph + " + JPEG " + jw + "x" + jh);
             device.createCaptureSession(sc);
         } catch (CameraAccessException e) {
             set("FAIL configure: " + describe(e));
@@ -270,6 +287,100 @@ final class Rig {
         } catch (OutOfMemoryError e) {
             set("FAIL configure: out of memory");
         }
+    }
+
+    /** A 16:9 size up to 720p from the processed sizes, else the largest one. */
+    private int[] videoSize() {
+        int[] best = null;
+        for (int[] p : previews)
+            if (Math.abs((long)p[0] * 9 - (long)p[1] * 16) < 16 && p[0] <= 1280 && p[1] <= 720
+                    && (best == null || (long)p[0] * p[1] > (long)best[0] * best[1]))
+                best = p;
+        if (best != null) return best;
+        for (int[] p : previews)
+            if (best == null || (long)p[0] * p[1] > (long)best[0] * best[1]) best = p;
+        return best;
+    }
+
+    private File clipFile() {
+        File dir = app.getExternalFilesDir(Environment.DIRECTORY_MOVIES);
+        if (dir == null) dir = app.getFilesDir();
+        return new File(dir, "cam" + id + "-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".mp4");
+    }
+
+    private void doRecordStart() {
+        if (recording || recorder != null) return;
+        if (!ready || streams == null || device == null) {
+            last = "FAIL not ready: " + state;
+            listener.changed();
+            return;
+        }
+        int[] size = videoSize();
+        if (size == null) {
+            last = "FAIL no video size";
+            listener.changed();
+            return;
+        }
+        rw = size[0];
+        rh = size[1];
+        try {
+            recorder = new MediaRecorder();
+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
+            recorder.setVideoSize(rw, rh);
+            recorder.setVideoFrameRate(30);
+            recorder.setVideoEncodingBitRate(6000000);
+            File f = clipFile();
+            recorder.setOutputFile(f.getPath());
+            recorder.prepare();
+            recordSurface = recorder.getSurface();
+            clip = "Movies/" + f.getName();
+        } catch (IOException | RuntimeException e) {
+            last = "FAIL recorder: " + describe(e);
+            releaseRecorder();
+            listener.changed();
+            return;
+        }
+        set("starting recording " + rw + "x" + rh);
+        if (streams != null) {
+            streams.close();
+            streams = null;
+        }
+        ready = false;
+        configure(gen);
+    }
+
+    private void doRecordStop() {
+        if (recorder == null) return;
+        String name = clip;
+        try {
+            recorder.stop();
+        } catch (RuntimeException e) {
+            name = "FAIL stop: " + describe(e);
+        }
+        releaseRecorder();
+        last = name.startsWith("FAIL") ? name : "saved " + name;
+        if (streams != null) {
+            streams.close();
+            streams = null;
+        }
+        ready = false;
+        configure(gen);
+        listener.changed();
+    }
+
+    private void releaseRecorder() {
+        if (recorder != null) {
+            recorder.reset();
+            recorder.release();
+            recorder = null;
+        }
+        if (recordSurface != null) {
+            recordSurface.release();
+            recordSurface = null;
+        }
+        recording = false;
     }
 
     private void doCapture(int orientation) {
@@ -416,6 +527,15 @@ final class Rig {
             busy = false;
             last = "still cancelled: camera closed";
         }
+        if (recorder != null) {
+            try {
+                if (recording) recorder.stop();
+            } catch (RuntimeException ignored) {
+                // The clip is incomplete either way; the file stays for inspection.
+            }
+            releaseRecorder();
+            last = "recording cancelled: camera closed";
+        }
         Handler h = bg;
         if (h != null) h.removeCallbacks(timeout);
         if (streams != null) {
@@ -487,9 +607,11 @@ final class Rig {
 
     private final class SessionCallback extends CameraCaptureSession.StateCallback {
         private final int g;
+        private final boolean rec;
 
-        SessionCallback(int g) {
+        SessionCallback(int g, boolean rec) {
             this.g = g;
+            this.rec = rec;
         }
 
         @Override
@@ -500,11 +622,24 @@ final class Rig {
             }
             streams = s;
             try {
-                CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                CaptureRequest.Builder b = device.createCaptureRequest(rec ? CameraDevice.TEMPLATE_RECORD
+                        : CameraDevice.TEMPLATE_PREVIEW);
                 b.addTarget(previewSurface);
+                if (rec) b.addTarget(recordSurface);
                 s.setRepeatingRequest(b.build(), previewResults, bg);
                 ready = true;
-                set("streaming");
+                if (rec) {
+                    try {
+                        recorder.start();
+                        recording = true;
+                        set("recording " + rw + "x" + rh + " to " + clip);
+                    } catch (RuntimeException e) {
+                        set("FAIL recorder start: " + describe(e));
+                        releaseRecorder();
+                    }
+                } else {
+                    set("streaming");
+                }
             } catch (CameraAccessException e) {
                 set("FAIL preview request: " + describe(e));
             } catch (RuntimeException e) {
@@ -515,8 +650,10 @@ final class Rig {
         @Override
         public void onConfigureFailed(CameraCaptureSession s) {
             if (g != gen) return;
-            set("FAIL CameraCaptureSession onConfigureFailed: preview " + pw + "x" + ph + " + JPEG " + jw + "x" + jh
+            set(rec ? "FAIL CameraCaptureSession onConfigureFailed: preview " + pw + "x" + ph + " + record " + rw + "x" + rh
+                    : "FAIL CameraCaptureSession onConfigureFailed: preview " + pw + "x" + ph + " + JPEG " + jw + "x" + jh
                     + (small ? "" : " (S: try the small still)"));
+            if (rec) releaseRecorder();
         }
     }
 

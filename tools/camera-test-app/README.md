@@ -40,6 +40,7 @@ The preview fills the screen above a row of five buttons. A text panel over the 
 | `F` or `1` | Switch | next camera (back, front, …); the override returns to auto |
 | `R` or `2` | Rotate | rotation override of the preview: auto, 0, 90, 180, 270, auto |
 | `Space`, `Enter` or `3` | Shoot | take a JPEG still |
+| `V` or `5` | Record | start a video clip; a second press stops and saves it |
 | `S` or `4` | Size | still size: largest, or the size nearest 1280 x 720 |
 | `I` | Info | info panel: full, one line, hidden |
 | Back | | leave the app |
@@ -73,13 +74,20 @@ so `last` shows the tag it wrote, and the still is shown for four seconds as a p
 would show it (tag applied). If that picture is not upright, the reported orientation (or the
 HAL's EXIF tag) is off by the angle it is turned.
 
-## Stills
+## Stills and video
 
 Each still is saved as `cam<id>-<date>-<time>.jpg` in the app's own folder,
-`/sdcard/Android/data/org.bb2droid.camtest/files/Pictures/` (no storage permission is needed;
-the folder goes away when the app is uninstalled). To copy them to a computer:
+`/sdcard/Android/data/org.bb2droid.camtest/files/Pictures/`, and each video clip as
+`cam<id>-<date>-<time>.mp4` in `.../files/Movies/` (no storage permission is needed; the
+folders go away when the app is uninstalled). To copy them to a computer:
 
     adb pull /sdcard/Android/data/org.bb2droid.camtest/files/Pictures/
+    adb pull /sdcard/Android/data/org.bb2droid.camtest/files/Movies/
+
+Video is recorded silent (no microphone permission is asked): H.264 in MP4 at the largest
+16:9 processed size up to 1280 x 720, 30 frames per second. Recording reconfigures the
+camera stream to preview plus the recorder's surface; stopping it reconfigures back to
+preview and JPEG. If the configuration fails, the reason is in `state`.
 
 A failure at any step (stream configuration, device error, capture failure, no JPEG within
 15 seconds, an unreadable JPEG, out of memory) is shown in `state` or `last`; the app does not
