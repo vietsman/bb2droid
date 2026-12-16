@@ -175,7 +175,7 @@ The dump settles the three values that cannot be derived from the binaries:
 
 | Question | Register | Value | Meaning |
 |---|---|---|---|
-| Bayer pattern | `VFE_CFG` 0x14 | `0x1` | GRGRGR (GRBG), rear sensor |
+| Bayer pattern | `VFE_CFG` 0x14 | `0x1` | GRGRGR (GRBG), rear and front sensors |
 | Write-master YUV format | `VFE_BUS_IO_FORMAT` 0x6F8 | `0x0` | the YUV PIX output encoding; the raw 10-bit path uses `0x1000` |
 | Module enable word | `MODULE_CFG` 0x10 | `0x03fcf777` | see below |
 
@@ -190,6 +190,11 @@ word is `0x03fcff77`, the same word plus bit 11 (main scaler). CAMIF switches fr
 3280x2464 to 3280x1852 (16:9) and the WM0 size/stride registers follow, while the demosaic,
 WB, CC, chroma and format registers stay as in preview. So video recording is the preview
 pipeline with the main scaler on.
+
+A **front-camera preview** dump gives `MODULE_CFG = 0x03fcf737`: the preview word minus bit 6
+(AF/BF statistics), which the fixed-focus front module does not have. Its `VFE_CFG` is also
+`0x1` (GRBG), at 1612x1208, with the same Q7/Q8 ISP conventions (WB channel 0 is exactly
+128 again, the colour-correction rows sum to 128).
 
 The ISP values in the same dump fix the fixed-point conventions:
 
