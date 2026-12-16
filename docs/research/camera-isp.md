@@ -185,6 +185,12 @@ gamma, chroma enhancement, skin/BHIST stats, chroma suppression, skin enhancemen
 chroma subsample and both secondary scalers. It leaves off the AWB statistics, the main
 scaler, IHIST, luma adaptation, the colour-conversion flag and AXI output.
 
+A second dump during **video recording** gives the per-mode difference directly: the module
+word is `0x03fcff77`, the same word plus bit 11 (main scaler). CAMIF switches from
+3280x2464 to 3280x1852 (16:9) and the WM0 size/stride registers follow, while the demosaic,
+WB, CC, chroma and format registers stay as in preview. So video recording is the preview
+pipeline with the main scaler on.
+
 The ISP values in the same dump fix the fixed-point conventions:
 
 - **Colour correction** (0x388-0x3A8): `a5 ff2 fe9 / fbf bd 4 / fd6 fea c0` as 12-bit signed
