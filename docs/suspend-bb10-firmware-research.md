@@ -935,3 +935,33 @@ This makes the RPM's own view observable from Linux for the first time:
 a suspend's Sleep Set transition and any MPM wake attribution can be read
 from `0x0010c000` with `/dev/mem` after the suspend (the ring survives
 while the RPM runs; it is not cleared by the AP resuming).
+
+## First RPM-side record of a Linux suspend (2026-12-16)
+
+With the RPM ring readable from the phone (helper: mmap of /dev/mem at
+0x0010c000, 7168 bytes, fetched as indexed base64) and the suspend-enabled
+boot bundle installed (`q20_suspend=deep` verified on /proc/cmdline), one
+guarded 20 s suspend was captured.  The decoded ring contains:
+
+```
+rpm_shutdown_req (master: APSS) (core: 0)
+rpm_shutdown_req (master: APSS) (core: 2)
+rpm_transition_queued (master: APSS) (scheduled: "no")
+rpm_master_set_transition (master: APSS) (leaving: Active Set) (entering: Sleep Set)
+rpm_master_set_transition_complete (master: APSS)
+...
+rpm_bringup_req (master: APSS) (core: 0)
+rpm_bringup_req (master: APSS) (core: 2)
+rpm_master_set_transition (master: APSS) (leaving: Sleep Set) (entering: Active Set)
+rpm_master_set_transition_complete (master: APSS)
+rpm_bringup_ack (master: APSS) (core: 0)
+rpm_bringup_ack (master: APSS) (core: 2)
+```
+
+There is no `rpm_mpm_wakeup_ints` line: the sleep ended on the timer,
+as the AP saw (MPM pending 0).  BB10's captured suspend instead showed
+`rpm_transition_queued ... (scheduled: "yes") (deadline: 0x...)`, so in
+BB10 the RPM had a scheduled wake deadline for the transition, while the
+Linux request is queued with `scheduled: "no"` and wakes from the
+TRIGGER_TIMED resource.  Whether that difference matters for the MPM
+wake cannot be decided from the AP side.
