@@ -18,16 +18,16 @@ are in UTC.
   full-resolution rear stills are no longer limited by the CMA area. On by default where the
   capture driver is built; `q20_camera_iommu=off` keeps the CMA path. Host-built only, not run
   on a phone.
-- Q20 USB host mode (`q20_usb_host=on`, test kernel, opt-in): the OTG transceiver can switch
-  to host from debugfs, the EHCI host controller is registered and VBUS is switched on TLMM 98
-  (no ID pin, so all board revisions). The PMIC LDO of BB10's path is not driven. Off by
-  default; not yet run on a phone.
-- Q20 GPU IOMMU (`q20_gpu_iommu=on`, opt-in): with `kgsl.mmutype=iommu` the Adreno 225 runs
-  behind the GFX3D SMMU that BB10 uses, with per-process page tables. Off by default; not yet
-  run on a phone.
-- Q20 display IOMMU (`q20_display_iommu=on`, opt-in): the MDP SMMUs are registered, the four
-  4 MiB scan-out carveouts are dropped (gralloc uses the system heap) and flipped buffers are
-  mapped into the MDP domain. Off by default; not yet run on a phone.
+- Q20 USB host mode (`q20_usb_host`, test kernel): the OTG transceiver can switch to host
+  from debugfs, the EHCI host controller is registered and VBUS is switched on TLMM 98 (no ID
+  pin, so all board revisions). The PMIC LDO of BB10's path is not driven. On by default there
+  (`=off` turns it off); not yet run on a phone.
+- Q20 GPU IOMMU (`q20_gpu_iommu`): with `kgsl.mmutype=iommu` the Adreno 225 runs behind the
+  GFX3D SMMU that BB10 uses, with per-process page tables. On by default (`=off` turns it
+  off); not yet run on a phone.
+- Q20 display IOMMU (`q20_display_iommu`): the MDP SMMUs are registered, the four 4 MiB
+  scan-out carveouts are dropped (gralloc uses the system heap) and flipped buffers are mapped
+  into the MDP domain. On by default (`=off` keeps the carveouts); not yet run on a phone.
 - Q20 GPU frequency scaling (`q20_gpu_scale=on`): the Adreno 225 runs BB10's 200, 266.667 and
   400 MHz PLL2 levels (266.667/200 at VDD_DIG nominal, plus 400 at high), starting at 266 MHz,
   with a kgsl busy/idle policy and a 27 MHz PXO sleep rate; the boot configurations carry the

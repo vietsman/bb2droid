@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 15:54:26 +0000
+Subject: [PATCH] ARM: msm: Q20: turn the SMMU and USB host work on by default
+
+The GPU, display and USB host SMMU work has been host-built only.  Turn
+it on: q20_gpu_iommu, q20_display_iommu and q20_usb_host now default to
+on, and =off turns each back off.  q20_usb_host only exists where
+CONFIG_USB_EHCI_MSM is built (the test configuration); the port still
+starts in peripheral mode and host mode is switched at run time.
+
+q20_gpu_iommu needs kgsl.mmutype=iommu, which the boot configurations
+now pass.  Not run on a phone.
+---
+ arch/arm/mach-msm/board-q20-gpu.c | 14 ++++++++------
+ arch/arm/mach-msm/board-q20-usb.c | 16 ++++++++--------
+ 2 files changed, 16 insertions(+), 14 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-gpu.c b/arch/arm/mach-msm/board-q20-gpu.c
+index a62cb3f..7e278a0 100644
+--- a/arch/arm/mach-msm/board-q20-gpu.c
++++ b/arch/arm/mach-msm/board-q20-gpu.c
+@@ -341,13 +341,14 @@ module_param_named(smmu_must, q20_gpu_smmu_must, int, 0644);
+ MODULE_PARM_DESC(smmu_must, "register kgsl only after the smmu step has passed");
+ 
+ /*
+- * q20_gpu_iommu=on: give kgsl the GFX3D SMMU (msm_iommu.9) instead of the
++ * q20_gpu_iommu: give kgsl the GFX3D SMMU (msm_iommu.9) instead of the
+  * GPU's own MMU.  Needs kgsl.mmutype=iommu, CONFIG_MSM_IOMMU_GPU_SYNC and
+  * a kernel that lets msm_iommu.c register its bus (msm_iommu_init()).
+- * Off (the default): the SMMU stays as BB10 left it, translation off after
++ * On by default (the boot configurations pass kgsl.mmutype=iommu);
++ * q20_gpu_iommu=off leaves the SMMU as BB10 left it, translation off after
+  * the smmu step, and kgsl uses its own MMU.
+  */
+-static bool q20_gpu_iommu;
++static bool q20_gpu_iommu = true;
+ 
+ int q20_gpu_iommu_wanted(void)
+ {
+@@ -367,12 +368,13 @@ static int __init q20_gpu_iommu_setup(char *p)
+ early_param("q20_gpu_iommu", q20_gpu_iommu_setup);
+ 
+ /*
+- * q20_display_iommu=on: board-q20-display.c gives the MDP SMMUs to its
++ * q20_display_iommu: board-q20-display.c gives the MDP SMMUs to its
+  * display buffers (identity-mapped) instead of leaving them unused.  The
+  * switch lives here with the other SMMU plumbing; the display file only
+- * asks q20_display_iommu_wanted().
++ * asks q20_display_iommu_wanted().  On by default; =off keeps the carveout
++ * path.
+  */
+-static bool q20_display_iommu;
++static bool q20_display_iommu = true;
+ 
+ int q20_display_iommu_wanted(void)
+ {
+diff --git a/arch/arm/mach-msm/board-q20-usb.c b/arch/arm/mach-msm/board-q20-usb.c
+index dff6c44..63fafdc 100644
+--- a/arch/arm/mach-msm/board-q20-usb.c
++++ b/arch/arm/mach-msm/board-q20-usb.c
+@@ -87,15 +87,15 @@ early_param("q20_usb", q20_usb_setup);
+ 
+ #ifdef CONFIG_USB_EHCI_MSM
+ /*
+- * Host mode (opt-in, q20_usb_host=on).  The OTG transceiver is then in
+- * OTG_USER_CONTROL: it starts in peripheral mode as before, and
+- * /sys/kernel/debug/msm_otg/mode (debugfs) switches to host and back.
+- * VBUS is the OTG 5 V switch on TLMM 98, the one control this kernel has:
+- * BB10 also toggles the PMIC NPA node of LDO 14 (ldo-pm892x.so: /pmic/client/nfc)
+- * before it raises the switch, and that rail has no Linux driver here.
+- * No ID pin is used, so the board revision does not matter.
++ * Host mode (q20_usb_host, on by default; =off turns it off).  The OTG
++ * transceiver is then in OTG_USER_CONTROL: it starts in peripheral mode as
++ * before, and /sys/kernel/debug/msm_otg/mode (debugfs) switches to host and
++ * back.  VBUS is the OTG 5 V switch on TLMM 98, the one control this kernel
++ * has: BB10 also toggles the PMIC NPA node of LDO 14 (ldo-pm892x.so:
++ * /pmic/client/nfc) before it raises the switch, and that rail has no Linux
++ * driver here.  No ID pin is used, so the board revision does not matter.
+  */
+-static bool q20_usb_host;
++static bool q20_usb_host = true;
+ static int q20_usb_vbus_gpio = -1;
+ #define Q20_USB_VBUS_GPIO	98
+ 

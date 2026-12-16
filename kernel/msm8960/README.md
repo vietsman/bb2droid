@@ -469,8 +469,9 @@ SMMU.  With the switch on, `msm_iommu.c` registers its bus ops and the SMEM CPU/
 and its two context banks after its `smmu` step (so the block is clocked and readable) and
 provides the `iface_clk` (AHB branch b15) and `core_clk` (gfx3d_clk) lookups.  The two Android
 configurations enable `CONFIG_MSM_REMOTE_SPINLOCK_SFPB` and `CONFIG_MSM_IOMMU_GPU_SYNC`, which
-kgsl needs for per-process page tables with IOMMU v1.  Without the switch nothing changes: the
-SMMUs stay as BB10 left them and kgsl uses the GPU's own MMU.
+kgsl needs for per-process page tables with IOMMU v1.  It is on by default; with
+`q20_gpu_iommu=off` nothing changes: the SMMUs stay as BB10 left them and kgsl uses the GPU's
+own MMU.
 
 ### USB host (`q20_usb_host=on`, test configuration, not run on a phone)
 
@@ -483,7 +484,7 @@ platform DLL names `ehci-arc-msm8960`.  `libpowusb.so.1` raises VBUS through `/d
 `HOST_MODE_ISET` lines.
 
 `board-q20-usb.c` (patch 0153, only built with `CONFIG_USB_EHCI_MSM`) adds
-`q20_usb_host=on`: the OTG transceiver runs in `OTG_USER_CONTROL` with default peripheral
+`q20_usb_host` (on by default, `=off` turns it off): the OTG transceiver runs in `OTG_USER_CONTROL` with default peripheral
 mode, so device mode and adb are unchanged until
 `/sys/kernel/debug/msm_otg/mode` is switched to host; the EHCI host device is registered
 and a `vbus_power` callback drives the OTG 5 V switch on TLMM 98.  No ID pin is used, so
@@ -522,7 +523,8 @@ the RGB888 copy.  With it the four 4 MiB scan-out carveouts are gone (patch 0152
 buffers are allocated, so gralloc uses the system heap, and a flipped ION buffer is attached to
 the q20-fb device and mapped into the MDP domain on first use (fixed IOVA per slot, cached,
 least recently used evicted but never the one on screen, all dropped when the last /dev/fb0
-user closes); RGB1 reads the IOVA.  Off by default and not run on a phone.
+user closes); RGB1 reads the IOVA.  On by default (`q20_display_iommu=off` keeps the carveout
+path) and not run on a phone.
 
 ### Slower polls while the screen is blanked (test configuration, not run on a phone yet)
 
