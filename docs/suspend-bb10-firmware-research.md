@@ -795,3 +795,49 @@ AP-side QNX libraries; the RPM code runs from the boot chain (eMMC boot
 areas `boot0`/`boot1` or a hidden region of `uda0`), which would have to be
 extracted from a phone and analyzed before the RPM's MPM wake decision can
 be read.
+
+## Hunting the RPM firmware image (2026-12-15)
+
+The RPM firmware runs on the RPM core and is not in the BB10 OS image, so
+the autoloader (`Z30_10.3.03.3216_STA100-1-2-3-4-5-6.exe`, PE32, 3 GB) and
+the phone's flash were searched for it.
+
+**QCFM V2 container (from the autoloader's own validator, `FUN_00425ec0`
+at 0x425ec0, REA on Ghidra).**  This is how BB10's signed payloads are
+laid out; the old `qcfm_parse.py` only knew the V1 form:
+
+* Main header, 0x20 bytes at the payload start: magic `mfcq`
+  (`0x7163666d`), version at +8, header length at +0x10, flags at +0x18.
+* V2 main header at payload + flags, 0x1c bytes: magic `mfcq`, version at
+  +8 (major in the high half), chunk-list offset at +0xc, chunk count at
+  +0x10.
+* Chunk header, 0x2c bytes: magic `qcfp` (`0x71636670`), version at +4,
+  stride at +8, run-record offset at +0x10, run-record count at +0x14,
+  hardware-variant offset/count at +0x18/+0x1c, block size at +0x28.
+* Run record, 0x10 bytes: magic `qcrr` (`0x71637272`), stride at +4,
+  block count at +0xc.  A run record describes `block size * blocks`
+  bytes; the data of all runs follows the header area contiguously (the
+  flasher streams it).
+
+**What the OS package holds.**  The container at 0x8D2F0C has five chunks:
+the 11,010,048-byte OS `.ifs`, the 402,849,792-byte `.rcfs`, a 64 KiB hash,
+a 64 KiB QNX boot loader and a 2.42 GiB disk image.  The `.ifs` itself is
+a 654,020-byte **TrustZone firmware image** (QSEE/tzbsp strings) followed
+by the QNX startup header and the compressed QNX image filesystem.
+
+**Where the RPM image is not.**
+* boot0: a GPT with only SBL1 and SBL2; boot1 is empty.
+* uda0: the RIM partition table names nvram, cal_work, cal_backup,
+  dmi_mbr/sig/fsys, os_mbr/sig, system, os_fsys, radio_mbr/sig/fsys, user -
+  no RPM, TZ or APPSBL partition.
+* The OS `.ifs` and `.rcfs`: no RPM image.  The ThreadX-looking strings in
+  the `.ifs` (v_threadx, RX WAKEUP, ...) turned out to be literal fragments
+  of ordinary QNX binaries inside the compressed stream, not a firmware
+  blob; the decompressed filesystem has none of the RPM strings.
+* AP-visible SRAM: 0x00100000-0x0010bfff reads zero except the RPM message
+  RAM at 0x00108000, so the RPM's code is not readable from the AP.
+
+So the RPM image is loaded from flash in a way that is not exposed as a
+named partition or file in the images we have; its MPM code cannot be
+analyzed from them.  The AP-side MPM programming itself is fully matched
+(previous section).
