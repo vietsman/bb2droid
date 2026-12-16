@@ -86,7 +86,7 @@ telephony and the test kernel. No other row needs a SIM.
 | Software rendering | working | device | The fallback without the driver. Slow |
 | WebView on the GPU (browser, web pages in apps, video) | untested | host test | The stock WebView (Chromium 158) refuses an OpenGL ES 2.0 context for its GPU information, so every WebView draws in software and video stays black while its sound plays (seen on the phone). The image's WebView is changed to allow ES 2.0 and is the only WebView provider, so Google's WebView cannot replace it (`devices/classic/android/device/webview`). WebGL, WebGL 2 and WebGPU are off for web pages. Not yet run on a phone. Each WebView update needs the change made again |
 | Display and GPU IOMMU | not working | device | Switched off by default; the GPU uses its own MMU. `q20_gpu_iommu=on` with `kgsl.mmutype=iommu` registers the GFX3D SMMU for kgsl (patch 0150) and `q20_display_iommu=on` registers the MDP SMMUs and maps scan-out buffers through them (patches 0151, 0152: the 4 MiB carveouts are dropped and gralloc uses the system heap); both host-built only, not run on a phone |
-| Display interrupt masks | partly | not verified | Written without a lock on SMP. Found by review; no failure observed |
+| Display interrupt masks | partly | host test | The DSI_INT_CTRL updates (handler, polling paths, storm mask, first mask write) take the IRQ spinlock on SMP (patch 0154). Found by review; no failure was observed, and it is not verified on a phone |
 
 ## Input
 

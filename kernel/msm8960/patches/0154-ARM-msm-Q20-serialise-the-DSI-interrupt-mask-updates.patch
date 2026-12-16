@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 03:35:24 +0000
+Subject: [PATCH] ARM: msm: Q20: serialise the DSI interrupt mask updates
+
+board-q20-display.c changes DSI_INT_CTRL (the interrupt mask register) by
+read-modify-write from the interrupt handler, from the polling paths of
+q20_fb_dsi_wait_dma() and q20_fb_frame(), and from
+q20_fb_dsi_mdp_mask() and the storm mask.  Only the last two and the
+handler's first update took q->irq_lock; the polling updates and the
+storm mask did not, so on SMP a poll could write back a stale mask and
+lose the handler's clear (or unmask "MDP done" again after it was masked).
+Found by review; no failure was seen on a phone.
+
+BB10's DSI HAL does the same bare read-modify-write: libhaldsi_asic_AF.so
+HAL_DSI_SetInterruptsEnabled and HAL_DSI_ClrInterruptStatus read
+DSI1_INT_CTRL (0x10C) and write it back with no lock, so the serialisation
+belongs to the caller.  Take q->irq_lock (irqsave) around every
+DSI_INT_CTRL update after the interrupt is requested, and around the
+initial mask write that races with the first interrupt.
+---
+ arch/arm/mach-msm/board-q20-display.c | 33 ++++++++++++++++++++++++++++-----
+ 1 file changed, 28 insertions(+), 5 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-display.c b/arch/arm/mach-msm/board-q20-display.c
+index fc5674e..6f260d1 100644
+--- a/arch/arm/mach-msm/board-q20-display.c
++++ b/arch/arm/mach-msm/board-q20-display.c
+@@ -1457,7 +1457,12 @@ static irqreturn_t q20_fb_dsi_isr(int irq, void *data)
+ 	if (st & DSI_INT_DMA_DONE)
+ 		q->n_dsi_dma++;
+ 	if (q20_fb_storm(irq, "DSI")) {
++		unsigned long flags;
++
++		/* the same mask register as the polling paths below */
++		spin_lock_irqsave(&q->irq_lock, flags);
+ 		dsi_w(0, DSI_INT_CTRL);
++		spin_unlock_irqrestore(&q->irq_lock, flags);
+ 		q->dsi_irq_on = false;
+ 	}
+ 	wake_up(&q->wq);
+@@ -1589,10 +1594,16 @@ static int q20_fb_dsi_wait_dma(unsigned int before)
+ 		/* the interrupt may be the part that does not work */
+ 	}
+ 	for (;;) {
+-		u32 st = dsi_r(DSI_INT_CTRL);
++		unsigned long flags;
++		u32 st;
+ 
+-		if (st & DSI_INT_DMA_DONE) {
++		/* the interrupt handler changes the same mask register */
++		spin_lock_irqsave(&q->irq_lock, flags);
++		st = dsi_r(DSI_INT_CTRL);
++		if (st & DSI_INT_DMA_DONE)
+ 			dsi_w((st & DSI_INT_MASKS) | DSI_INT_DMA_DONE, DSI_INT_CTRL);
++		spin_unlock_irqrestore(&q->irq_lock, flags);
++		if (st & DSI_INT_DMA_DONE) {
+ 			q->last_dsi_st = st;
+ 			if (q->dsi_irq_on)
+ 				pr_warn("dsi: DMA done seen by polling, not by interrupt\n");
+@@ -1990,9 +2001,13 @@ static int q20_fb_step_dsi(void)
+ 				requested = true;
+ 		}
+ 		if (requested) {
++			unsigned long flags;
++
+ 			q->dsi_irq_on = true;
+-			/* "MDP done" is unmasked per frame */
++			/* "MDP done" is unmasked per frame; the handler may run already */
++			spin_lock_irqsave(&q->irq_lock, flags);
+ 			dsi_w(DSI_INT_DMA_MASK | DSI_INT_ERROR_MASK, DSI_INT_CTRL);
++			spin_unlock_irqrestore(&q->irq_lock, flags);
+ 		}
+ 	}
+ 	q->dsi_ready = true;
+@@ -2439,10 +2454,18 @@ static int q20_fb_frame(bool verbose)
+ 			}
+ 		}
+ 		if (!q->dsi_irq_on) {
++			unsigned long flags;
++			u32 dst;
++
++			/* the interrupt handler changes the same mask register */
++			spin_lock_irqsave(&q->irq_lock, flags);
+ 			st = dsi_r(DSI_INT_CTRL);
+-			if (st & DSI_INT_MDP_DONE) {
++			dst = st;
++			if (st & DSI_INT_MDP_DONE)
+ 				dsi_w((st & DSI_INT_MASKS) | DSI_INT_MDP_DONE, DSI_INT_CTRL);
+-				q->last_dsi_st = st;
++			spin_unlock_irqrestore(&q->irq_lock, flags);
++			if (dst & DSI_INT_MDP_DONE) {
++				q->last_dsi_st = dst;
+ 				q->n_dsi_mdp++;
+ 			}
+ 		}
