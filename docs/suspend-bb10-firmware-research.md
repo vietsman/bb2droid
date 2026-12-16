@@ -890,3 +890,48 @@ magic; after the boot sector the data is compressed or encrypted
 (random-looking, with occasional plaintext log fragments such as a QNX
 `SERVICE imagefs:` boot log at 2.56 GiB in).  No RPM image is visible in
 it.
+
+## The RPM log ring is AP-readable (2026-12-15)
+
+REA of `rpm_pdbg_init` in `libamss_asic_8960.so` (through `mmap_device_io`)
+found the addresses the BB10 RPM debug files use:
+
+| What | Physical address | Size |
+|---|---|---|
+| RPM log ring (`/rpm/ulog`) | `0x0010c000` | `0x1c00` |
+| RPM message RAM | `0x00108000` | `0xc` (the driver maps one page) |
+| RPM master stats | `0x0010bb00` | `0x20` |
+| MPM block (`/mpm/*`) | `0x00200000` | `0x1000` |
+
+The ring layout (`rpm_ulog_cb`, `rpmlog_read_index`): read index at
+`+0x80`, write index at `+0x84`, messages from `+0xa0`; each message is
+`{u32 sclk timestamp, u32 format id, u32 args[5]}` with a length word
+before it, padded to 4 bytes.  Messages wrap at `0x1800`.
+
+`rpmlog_parse_message` decodes the format ids with the format table in
+the same library.  The ids that matter for suspend (decoded with their
+argument tables from `FUN_0004d870`):
+
+| id | message |
+|---|---|
+| 0x11/0x12/0x13/0x14 | `rpm_bringup_req/shutdown_req/bringup_ack/shutdown_ack (master, core)` |
+| 0x15 | `rpm_master_set_transition (master) (leaving set) (entering set)` |
+| 0x1d | `rpm_xo_shutdown_enter/exit (count, planned_duration)` |
+| 0x1e | `rpm_vdd_min_enter/exit` |
+| 0x1f | `rpm_mpm_wakeup_ints (interrupts: "<name>")` |
+| 0x20 | `rpm_request_queued (master, index)` |
+| 0x22 | `rpm_transition_queued (master, scheduled, deadline)` |
+| 0x24 | `rpm_master_set_transition_complete (master)` |
+| 0x25 | `rpm_timed_transition (master, from set, to set, deadline)` |
+| 0x26 | `rpm_halt_enter/exit` |
+| 0x40 | `rpm_master_transition_bypass (master, cores awake, wakeup time)` |
+
+Argument name tables (index in `FUN_0004d870`): 0 = sets
+(`Active Set`, `Sleep Set`), 7 = resources, 8 = masters (`APSS`, `MSS SW`,
+`LPASS`, `RIVA`, `DSPS`), 9 = the 64 MPM pins (`5 = PM8921 user irq
+(gpio 104)`, `1 = touchscreen pen irq (gpio 46)`, ...).
+
+This makes the RPM's own view observable from Linux for the first time:
+a suspend's Sleep Set transition and any MPM wake attribution can be read
+from `0x0010c000` with `/dev/mem` after the suspend (the ring survives
+while the RPM runs; it is not cleared by the AP resuming).
