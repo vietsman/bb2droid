@@ -136,9 +136,9 @@ power collapse modes are marked unsupported in the sleep-mode table at every boo
 GPIO (default 104) every 20 ms for 10 s. While WFI is on, each other CPU gets an IPI every 10 s; a
 CPU that misses a round is logged and WFI goes off again.
 
-### Deep suspend (both Android configurations; latest key-wake test not run on a phone yet)
+### Deep suspend (both Android configurations; key wake still absent on the phone)
 
-`CONFIG_Q20_SUSPEND` (`arch/arm/mach-msm/board-q20-suspend.c`, patches 0146-0212) implements the
+`CONFIG_Q20_SUSPEND` (`arch/arm/mach-msm/board-q20-suspend.c`, patches 0146-0214) implements the
 suspend path BB10 uses: RPM-assisted power collapse with the SPMs, BB10's exact RPM sleep set,
 the MPM wakeup map and a TrustZone warm-boot address.  It is built in both
 `q20_android_defconfig` and `q20_android_test_defconfig`; it remains hidden from the minimal
@@ -195,8 +195,14 @@ still caps its request at 20 s.
 
 Host state: patches 0209-0212 fixed the release kernel build of this path (its Kconfig
 dependency had still required the test initramfs), the PMIC/MPM init ordering, the released
-key latch, the deep defaults and the minimal kernel build.  The on-phone key-wake test with
-patch 0208 is still pending; see [`docs/suspend-test-plan.md`](../../docs/suspend-test-plan.md).
+key latch, the deep defaults and the minimal kernel build.  Patch 0213 fixes a GPU handoff
+hang seen on the first G23 boot (a GPU left powered on by BB10 was not power-cycled; kgsl then
+hung in `adreno_idle`), and patch 0214 adds the runtime RPM level cap
+(`/sys/module/rpm_resources/parameters/q20_rpm_levels_now`).  The G23 runs on the phone
+confirmed that suspend/resume works at RPM levels 4-7 with a timer, but a Power press during
+the sleep still does not wake the AP (MPM pending 0 for every detect/polarity word, BB10's
+exact MPM words, and a pad-driven GPIO 104 with all pins enabled); see
+[`docs/suspend-test-plan.md`](../../docs/suspend-test-plan.md).
 
 ### Torch through the MAX77387 (test configuration)
 

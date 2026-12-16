@@ -1,0 +1,155 @@
+From aeb213bf01c773c64233078cd272e2144832c9a8 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 20:01:35 +0000
+Subject: [PATCH] ARM: msm: Q20: power-cycle a GPU left on by BB10 before kgsl
+
+When BB10 hands the phone over while its GPU is still active, the GPU
+power domain is found on and unclamped: GFX3D_GFS_CTL 0x31f (enable and
+retention set), GFX3D_CC with CC_RETAIN set, and RBBM_STATUS 0x80050110
+(GUI_ACTIVE, MH_BUSY, CP_NRT_BUSY and HIRQ_PENDING set).  The power step
+used to skip the footswitch sequence for that state and the reset step
+only pulsed the core reset, which did not clear the busy state.  kgsl's
+first open (surfaceflinger) then waited 20 s in adreno_idle for the
+ringbuffer ("spun too long waiting for RB to idle"), entered the
+fault-tolerance snapshot and hung in snapshot_capture_mem_list until the
+watchdog panic.  The same RBBM_STATUS and stack appear in the current
+rpmtest22 RAM console and in an earlier dev-image RAM console; healthy
+boots, where BB10 left GFS_CTL 0x3f (domain off, clamp on), ran the
+footswitch_enable sequence and read RBBM_STATUS 0x110.
+
+If the domain is found on and unclamped, collapse it first the way
+footswitch-8x60.c's footswitch_disable does: switch gfx3d_clk to its
+27 MHz PXO reset rate, clear CC_RETAIN and the GFS retention bit, assert
+the gfx3d_p and core resets, clamp the I/O, and turn the rail off.  Check
+that enable and retention are clear, then run the existing
+footswitch_enable sequence.  Clear the GFS retention bit there too when
+present.  The GPU now comes up from power-on reset in both handoff
+states, and the header comment describes the power cycle.
+---
+ arch/arm/mach-msm/board-q20-gpu.c | 76 ++++++++++++++++++++++++++++++++-------
+ 1 file changed, 64 insertions(+), 12 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-gpu.c b/arch/arm/mach-msm/board-q20-gpu.c
+index 5056d4c..b6ef8f2 100644
+--- a/arch/arm/mach-msm/board-q20-gpu.c
++++ b/arch/arm/mach-msm/board-q20-gpu.c
+@@ -44,10 +44,18 @@
+  *           mux does not switch away from a bank whose source (PLL2) is
+  *           stopped.  A core clock found running is moved by programming
+  *           the other bank and switching.
+- *   power   only when the domain is off or clamped: footswitch_enable() of
+- *           footswitch-8x60.c (core clock at 27 MHz from PXO, resets
+- *           asserted, enable, clamp off, resets released, the core reset
+- *           once more), then the core step's rate again.
++ *   power   footswitch_enable() of footswitch-8x60.c (core clock at 27 MHz
++ *           from PXO, resets asserted, enable, clamp off, resets released,
++ *           the core reset once more), then the core step's rate again.
++ *           When BB10 left the domain on and unclamped (its GPU still
++ *           active, GFS_CTL 0x31f and RBBM_STATUS 0x80050110 with
++ *           GUI_ACTIVE set), the step first collapses it the way
++ *           footswitch_disable() does (27 MHz, retention off in GFX3D_CC
++ *           and GFS_CTL, resets asserted, clamp on, rail off).  The core
++ *           reset pulse alone does not clear that busy state, and kgsl's
++ *           first open then waits 20 s for the ringbuffer and hangs in
++ *           the fault-tolerance snapshot; the power cycle brings the GPU
++ *           up from the same reset state as a clean BB10 handoff.
+  *   reset   releases the gfx3d_p and imem_p resets if they are asserted and
+  *           pulses the core reset with the clock running, as
+  *           msm8960_clock_post_init() does (board_q20_gpu.core_reset=0: no
+@@ -195,6 +203,7 @@
+ #define RST_AHB_IMEM		BIT(8)
+ #define RST_CORE_GFX3D		BIT(12)
+ #define GFS_ENABLE		BIT(8)
++#define GFS_RETAIN		BIT(9)
+ #define GFS_CLAMP		BIT(5)
+ 
+ /* gfx3d_clk: rcg_clk gfx3d_clk and bmnd_info_gfx3d of clock-8960.c */
+@@ -831,26 +840,70 @@ static int q20_gpu_step_power(void)
+ {
+ 	struct q20_gpu_dev *q = &q20gpu;
+ 	u32 gfs = mm_r(MM_GFX3D_GFS_CTL), cc;
++	bool collapsed = false;
+ 	int rc;
+ 
+ 	q->domain_switched = false;
+ 	if ((gfs & (GFS_ENABLE | GFS_CLAMP)) == GFS_ENABLE) {
+-		pr_info("power: the GPU power domain is on as BB10 left it (GFX3D_GFS_CTL 0x%x): nothing written\n",
++		pr_info("power: the GPU power domain is on as BB10 left it (GFX3D_GFS_CTL 0x%x): collapsing it first\n",
+ 			gfs);
+-		goto retain;
++		if (!q->core_ready) {
++			pr_err("power: the domain is on (GFX3D_GFS_CTL 0x%x) and the core clock is not up\n",
++			       gfs);
++			return -EIO;
++		}
++		/* gfx3d_fs_data: core_clk at its reset rate (27 MHz). */
++		rc = q20_gpu_core_set(true);
++		if (rc)
++			return rc;
++		cc = mm_r(MM_GFX3D_CC);
++		if (cc & CC_RETAIN)
++			mm_w(cc & ~CC_RETAIN, MM_GFX3D_CC,
++			     "power: core memory retention off (b31)");
++		gfs = mm_r(MM_GFX3D_GFS_CTL);
++		if (gfs & GFS_RETAIN)
++			mm_w(gfs & ~GFS_RETAIN, MM_GFX3D_GFS_CTL,
++			     "power: footswitch retention off (b9)");
++		mm_w(mm_r(MM_SW_RESET_AHB) | RST_AHB_GFX3D, MM_SW_RESET_AHB,
++		     "power: gfx3d_p reset asserted (b10)");
++		mm_w(mm_r(MM_SW_RESET_CORE) | RST_CORE_GFX3D, MM_SW_RESET_CORE,
++		     "power: gfx3d core reset asserted (b12)");
++		udelay(10);
++		gfs = mm_r(MM_GFX3D_GFS_CTL);
++		mm_w(gfs | GFS_CLAMP, MM_GFX3D_GFS_CTL,
++		     "power: clamp on (b5)");
++		gfs = mm_r(MM_GFX3D_GFS_CTL);
++		mm_w(gfs & ~GFS_ENABLE, MM_GFX3D_GFS_CTL,
++		     "power: footswitch off (b8)");
++		udelay(20);
++		gfs = mm_r(MM_GFX3D_GFS_CTL);
++		pr_info("power: after the collapse: GFX3D_GFS_CTL 0x%x\n", gfs);
++		if (gfs & (GFS_ENABLE | GFS_RETAIN)) {
++			pr_err("power: the GPU power domain did not collapse (GFX3D_GFS_CTL 0x%x)\n",
++			       gfs);
++			return -EIO;
++		}
++		collapsed = true;
+ 	}
+ 	if (!q->core_ready) {
+ 		pr_err("power: the domain is off (GFX3D_GFS_CTL 0x%x) and the core clock is not up (step core first)\n",
+ 		       gfs);
+ 		return -EIO;
+ 	}
+-	pr_info("power: the GPU power domain is OFF or clamped (GFX3D_GFS_CTL 0x%x): footswitch_enable() sequence\n",
+-		gfs);
++	pr_info("power: the GPU power domain is %s (GFX3D_GFS_CTL 0x%x): footswitch_enable() sequence\n",
++		collapsed ? "OFF after the collapse" : "OFF or clamped", gfs);
+ 	/* gfx3d_fs_data: core_clk at its reset rate (27 MHz), iface_clk. */
+ 	q->core_ready = false;
+-	rc = q20_gpu_core_set(true);
+-	if (rc)
+-		return rc;
++	if (!collapsed) {
++		rc = q20_gpu_core_set(true);
++		if (rc)
++			return rc;
++	}
++	gfs = mm_r(MM_GFX3D_GFS_CTL);
++	if (gfs & GFS_RETAIN)
++		mm_w(gfs & ~GFS_RETAIN, MM_GFX3D_GFS_CTL,
++		     "power: footswitch retention off (b9)");
++	gfs = mm_r(MM_GFX3D_GFS_CTL);
+ 	mm_w(mm_r(MM_SW_RESET_AHB) | RST_AHB_GFX3D, MM_SW_RESET_AHB,
+ 	     "power: gfx3d_p reset asserted (b10)");
+ 	mm_w(mm_r(MM_SW_RESET_CORE) | RST_CORE_GFX3D, MM_SW_RESET_CORE,
+@@ -886,7 +939,6 @@ static int q20_gpu_step_power(void)
+ 	if (rc)
+ 		return rc;
+ 	q->core_ready = true;
+-retain:
+ 	/* clk_set_flags(core_clk, CLKFLAG_RETAIN): memories keep state unclocked. */
+ 	cc = mm_r(MM_GFX3D_CC);
+ 	if (!(cc & CC_RETAIN))
+-- 
+2.7.4
+

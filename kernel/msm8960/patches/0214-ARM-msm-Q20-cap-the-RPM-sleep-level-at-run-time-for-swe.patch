@@ -1,0 +1,68 @@
+From 96861b21ccb6bdcab5eab9eca3945cbaad19cbe6 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:10:13 +0000
+Subject: [PATCH] ARM: msm: Q20: cap the RPM sleep level at run time for sweeps
+
+The RPM sleep levels the boot makes available (q20_rpm_levels=) are fixed
+at init, so comparing levels needed a reboot and a new boot bundle for
+each one.  Add q20_rpm_levels_now (module parameter of rpm_resources, 0 =
+no cap): msm_rpmrs_lowest_limits skips every level above the cap, and
+while the cap is set it logs the level it chose.  One Android boot can
+then sweep levels, for example the PXO-on levels 4 and 5 against the
+PXO-off 6 and 7, with several suspend/resume cycles each.  The default
+keeps the previous behaviour.
+---
+ arch/arm/mach-msm/rpm_resources.c | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/arch/arm/mach-msm/rpm_resources.c b/arch/arm/mach-msm/rpm_resources.c
+index 01c89f4..d4c03c3 100644
+--- a/arch/arm/mach-msm/rpm_resources.c
++++ b/arch/arm/mach-msm/rpm_resources.c
+@@ -994,6 +994,19 @@ s32 msm_cpuidle_get_deep_idle_latency(void)
+ 	return best->latency_us - 1;
+ }
+ 
++#ifdef CONFIG_Q20_SUSPEND
++/*
++ * q20_rpm_levels_now: test aid.  The number of RPM sleep levels the boot
++ * made available (q20_rpm_levels=) is fixed at init; this caps the level
++ * that lowest_limits may pick, so one Android boot can sweep levels (for
++ * example PXO-on levels 4 and 5 against the PXO-off 6 and 7) with
++ * /sys/module/rpm_resources/parameters/q20_rpm_levels_now.  0: no cap.
++ * Every suspend logs the level it chose while the cap is set.
++ */
++static int q20_rpm_levels_now;
++module_param_named(q20_rpm_levels_now, q20_rpm_levels_now, int, 0644);
++#endif
++
+ static void *msm_rpmrs_lowest_limits(bool from_idle,
+ 		enum msm_pm_sleep_mode sleep_mode,
+ 		struct msm_pm_time_params *time_param, uint32_t *power)
+@@ -1017,6 +1030,10 @@ static void *msm_rpmrs_lowest_limits(bool from_idle,
+ 
+ 		modify_event_timer = false;
+ 
++#ifdef CONFIG_Q20_SUSPEND
++		if (q20_rpm_levels_now > 0 && i >= q20_rpm_levels_now)
++			continue;
++#endif
+ 		if (!level->available)
+ 			continue;
+ 
+@@ -1086,6 +1103,12 @@ static void *msm_rpmrs_lowest_limits(bool from_idle,
+ 		pr_info("q20 diag: no best level mode %d count %d latency %u sleep %u\n",
+ 			sleep_mode, msm_rpmrs_level_count,
+ 			time_param->latency_us, time_param->sleep_us);
++#ifdef CONFIG_Q20_SUSPEND
++	if (q20_rpm_levels_now)
++		pr_info("q20: rpm sweep: cap %d of %d, chose level %d\n",
++			q20_rpm_levels_now, msm_rpmrs_level_count,
++			best_level ? (int)(best_level - msm_rpmrs_levels) + 1 : 0);
++#endif
+ 	return best_level ? &best_level->rs_limits : NULL;
+ }
+ 
+-- 
+2.7.4
+

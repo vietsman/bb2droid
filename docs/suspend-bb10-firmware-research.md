@@ -694,3 +694,49 @@ secure-watchdog calls in the suspend path; it only imports
 cannot prove how the TFT watchdog (53 s) and TZ secure watchdog (~600 s) are
 paused across a true BB10 deep sleep; Linux tests keep `q20_tft=off` and stay
 below 600 s until the phone test can confirm long-suspend behavior.
+
+## G23 on the phone: MPM pin 5 does not wake the AP (2026-12-15)
+
+Repeated suspend/resume cycles with the test kernel of patches 0001-0214
+confirm that the deep sleep itself works: the MPM counter at 0x00200024
+gives the requested wall time for a timer (5.13 s for 5 s, 15.2-15.9 s
+for 15 s, 31 s for 30 s) and CPU1 is back online after every resume.  The
+same boot swept the RPM level with the new runtime cap (`q20_rpm_levels_now`,
+patch 0214): levels 7, 6, 5 and 4 (PXO off/off/on/on) all slept the full
+timer.  A power key press during the sleep never ended it early.
+
+What was tried for the key wake (a 15 s fallback timer in every cycle, the
+press made after a cue while the AP was asleep):
+
+* all four MPM detect/polarity combinations for pin 5
+  (level low, falling, rising, level high), enable mask pin 5 only;
+* BB10's exact captured MPM request words (enable 0x600102a0/0x00416492,
+  detect 0x9ffffd5f/0x01bfbfef, polarity 0xfffefddf/0xfffebbed), written
+  by the kernel and left in place with `q20_skip=1`;
+* the GPIO 104 pad driven low from the AP (TLMM output) with every MPM
+  pin enabled as level-low, at RPM level 7; and the same with BB10's
+  words.
+
+Every cycle woke on the timer; `msm_mpm_exit_sleep: pending.0` was 0 each
+time, and the RPM acknowledge page mirrored each request (for example
+enable 0x02000020, detect 0).  So the AP's MPM requests reach the RPM, but
+the MPM never records the PMIC IRQ input, not even as a static level.
+
+Things that are not the cause:
+
+* the press: the PMIC latch reports it after the wake (`key 116 down/up`),
+  and GPIO 104 reads low while the keypad poll is off;
+* the AP-side GPIO path: with the pad driven low, the TLMM
+  direct-connect slot 2 (GPIO 104, apps, active low - BB10's own setting)
+  asserts GIC IRQ 38;
+- the MPM block registers: 0x00200000-0x0020003c read the same under
+  BB10 and Android (only the free-running counter differs);
+* PXO and the RPM sleep level (above), and Android's autosuspend (manual
+  `mem` was used as well).
+
+The remaining difference is outside the AP's request page: the RPM
+firmware's MPM/wake handling or the board's MPM input mapping.  BB10's
+long-suspend mode also has `mpm_warmup.slow_warmup`, which Linux does not
+implement.  Verifying either needs the RPM firmware itself (not in this
+repository) or a BB10-side experiment that identifies the real MPM input
+of the PMIC IRQ.

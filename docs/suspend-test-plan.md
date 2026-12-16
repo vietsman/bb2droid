@@ -105,7 +105,7 @@ CPU1 collapse.  It is the RPM timer/wake source.
 | **G20** | done | Pre-latch GPIO 104 low, then 10 s suspend | one CPU0 collapse | Slept 10.85 s by MPM counter, pending 0; GPIO 104 stayed low until the script restored it; no early wake from the latched line. |
 | **G21** | done | Fresh Power press during 20 s suspend (rpmtest19), GPIO 104 pre-latched low | one CPU0 collapse | 20.2 s MPM delta, pending 0; the fresh press did not wake the AP, timer did. |
 | **G22** | done | Patch 0207 baseline with `mpm.q20_mask=32 q20_clear=-1 mpmfirst=0`, 5 s timer | one CPU0 collapse | Completed after ~5.3 s MPM delta, pending 0; baseline for patch 0208. |
-| **G23** | pending phone | Patch 0208-0212 + `android-rpmtest22.json` (`q20_bl=on`) | one CPU0 collapse, then normal Android screen-off cycles | MPM request words/pending, key-wake with fresh press, normal screen-off autosuspend, key event delivery, CPU1 online, repeated cycles |
+| **G23** | done (key wake failed) | Patch 0208-0214 + `android-rpmtest22.json` (`q20_bl=on`) | one CPU0 collapse, then repeated cycles | Patch 0213 fixed a separate GPU handoff hang. Suspend/resume works at RPM levels 4-7 (MPM wall time = requested timer) with CPU1 back online. A Power press during sleep never woke the AP, with all four detect/polarity combinations, BB10's exact MPM words, and the pad of GPIO 104 driven low with every MPM pin enabled as level-low. MPM pending stayed 0 and the RPM ack page accepted every request. See "G23 results". |
 | **B0** | done (live BB10 capture) | BB10 reference suspend | captured by unplug/replug and power press | Live sleep set, PXO/MPM mode, RPM shutdown/33 ms timer, TZ record |
 
 G2 and G3 are conditional; they should not become separate boots unless
@@ -293,6 +293,40 @@ then check:
 5. If key wake fails, read the `before-sc`/`after-sc` MPM enable/detect/polarity/
    pending words and the PMIC block 6 status/IT latch from the RAM console before
    changing anything; do not guess the next mask.
+
+## G23 results (2026-12-15)
+
+Run on the eMMC phone with the test kernel from patches 0001-0214 and
+`android-rpmtest22.json`.  Android booted and ran with `sys.boot_completed=1`,
+CPU1 online, the backlight registered and no wakelocks held.
+
+- **A GPU handoff hang, not suspend.**  The first boot reset itself with
+  `adreno_idle: spun too long waiting for RB to idle`, a fault-tolerance
+  snapshot stuck in `snapshot_capture_mem_list` and a watchdog panic.  The
+  GPU had been handed over powered on (GFS_CTL 0x31f, RBBM_STATUS
+  0x80050110 with GUI_ACTIVE) and the bring-up only pulsed the core reset.
+  Patch 0213 collapses such a domain and powers it up again.  The next boot
+  found the GPU off and was normal; the active-GPU case has not been seen
+  again yet.
+- **Suspend and resume work.**  Repeated manual suspends slept the
+  requested MPM wall time and returned with CPU1 online: 5.13 s for a 5 s
+  timer, 15.2-15.9 s for 15 s, 31 s for 30 s.  Patch 0214 caps the RPM
+  level at run time; levels 7, 6, 5 and 4 (PXO off/off/on/on) all slept the
+  full timer.
+- **A Power press during the sleep never woke the AP.**  MPM pending was 0
+  at every exit, with: all four detect/polarity combinations for pin 5;
+  BB10's exact captured MPM words (enable/detect/polarity, both register
+  words); and the GPIO 104 pad driven low from the AP with every MPM pin
+  enabled as level-low.  The RPM acknowledge page accepted each request.
+  The PMIC latch does report the press after the timer wake, and the TLMM
+  direct-connect slot 2 (GPIO 104, apps, active low) asserts its GIC IRQ 38,
+  so the press reaches the AP's GPIO logic.  The MPM block registers at
+  0x00200000 match BB10's capture.
+- **Not the explanation:** PXO off during sleep, the RPM sleep level, the
+  MPM detect/polarity words, the MPM enable mask, and Android's autosuspend.
+  The remaining difference is inside the RPM's MPM/wake handling or the
+  board's MPM input mapping, neither of which the AP-side request page
+  reaches.
 
 ## B0 procedure (physical input) — historical
 
