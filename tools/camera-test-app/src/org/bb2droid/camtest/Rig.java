@@ -171,7 +171,10 @@ final class Rig {
     }
 
     void record(boolean on) {
-        post(() -> on ? doRecordStart() : doRecordStop());
+        post(() -> {
+            if (on) doRecordStart();
+            else doRecordStop();
+        });
     }
 
     private void post(Runnable r) {
