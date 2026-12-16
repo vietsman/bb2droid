@@ -881,3 +881,12 @@ memory, not the 4 KB AP-visible message RAM (the last ulog index is absent
 from a simultaneous 0x00108000 dump), so it cannot be read from Android;
 and a Linux session ends in a full reset that also resets the RPM, so its
 log cannot be read afterwards.
+
+**The 2.42 GiB chunk.**  Carved from the autoloader (QCFM chunk 4 of the OS
+package) it starts with the x86 QNX boot sector of a disk image, but holds
+no QNX6 or QNX4 superblock (`0x68191122` little- or big-endian, QNX4
+`0x00011954`), no startup header that validates, and no RIM filesystem
+magic; after the boot sector the data is compressed or encrypted
+(random-looking, with occasional plaintext log fragments such as a QNX
+`SERVICE imagefs:` boot log at 2.56 GiB in).  No RPM image is visible in
+it.
