@@ -965,3 +965,13 @@ BB10 the RPM had a scheduled wake deadline for the transition, while the
 Linux request is queued with `scheduled: "no"` and wakes from the
 TRIGGER_TIMED resource.  Whether that difference matters for the MPM
 wake cannot be decided from the AP side.
+
+A second capture with a real Power press during the sleep shows the same
+picture.  The transition was scheduled this time
+(`rpm_transition_queued (master: APSS) (scheduled: "yes") (deadline:
+0x041a63bb)`, about 20 s after entry), the PMIC pin was asserted during
+the sleep, and there is still no `rpm_mpm_wakeup_ints` entry before the
+`leaving: Sleep Set` transition and bringup: the MPM never latched the
+pin, so the RPM woke on the deadline.  The AP-side MPM words are
+identical to BB10's, so the remaining difference is in the MPM input or
+the RPM's handling of it.
