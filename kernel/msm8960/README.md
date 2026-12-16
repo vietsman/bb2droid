@@ -268,7 +268,9 @@ and, at runtime, only the exposure, gain and lens registers BB10 writes at runti
 ranges (`q20_cap_rt`, checked by `check-image.py` item 8c2). The SoC side: the camera clocks (found
 off as BB10 leaves them, written back as found afterwards), the VFE footswitch as
 `footswitch-8x60.c` does it, CSIPHY and CSID with BB10's register values, ISPIF and the VFE as the
-vendor VFE32 code sets up an RDI0 dump, and SCTLR.M of the VFE SMMU's context banks when found on.
+vendor VFE32 code sets up an RDI0 dump, and SCTLR.M of the VFE SMMU's context banks when found on
+(with `q20_camera_iommu=on` the SMMU is registered and the buffers are mapped through it instead,
+see below).
 The five ISPIF clocks run as `msm_ispif.c` enables them for 8960, and for the front camera CSI0 runs
 beside CSI1 while the pix/rdi muxes point at CSID1 (both inputs of these muxes must run when they
 switch; BB10 does the same). Before the VFE, its SMMU, a CSID, a CSIPHY or the ISPIF is touched (also
@@ -489,6 +491,27 @@ every board revision takes the same path.  The PMIC LDO that BB10 toggles first 
 Linux regulator driver here and is not written, so the switch alone may not produce VBUS.
 `q20_android_test_defconfig` enables `CONFIG_USB_EHCI_HCD` and `CONFIG_USB_EHCI_MSM`;
 `CONFIG_USB_OTG` stays off (its HNP code does not build in this tree).
+
+### Camera through the VFE SMMU (`q20_camera_iommu=on`, test configuration, not run on a phone)
+
+The capture driver takes its buffers from the kernel's default CMA area and hands the VFE their
+physical addresses.  That area is 16 MiB by default (the development boot configuration passes
+`cma=64M`), while a rear full-resolution still is 9.6 MiB a buffer and V4L2 wants two, and a
+pinned page in the area makes every range busy (the allocation is bounded to
+`Q20_CAP_CMA_TRIES` ranges); full-resolution rear stills therefore fall back to preview size.
+
+BB10 writes the VFE output through the VFE SMMU (`smmu_target_config_asic_8960.so`: 0x07900000,
+IRQs 86/85, context banks `Image_Write`/`Image_Read`), which is `devices-iommu.c`'s
+`msm_device_iommu_vfe` with `vfe_imgwr` (CB0, MIDs 2-8) and `vfe_misc` (CB1, MIDs 0, 1, 9).
+`board-q20-camera-capture.c` (patch 0155) adds `q20_camera_iommu=on`: its `smmu` step, which
+already runs the SMMU clocks, registers the VFE SMMU and attaches both context banks to one
+domain, and the capture buffers become scattered pages (`vmalloc_user()`, contiguous only in the
+CPU's view) mapped at I/O virtual addresses from 0x60000000.  The VFE is programmed with the IOVA
+instead of the physical address, so neither the 16 MiB CMA area nor a contiguous range is needed.
+The SMMU clocks stay on after the first use, because buffers are mapped and unmapped outside the
+camera's power-on window.  It is on by default where the capture driver is built (the test
+configuration), so `q20_cam=v4l2` alone gets the SMMU buffers; `q20_camera_iommu=off` gives the
+CMA path and the physical addresses back.
 
 `q20_display_iommu=on` does the same for the two MDP SMMUs (patch 0151): BB10's
 `smmu_target_config_asic_8960.so` has `SMMU_MDP4_0`/`_1` at 0x07500000/0x07600000 (IRQs 96/95

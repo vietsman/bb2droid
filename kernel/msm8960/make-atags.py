@@ -421,6 +421,7 @@ SWITCH_OPTIONS = {
     'q20_gpu_scale': (('Q20_GPU',), ('off',)),
     'q20_gpu_iommu': (('Q20_GPU',), ('off',)),
     'q20_display_iommu': (('Q20_GPU',), ('off',)),
+    'q20_camera_iommu': (('Q20_GPU',), ('off',)),
     'q20_rail_pmic': (('Q20_GPU', 'Q20_CLK_MEASURE'), ('off',)),
     'q20_clkmeas': (('Q20_CLK_MEASURE',), ('off',)),
     'q20_mmfab': (('Q20_CLK_MEASURE',), ()),
@@ -619,6 +620,8 @@ def check(blob, opt):
                 warns.append('q20_gpu_iommu=on with kgsl.mmutype=%s: kgsl keeps the GPU\'s own MMU' % _mmu[-1])
         if w.startswith('q20_display_iommu=') and w.split('=', 1)[1] not in ('on', 'off'):
             errs.append('q20_display_iommu must be on or off: %s' % w)
+        if w.startswith('q20_camera_iommu=') and w.split('=', 1)[1] not in ('on', 'off'):
+            errs.append('q20_camera_iommu must be on or off: %s' % w)
         if w.startswith('q20_usb_host=') and w.split('=', 1)[1] not in ('on', 'off'):
             errs.append('q20_usb_host must be on or off: %s' % w)
         # board-q20-batt.c. The charge limits (4350 mV, 1250 mA, 6-53 degrees C) are kernel constants;
@@ -1349,6 +1352,10 @@ def cmd_selftest(_args):
        'good q20_display_iommu')
     ok(errs_of(b, 'nosmp q20_display_iommu=yes') and errs_of(b, 'nosmp q20_display_iommu='),
        'bad q20_display_iommu')
+    ok(errs_of(b, 'nosmp q20_gpu=kgsl q20_camera_iommu=on') == [] and errs_of(b, 'nosmp q20_camera_iommu=off') == [],
+       'good q20_camera_iommu')
+    ok(errs_of(b, 'nosmp q20_camera_iommu=yes') and errs_of(b, 'nosmp q20_camera_iommu='),
+       'bad q20_camera_iommu')
     ok(any('keeps the GPU' in w for w in check(encode(b, 'q20_gpu=kgsl q20_gpu_iommu=on kgsl.mmutype=gpummu'), base)[1]),
        'q20_gpu_iommu=on with kgsl.mmutype=gpummu warns')
     # board-q20-batt.c

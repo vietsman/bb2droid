@@ -13,6 +13,11 @@ are in UTC.
 
 ### Added
 
+- Q20 camera through the VFE SMMU (`q20_camera_iommu`, test kernel): capture buffers become
+  scattered pages mapped at I/O virtual addresses instead of contiguous CMA blocks, so
+  full-resolution rear stills are no longer limited by the CMA area. On by default where the
+  capture driver is built; `q20_camera_iommu=off` keeps the CMA path. Host-built only, not run
+  on a phone.
 - Q20 USB host mode (`q20_usb_host=on`, test kernel, opt-in): the OTG transceiver can switch
   to host from debugfs, the EHCI host controller is registered and VBUS is switched on TLMM 98
   (no ID pin, so all board revisions). The PMIC LDO of BB10's path is not driven. Off by
