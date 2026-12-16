@@ -474,10 +474,12 @@ SMMUs stay as BB10 left them and kgsl uses the GPU's own MMU.
 `smmu_target_config_asic_8960.so` has `SMMU_MDP4_0`/`_1` at 0x07500000/0x07600000 (IRQs 96/95
 and 94/93, context banks `RD_YCbCr` and `RDWR_RGB_Contig_YCbCr`), matching
 `msm_device_iommu_mdp0/1` and `mdp_port{0,1}_cb{0,1}`.  The display's `smmu` step registers
-them, attaches the four context banks to one domain and identity-maps the frame buffer, the
-RGB888 copy and the scan-out buffers, so every MDP register keeps its address while the fetches
-are translated.  The buffers are still carveouts; moving the scan-out buffers to the system
-heap is the next step.  Off by default and not run on a phone.
+them, attaches the four context banks to one domain and identity-maps the frame buffer and
+the RGB888 copy.  With it the four 4 MiB scan-out carveouts are gone (patch 0152): no scan
+buffers are allocated, so gralloc uses the system heap, and a flipped ION buffer is attached to
+the q20-fb device and mapped into the MDP domain on first use (fixed IOVA per slot, cached,
+least recently used evicted but never the one on screen, all dropped when the last /dev/fb0
+user closes); RGB1 reads the IOVA.  Off by default and not run on a phone.
 
 ### Slower polls while the screen is blanked (test configuration, not run on a phone yet)
 
