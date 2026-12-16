@@ -740,3 +740,58 @@ long-suspend mode also has `mpm_warmup.slow_warmup`, which Linux does not
 implement.  Verifying either needs the RPM firmware itself (not in this
 repository) or a BB10-side experiment that identifies the real MPM input
 of the PMIC IRQ.
+
+## REA study of the MPM HAL (2026-12-15, Classic's own libraries)
+
+The three libraries were copied read-only from the rooted Classic
+`BLACKBERRY-C1A2` (`/proc/boot/libamss_asic_8960.so`,
+`powermgr_asic_8960.so`, `gpio_drv_asic_AF.so`).  Their SHA-256 equals the
+copies in `research/ifs_root`, so the earlier study used the Classic's
+build:
+
+| file | sha256 |
+|---|---|
+| `libamss_asic_8960.so` | `4fc9a015419e8211...` |
+| `powermgr_asic_8960.so` | `6ad5c78f3a269e77...` |
+| `gpio_drv_asic_AF.so` | `2440db4005f6832b...` |
+
+Findings (Ghidra through REA, provider `ghidra`):
+
+* **GPIO 104 is MPM pin 5.**  `gpioint_mapMPMWakeup` passes the GPIO number
+  to `mpmint_config_gpio_wakeup`, which calls `HAL_mpmint_IsGpioSupported`.
+  That function scans a 64-entry table reached through the pointer at
+  `0x5ef48` (the table is at `0x68720`); entry offset +4 is the GPIO number
+  and the entry index is the MPM pin.  Entry 5 is `68 2a` = GPIO 104.  The
+  table is the same one documented in the CAF `msm_mpm_irqs_m2a` table of
+  `devices-8960.c` (pin 5 = `MSM_GPIO_TO_INT(104)`).
+* **Trigger encoding.**  `FUN_0003f768(detect, polarity)` returns 0 for
+  level-low, 1 for level-high, 2 for falling edge, 3 for rising edge.
+  `gpioint_mapMPMWakeup` with the PMIC's trigger type 2 gives (0,0) =
+  level-low.  `HAL_mpmint_SetTrigger` writes the value into the table entry
+  and `HAL_mpmint_Enable` sets the enable bit.
+* **Register layout is Linux's.**  `HAL_mpmint_InitializeRegisterLayout(base)`
+  sets enable `base+0x9d8`, detect `base+0x9e0`, polarity `base+0x9e8`,
+  clear `base+0x9f0` and pending `base+0xdf8`; `vmpm_send_interrupt` writes
+  2 to APCS GCC + 8.  `HAL_mpmint_Mask_Enable/Disable/Clear` are only indexed
+  writes to those same enable/clear words.  So the Linux driver
+  (`mpm.c`) programs exactly the registers and values BB10 does.
+* **MPM hardware registers match.**  0x00200000-0x0020003c (the MPM block:
+  `MSM8960_RPM_MPM_PHYS = 0x00200000`, the counter at +0x24) read the same
+  under BB10 and Android, except the free-running counter.
+* **QNX's RPM handshake.**  `rpmsleep_end` copies the 0x308-byte sleep set
+  to RPM + 0x600, writes 0x80000 to RPM + 0x284, sends the message
+  interrupt, polls RPM + 0x204 bit 12, then writes 0x284 again.  This is
+  the `rpmsleepbit` sequence of patch 0203.  When it was enabled on the
+  phone this round, the suspend never returned and the phone was only
+  recovered by the TrustZone watchdog, so that switch needs more work
+  before it is used again.
+* **`mpm_warmup.slow_warmup`** appears in BB10's long-suspend mode strings
+  next to `pxo.shutdown` (powermgr).  It calls `HAL_mpm_SetXOWarmup`, whose
+  implementation is not in the OS image (only imported stubs are), like the
+  rest of the `HAL_mpm_*` family.
+
+Not available: the RPM firmware image itself.  The OS image has only the
+AP-side QNX libraries; the RPM code runs from the boot chain (eMMC boot
+areas `boot0`/`boot1` or a hidden region of `uda0`), which would have to be
+extracted from a phone and analyzed before the RPM's MPM wake decision can
+be read.
