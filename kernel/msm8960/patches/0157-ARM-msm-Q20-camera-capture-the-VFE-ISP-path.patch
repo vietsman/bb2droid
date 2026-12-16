@@ -12,16 +12,16 @@ written through write master 0.
 The register values and the module-enable bits were read from the VFE
 while BB10's camera ran on the Classic (VFE 3.3): the demosaic block from
 the front camera, the colour block from the rear.  The ABF block is not
-programmed (only part of it was recovered).  The variant is off by
-default; "echo var isp 1" with "echo path pix" turns it on.
+programmed (only part of it was recovered).  It is on by default;
+"echo var isp 0" turns it off.
 
 Signed-off-by: Alex Nguyen <alexviean@gmail.com>
 ---
- arch/arm/mach-msm/board-q20-camera-capture.c | 162 ++++++++++++++++++++++++++-
- 1 file changed, 157 insertions(+), 5 deletions(-)
+ arch/arm/mach-msm/board-q20-camera-capture.c | 164 ++++++++++++++++++++++++++-
+ 1 file changed, 158 insertions(+), 6 deletions(-)
 
 diff --git a/arch/arm/mach-msm/board-q20-camera-capture.c b/arch/arm/mach-msm/board-q20-camera-capture.c
-index 09fbad4..6989c0f 100644
+index 09fbad4..93b5f70 100644
 --- a/arch/arm/mach-msm/board-q20-camera-capture.c
 +++ b/arch/arm/mach-msm/board-q20-camera-capture.c
 @@ -1906,6 +1906,99 @@ static u32 q20_cap_cid_cfg = 0x13;
@@ -124,7 +124,7 @@ index 09fbad4..6989c0f 100644
  /* ISPIF (msm_ispif.c, csi2.0/msm_ispif_hwreg.h) */
  #define ISPIF_RST_CMD		0x000
  #define ISPIF_INTF_CMD		0x004
-@@ -2083,12 +2176,13 @@ enum {
+@@ -2083,16 +2176,17 @@ enum {
  	Q20_VAR_UBBIG,		/* WM0 UB 0x3BF (all of BB10's image UB space) instead of 0x217 */
  	Q20_VAR_VFEFAST,	/* front: VFE at the plan's rear rate (153.6 / 228.57 MHz) instead of BB10's 76.8 */
  	Q20_VAR_PLL2LEGACY,	/* PLL2 started bypass off first (__pll_clk_enable_reg) instead of sr_pll_clk_enable's order */
@@ -139,6 +139,11 @@ index 09fbad4..6989c0f 100644
  };
  static unsigned long q20_cap_var = BIT(Q20_VAR_DUMP) | BIT(Q20_VAR_IRQEDGE) | BIT(Q20_VAR_BB10RDI) |
  	BIT(Q20_VAR_AXICFG) | BIT(Q20_VAR_REGALL) | BIT(Q20_VAR_BB10BUS) | BIT(Q20_VAR_BB10WM) |
+-	BIT(Q20_VAR_ISPIFFIRST) | BIT(Q20_VAR_INTFCMD1) | BIT(Q20_VAR_WMDUMP);
++	BIT(Q20_VAR_ISPIFFIRST) | BIT(Q20_VAR_INTFCMD1) | BIT(Q20_VAR_WMDUMP) | BIT(Q20_VAR_ISP);
+ #define Q20_VAR(v)	test_bit(Q20_VAR_##v, &q20_cap_var)
+ static bool q20_cap_camif_on;
+ 
 @@ -2182,8 +2276,22 @@ static bool q20_cap_qcom(void)
  	return q20_cap_path == Q20_PATH_PIX0;
  }
