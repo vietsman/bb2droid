@@ -420,6 +420,7 @@ SWITCH_OPTIONS = {
     'q20_gpu_mhz': (('Q20_GPU',), ('128',)),
     'q20_gpu_scale': (('Q20_GPU',), ('off',)),
     'q20_gpu_iommu': (('Q20_GPU',), ('off',)),
+    'q20_display_iommu': (('Q20_GPU',), ('off',)),
     'q20_rail_pmic': (('Q20_GPU', 'Q20_CLK_MEASURE'), ('off',)),
     'q20_clkmeas': (('Q20_CLK_MEASURE',), ('off',)),
     'q20_mmfab': (('Q20_CLK_MEASURE',), ()),
@@ -615,6 +616,8 @@ def check(blob, opt):
             _mmu = [x.split('=', 1)[1] for x in words if x.startswith('kgsl.mmutype=')]
             if _mmu and _mmu[-1] != 'iommu':
                 warns.append('q20_gpu_iommu=on with kgsl.mmutype=%s: kgsl keeps the GPU\'s own MMU' % _mmu[-1])
+        if w.startswith('q20_display_iommu=') and w.split('=', 1)[1] not in ('on', 'off'):
+            errs.append('q20_display_iommu must be on or off: %s' % w)
         # board-q20-batt.c. The charge limits (4350 mV, 1250 mA, 6-53 degrees C) are kernel constants;
         # nothing on the command line changes them. When q20_chg is guard or stock, adc is required
         # below (after the loop).
@@ -1339,6 +1342,10 @@ def cmd_selftest(_args):
        and errs_of(b, 'nosmp q20_gpu=kgsl q20_gpu_iommu=off') == [], 'good q20_gpu_iommu')
     ok(errs_of(b, 'nosmp q20_gpu_iommu=yes') and errs_of(b, 'nosmp q20_gpu_iommu=') and errs_of(b, 'nosmp q20_gpu_iommu=1'),
        'bad q20_gpu_iommu')
+    ok(errs_of(b, 'nosmp q20_gpu=kgsl q20_display_iommu=on') == [] and errs_of(b, 'nosmp q20_display_iommu=off') == [],
+       'good q20_display_iommu')
+    ok(errs_of(b, 'nosmp q20_display_iommu=yes') and errs_of(b, 'nosmp q20_display_iommu='),
+       'bad q20_display_iommu')
     ok(any('keeps the GPU' in w for w in check(encode(b, 'q20_gpu=kgsl q20_gpu_iommu=on kgsl.mmutype=gpummu'), base)[1]),
        'q20_gpu_iommu=on with kgsl.mmutype=gpummu warns')
     # board-q20-batt.c
