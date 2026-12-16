@@ -975,3 +975,9 @@ the sleep, and there is still no `rpm_mpm_wakeup_ints` entry before the
 pin, so the RPM woke on the deadline.  The AP-side MPM words are
 identical to BB10's, so the remaining difference is in the MPM input or
 the RPM's handling of it.
+
+Four further cycles (15 s fallback, one press each, ring dumped after
+every resume) repeated this: four APSS Sleep Set entries and exits, no
+`rpm_mpm_wakeup_ints` entry in any of them.  One cycle woke after 13.3 s
+instead of 15.3 s (a shorter remaining deadline), still without an MPM
+wake record.  Across all runs the MPM has never latched the PMIC pin.
