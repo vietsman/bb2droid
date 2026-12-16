@@ -78,6 +78,24 @@ video tables.
    chroma enhancement, chroma suppression and subsampling, main and secondary scalers,
    and the AWB/AE/AF/histogram statistics engines.
 
+## The public API boundary (BBNDK)
+
+The 10.3.1 NDK has the public camera headers (`camera_api.h`, `camera_meta.h`,
+`camera_encoder.h`, `camera_h264avc.h`, `camera_hdr.h`) and an unstripped
+`libcamapi.so.1`, so the API side can be read with names. What it shows:
+
+- Viewfinder modes include `CAMERA_VFMODE_VIDEO`, `VIDEO_SNAPSHOT`, `HIGH_SPEED_VIDEO`
+  and `HDR_VIDEO`, so video is a viewfinder mode of the same pipeline.
+- The viewfinder knobs are geometry and codec only (`CAMERA_IMGPROP_WIDTH`, `HEIGHT`,
+  `FRAMERATE`, `ROTATION`, `VIDEOCODEC`, `JPEGQFACTOR`, ...); there is no ISP tuning
+  property. `_camera_set_videovf_property()` forwards them to
+  `camera_private_set_vf_property_internal()`, which the camera service handles.
+- The NDK does not ship the VFE-level structs or the `DAL_vfe_*` interfaces; the
+  `libcamapi.a` archive is an empty stub.
+
+So the named trail is app and API -> camera service -> camera engine -> VFE driver, with
+the ISP configuration chosen inside the service/engine, not at the public API.
+
 ## What this means for the kernel driver
 
 - There is no single "BB10 preview pipeline" constant to copy: the firmware driver
