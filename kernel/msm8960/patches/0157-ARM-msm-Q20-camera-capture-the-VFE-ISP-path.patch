@@ -1,0 +1,246 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Alex Nguyen <alexviean@gmail.com>
+Date: Wed, 16 Dec 2026 19:24:23 +0000
+Subject: [PATCH] ARM: msm: Q20: camera capture: the VFE ISP path
+
+Add an "isp" variant to the Q20 capture driver that runs the VFE image
+pipeline on the PIX0 path instead of the raw bypass: CAMIF pixel output,
+the sensor's Bayer pattern in VFE_CFG, and the demosaic, white-balance,
+colour-correction, RGB-to-YUV and chroma-suppression blocks, with YUV422
+written through write master 0.
+
+The register values and the module-enable bits were read from the VFE
+while BB10's camera ran on the Classic (VFE 3.3): the demosaic block from
+the front camera, the colour block from the rear.  The ABF block is not
+programmed (only part of it was recovered).  The variant is off by
+default; "echo var isp 1" with "echo path pix" turns it on.
+
+Signed-off-by: Alex Nguyen <alexviean@gmail.com>
+---
+ arch/arm/mach-msm/board-q20-camera-capture.c | 162 ++++++++++++++++++++++++++-
+ 1 file changed, 157 insertions(+), 5 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-camera-capture.c b/arch/arm/mach-msm/board-q20-camera-capture.c
+index 09fbad4..6989c0f 100644
+--- a/arch/arm/mach-msm/board-q20-camera-capture.c
++++ b/arch/arm/mach-msm/board-q20-camera-capture.c
+@@ -1906,6 +1906,99 @@ static u32 q20_cap_cid_cfg = 0x13;
+ #define VFE_S1_RDI0_UPDATE	BIT(26)
+ #define VFE_REG_UPDATE_RDI0	BIT(1)
+ 
++/*
++ * The VFE ISP path ("isp" variant): BB10's viewfinder configuration, read
++ * from the VFE registers while BB10's camera ran on the Classic (VFE 3.3).
++ * Offsets are msm_vfe32.h's.  The demosaic block carries the values measured
++ * with the front camera (the only complete set read) and the colour block the
++ * rear camera's; the ABF registers are left alone, they were only partly
++ * recovered.  A measured starting point, not a validated pipeline.
++ */
++#define VFE_DEMOSAIC_DATA	0x298
++#define VFE_DBPC_CFG		0x29C
++#define VFE_DBPC_CFG0		0x2A0
++#define VFE_WB_CFG		0x384
++#define VFE_CC_0		0x388
++#define VFE_CC_K		0x3B8
++#define VFE_CSC_0		0x3C4
++#define VFE_CHROMA_SUPP_0	0x3E8
++#define VFE_DBPC_CFG1		0x604
++#define VFE_DBPC_CFG2		0x608
++#define VFE_DBCC_0		0x60C
++#define VFE_DEMO_INTERP_0	0x61C
++#define VFE_DEMO_INTERP		0x620
++#define VFE_DEMO_INTERP_N	18
++#define VFE_DEMO_TAIL_0		0x66C
++#define VFE_DEMO_TAIL_1		0x670
++/* module-enable bits (reg 0x10) for what this path programs */
++#define VFE_MOD_START		BIT(2)
++#define VFE_MOD_DEMOSAIC	BIT(4)
++#define VFE_MOD_WB		BIT(12)
++#define VFE_MOD_CC		BIT(14)
++#define VFE_MOD_CSC		BIT(18)
++#define VFE_MOD_CHROMA_SUPP	BIT(20)
++
++struct q20_cap_isp_reg {
++	u16 reg;
++	u32 val;
++};
++static const struct q20_cap_isp_reg q20_cap_isp_regs[] = {
++	{ VFE_DEMOSAIC_DATA,	0x8000000B },
++	{ VFE_DBPC_CFG,		0x00004040 },
++	{ VFE_DBPC_CFG0,	0x00F03C0F },
++	{ VFE_DBPC_CFG1,	0x00F03C0F },
++	{ VFE_DBPC_CFG2,	0x00003C0F },
++	{ VFE_DBCC_0,		0x00006020 },
++	{ VFE_DBCC_0 + 4,	0x00000000 },
++	{ VFE_DBCC_0 + 8,	0x00000000 },
++	{ VFE_DBCC_0 + 12,	0x00000000 },
++	{ VFE_DEMO_INTERP_0,	0x006480B6 },
++	{ VFE_DEMO_INTERP + 0x00, 0x0028805A },
++	{ VFE_DEMO_INTERP + 0x04, 0x80002089 },
++	{ VFE_DEMO_INTERP + 0x08, 0x0000105B },
++	{ VFE_DEMO_INTERP + 0x0C, 0x8100005B },
++	{ VFE_DEMO_INTERP + 0x10, 0x820003FF },
++	{ VFE_DEMO_INTERP + 0x14, 0x023FF39A },
++	{ VFE_DEMO_INTERP + 0x18, 0x8300205D },
++	{ VFE_DEMO_INTERP + 0x1C, 0x890000C3 },
++	{ VFE_DEMO_INTERP + 0x20, 0x093FF063 },
++	{ VFE_DEMO_INTERP + 0x24, 0x09001040 },
++	{ VFE_DEMO_INTERP + 0x28, 0x8400013F },
++	{ VFE_DEMO_INTERP + 0x2C, 0x043FF0C5 },
++	{ VFE_DEMO_INTERP + 0x30, 0x85002058 },
++	{ VFE_DEMO_INTERP + 0x34, 0x86000054 },
++	{ VFE_DEMO_INTERP + 0x38, 0x8700206D },
++	{ VFE_DEMO_INTERP + 0x3C, 0x88002097 },
++	{ VFE_DEMO_INTERP + 0x40, 0x08001062 },
++	{ VFE_DEMO_INTERP + 0x44, 0x8A000042 },
++	{ VFE_DEMO_TAIL_0,	0x0000FF00 },
++	{ VFE_DEMO_TAIL_1,	0x0001A020 },
++	{ VFE_WB_CFG,		0x02F58880 },
++	{ VFE_CC_0 + 0x00,	0x000000A5 },
++	{ VFE_CC_0 + 0x04,	0x00000FF2 },
++	{ VFE_CC_0 + 0x08,	0x00000FE9 },
++	{ VFE_CC_0 + 0x0C,	0x00000FBF },
++	{ VFE_CC_0 + 0x10,	0x000000BD },
++	{ VFE_CC_0 + 0x14,	0x00000004 },
++	{ VFE_CC_0 + 0x18,	0x00000FD6 },
++	{ VFE_CC_0 + 0x1C,	0x00000FEA },
++	{ VFE_CC_0 + 0x20,	0x000000C0 },
++	{ VFE_CC_K,		0x00000000 },
++	{ VFE_CSC_0 + 0x00,	0x0000004D },
++	{ VFE_CSC_0 + 0x04,	0x00000096 },
++	{ VFE_CSC_0 + 0x08,	0x0000001D },
++	{ VFE_CSC_0 + 0x0C,	0x00000000 },
++	{ VFE_CSC_0 + 0x10,	0x006E006E },
++	{ VFE_CSC_0 + 0x14,	0x0FA90FA9 },
++	{ VFE_CSC_0 + 0x18,	0x006E006E },
++	{ VFE_CSC_0 + 0x1C,	0x0FD70FD7 },
++	{ VFE_CSC_0 + 0x20,	0x00800080 },
++	{ VFE_CHROMA_SUPP_0 + 0x0, 0xFAF50201 },
++	{ VFE_CHROMA_SUPP_0 + 0x4, 0x11206640 },
++	{ VFE_CHROMA_SUPP_0 + 0x8, 0xF2400D05 },
++	{ VFE_CHROMA_SUPP_0 + 0xC, 0xEBC81E0A },
++};
++
+ /* ISPIF (msm_ispif.c, csi2.0/msm_ispif_hwreg.h) */
+ #define ISPIF_RST_CMD		0x000
+ #define ISPIF_INTF_CMD		0x004
+@@ -2083,12 +2176,13 @@ enum {
+ 	Q20_VAR_UBBIG,		/* WM0 UB 0x3BF (all of BB10's image UB space) instead of 0x217 */
+ 	Q20_VAR_VFEFAST,	/* front: VFE at the plan's rear rate (153.6 / 228.57 MHz) instead of BB10's 76.8 */
+ 	Q20_VAR_PLL2LEGACY,	/* PLL2 started bypass off first (__pll_clk_enable_reg) instead of sr_pll_clk_enable's order */
++	Q20_VAR_ISP,		/* pix: program BB10's ISP (demosaic, WB, CC, RGB-to-YUV) and write YUV422 */
+ 	Q20_VAR_N
+ };
+ static const char * const q20_cap_var_name[Q20_VAR_N] = {
+ 	"dump", "irqedge", "bb10rdi", "axicfg", "regall", "bb10bus", "bb10wm", "ispiffirst", "comp", "camif",
+ 	"ispifctrl", "wmline", "intfcmd1", "bb10rst", "wmdump", "burst2", "pixframe", "skip0", "ubbig", "vfefast",
+-	"pll2legacy",
++	"pll2legacy", "isp",
+ };
+ static unsigned long q20_cap_var = BIT(Q20_VAR_DUMP) | BIT(Q20_VAR_IRQEDGE) | BIT(Q20_VAR_BB10RDI) |
+ 	BIT(Q20_VAR_AXICFG) | BIT(Q20_VAR_REGALL) | BIT(Q20_VAR_BB10BUS) | BIT(Q20_VAR_BB10WM) |
+@@ -2182,8 +2276,22 @@ static bool q20_cap_qcom(void)
+ 	return q20_cap_path == Q20_PATH_PIX0;
+ }
+ 
++/* The ISP path writes YUV422 (BB10's VFE_BUS_IO_FORMAT value 0) instead of raw Bayer */
++static bool q20_cap_yuv(void)
++{
++	return q20_cap_path == Q20_PATH_PIX0 && test_bit(Q20_VAR_ISP, &q20_cap_var);
++}
++
++/* YUV422: two bytes per pixel, 16-byte aligned as the write master wants */
++static u32 q20_cap_stride_yuv(u32 width)
++{
++	return ALIGN(width * 2, 16);
++}
++
+ static u32 q20_cap_mode_stride(const struct q20_cap_mode *m)
+ {
++	if (q20_cap_yuv())
++		return q20_cap_stride_yuv(m->width);
+ 	return q20_cap_qcom() ? q20_cap_stride_qcom(m->width) : q20_cap_stride(m->width);
+ }
+ 
+@@ -2195,6 +2303,8 @@ static u32 q20_cap_mode_size(const struct q20_cap_mode *m)
+ /* the node's Bayer order (kept as the MIPI code) in the layout of the current path */
+ static u32 q20_cap_fourcc_now(u32 mipi)
+ {
++	if (q20_cap_yuv())
++		return V4L2_PIX_FMT_YUYV;
+ 	if (!q20_cap_qcom())
+ 		return mipi;
+ 	switch (mipi) {
+@@ -2208,6 +2318,21 @@ static u32 q20_cap_fourcc_now(u32 mipi)
+ 		return Q20_CAP_FMT_QRGGB10;
+ 	}
+ }
++
++/* VFE_CFG's pixel pattern field (msm_vfe32.h VFE_START_PIXEL_PATTERN) for a MIPI Bayer code */
++static u32 q20_cap_bayer_pattern(u32 mipi)
++{
++	switch (mipi) {
++	case Q20_CAP_FMT_SBGGR10P:
++		return 2;	/* VFE_BAYER_BGBGBG */
++	case Q20_CAP_FMT_SGBRG10P:
++		return 3;	/* VFE_BAYER_GBGBGB */
++	case Q20_CAP_FMT_SGRBG10P:
++		return 1;	/* VFE_BAYER_GRGRGR (BB10's live value on the Classic) */
++	default:
++		return 0;	/* VFE_BAYER_RGRGRG */
++	}
++}
+ static u32 q20_cap_ispif_ctrl_found;
+ static bool q20_cap_ispif_ctrl_set;
+ #define Q20_VAR(v)	test_bit(Q20_VAR_##v, &q20_cap_var)
+@@ -3103,7 +3228,30 @@ static int q20_cap_rx_start(const struct q20_cap_sensor *s, const struct q20_cap
+ 		vfe_w(0x9, VFE_BUS_CFG);
+ 		vfe_w(0, VFE_BUS_IO_FORMAT);
+ 	}
+-	if (q20_cap_path_now == Q20_PATH_PIX0) {
++	if (q20_cap_path_now == Q20_PATH_PIX0 && Q20_VAR(ISP)) {
++		/*
++		 * The ISP path: BB10's viewfinder set-up, read live from the VFE
++		 * while its camera ran on the Classic - CAMIF pixel output, the
++		 * sensor's Bayer pattern, demosaic -> WB -> colour correction ->
++		 * RGB-to-YUV, YUV422 out (the ISP register table above).
++		 */
++		int i;
++
++		vfe_w(VFE_MOD_START | VFE_MOD_DEMOSAIC | VFE_MOD_WB | VFE_MOD_CC |
++		      VFE_MOD_CSC | VFE_MOD_CHROMA_SUPP, VFE_MODULE_CFG);
++		vfe_w(q20_cap_bayer_pattern(s->fourcc), VFE_CFG);
++		vfe_w(0, VFE_CAMIF_EFS);
++		vfe_w(m->height << 16 | m->width, VFE_CAMIF_FRAME);
++		vfe_w(m->width - 1, VFE_CAMIF_PIXELS);
++		vfe_w(m->height - 1, VFE_CAMIF_LINES);
++		vfe_w(Q20_VAR(SKIP0) ? 0 : 0xFFFFFFFF, VFE_CAMIF_SKIP);
++		vfe_w(0, VFE_CAMIF_IRQ_SUB);
++		vfe_w(0, VFE_CAMIF_EPOCH);
++		vfe_w(0x40, VFE_CAMIF_CFG);		/* pixel output (BB10), not the raw one */
++		vfe_w(0, VFE_BUS_IO_FORMAT);		/* YUV422 (BB10's value; raw 10-bit is 0x1000) */
++		for (i = 0; i < ARRAY_SIZE(q20_cap_isp_regs); i++)
++			vfe_w(q20_cap_isp_regs[i].val, q20_cap_isp_regs[i].reg);
++	} else if (q20_cap_path_now == Q20_PATH_PIX0) {
+ 		/* camera_v2 msm_vfe32_cfg_camif / update_camif_state: the whole frame, CAMIF raw out (b7), no pipeline */
+ 		/* BB10's raw snapshot set-up, for 1612x1208 */
+ 		vfe_w(0x14, VFE_MODULE_CFG);
+@@ -3143,11 +3291,15 @@ static int q20_cap_rx_start(const struct q20_cap_sensor *s, const struct q20_cap
+ 	if (Q20_VAR(AXICFG))
+ 		vfe_w(0x80000000, VFE_AXI_CFG);
+ 	if (q20_cap_path_now == Q20_PATH_PIX0)
+-		wpl = DIV_ROUND_UP(m->width, 6);	/* QCOM-packed 64-bit words */
++		wpl = Q20_VAR(ISP) ? DIV_ROUND_UP(m->width, 2) : DIV_ROUND_UP(m->width, 6);	/* 32-bit words */
+ 	if (!q20_cap.rx_only) {
+ 		u32 h1 = m->height - 1;
+-		u32 stride = q20_cap_path_now == Q20_PATH_PIX0 ? q20_cap_stride_qcom(m->width) : q20_cap_stride(m->width);
+-		u32 dw = q20_cap_path_now == Q20_PATH_PIX0 ? DIV_ROUND_UP(m->width, 12) : DIV_ROUND_UP(m->width * 5, 64);
++		u32 stride = q20_cap_path_now == Q20_PATH_PIX0 ?
++			(Q20_VAR(ISP) ? q20_cap_stride_yuv(m->width) : q20_cap_stride_qcom(m->width)) :
++			q20_cap_stride(m->width);
++		u32 dw = q20_cap_path_now == Q20_PATH_PIX0 ?
++			(Q20_VAR(ISP) ? DIV_ROUND_UP(m->width * 2, 8) : DIV_ROUND_UP(m->width, 12)) :
++			DIV_ROUND_UP(m->width * 5, 64);
+ 
+ 		q20_cap_crumb("VFE: write master 0 (XBAR 0x%02x) at 0x%08x/0x%08x, %u words x %u lines", ifc->xbar,
+ 			      (u32)a0, (u32)a1, wpl, m->height);

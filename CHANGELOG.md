@@ -18,6 +18,11 @@ are in UTC.
   full-resolution rear stills are no longer limited by the CMA area. On by default where the
   capture driver is built; `q20_camera_iommu=off` keeps the CMA path. Host-built only, not run
   on a phone.
+- Q20 camera ISP (`isp` variant of the capture driver, test kernel): the VFE's demosaic,
+  white balance, colour correction and RGB-to-YUV blocks are programmed from the register
+  values BB10 uses (read from the VFE on a Classic) and write YUV422, instead of the CPU
+  converting the Bayer frames. Off by default; `echo var isp 1` with `echo path pix` turns it
+  on. Host-built only, not run on a phone.
 - Q20 USB host mode (`q20_usb_host`, test kernel): the OTG transceiver can switch to host
   from debugfs, the EHCI host controller is registered and VBUS is switched on TLMM 98 (no ID
   pin, so all board revisions). The PMIC LDO of BB10's path is not driven. On by default there
