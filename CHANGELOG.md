@@ -13,6 +13,10 @@ are in UTC.
 
 ### Added
 
+- Q20 USB host mode (`q20_usb_host=on`, test kernel, opt-in): the OTG transceiver can switch
+  to host from debugfs, the EHCI host controller is registered and VBUS is switched on TLMM 98
+  (no ID pin, so all board revisions). The PMIC LDO of BB10's path is not driven. Off by
+  default; not yet run on a phone.
 - Q20 GPU IOMMU (`q20_gpu_iommu=on`, opt-in): with `kgsl.mmutype=iommu` the Adreno 225 runs
   behind the GFX3D SMMU that BB10 uses, with per-process page tables. Off by default; not yet
   run on a phone.

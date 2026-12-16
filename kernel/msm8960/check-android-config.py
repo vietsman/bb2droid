@@ -380,9 +380,19 @@ def main():
     print('\n== B. Forbidden items')
     for name, note in FORBIDDEN_CFG:
         val = cfg.get('CONFIG_' + name, 'n')
+        if test and name == 'USB_EHCI_MSM':
+            # q20_usb_host=on (patch 0153) builds the host controller; the host
+            # role is off at run time unless switched.
+            row('note', 'OK' if val == 'n' else 'enabled', 'CONFIG_%s=%s' % (name, val),
+                'built for q20_usb_host=on; host role off by default')
+            continue
         row(FORBID, 'OK' if val == 'n' else 'enabled', 'CONFIG_%s=%s' % (name, val), note)
     for pat, note in FORBIDDEN_SYM + ([] if test else FORBIDDEN_SYM_RELEASE):
         found = sorted(s for s in syms if re.match(pat, s))
+        if test and note == 'USB host drivers':
+            row('note', 'OK' if not found else 'present', note,
+                'no symbol' if not found else ', '.join(found[:6]) + ' (built for q20_usb_host=on)')
+            continue
         row(FORBID, 'OK' if not found else 'present', note, 'no symbol' if not found else ', '.join(found[:6]))
     # CXO vote: msm_xo.c is built in because other drivers need it (MSM_XO=y), but USB must not call it.
     # Whether it does is checked by the call graph of check-image.py --android. Here only the presence

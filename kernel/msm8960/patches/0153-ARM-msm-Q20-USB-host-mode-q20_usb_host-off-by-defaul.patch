@@ -1,0 +1,149 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 02:13:41 +0000
+Subject: [PATCH] ARM: msm: Q20: USB host mode (q20_usb_host, off by default)
+
+BB10 supports USB host on the Classic: usbmgr_script passes
+$DCONF_USBMGR_ARGUMENT_HOST, which ifs_variables.sh sets to -SI (host-mode
+VBUS driving, SoC ID pin) for Classic rev 01-04 and -SM (PMIC ID pin) for
+rev 05+ and the Verizon boards; usbmgr has start_usb_host_stack and an
+"OTG dongle" path, and the platform DLL names ehci-arc-msm8960.  libpowusb
+raises VBUS through /dev/ldo (LDO 14, ldo-pm892x.so node /pmic/client/nfc),
+TLMM USB_HOST_PWR_EN and HOST_MODE_ISET.
+
+Linux has no host stack on this board: CONFIG_USB_OTG and the EHCI host
+driver are off, msm_otg runs peripheral only, and no host controller is
+registered.  Add q20_usb_host=on (test configuration): the OTG
+transceiver runs in OTG_USER_CONTROL with default peripheral, so device
+mode and adb are unchanged until /sys/kernel/debug/msm_otg/mode switches
+to host; the EHCI host device is registered, and a vbus_power callback
+drives the OTG 5 V switch on TLMM 98.  No ID pin is used, so every board
+revision takes the same path.  The PMIC LDO that BB10 toggles first has no
+Linux regulator driver here and is not written; the switch alone may not
+produce VBUS.
+
+q20_android_test_defconfig gets CONFIG_USB_OTG, CONFIG_USB_EHCI_HCD and
+CONFIG_USB_EHCI_MSM.  Not run on a phone, and no OTG adapter is available
+for one.
+---
+ arch/arm/configs/q20_android_test_defconfig |  3 ++
+ arch/arm/mach-msm/board-q20-usb.c           | 65 +++++++++++++++++++++++++++++
+ 2 files changed, 68 insertions(+)
+
+diff --git a/arch/arm/configs/q20_android_test_defconfig b/arch/arm/configs/q20_android_test_defconfig
+index 6697d0a..a69becb 100644
+--- a/arch/arm/configs/q20_android_test_defconfig
++++ b/arch/arm/configs/q20_android_test_defconfig
+@@ -338,6 +338,9 @@ CONFIG_USB_STORAGE_ONETOUCH=y
+ CONFIG_USB_STORAGE_KARMA=y
+ CONFIG_USB_SERIAL=y
+ CONFIG_USB_SERIAL_CSVT=y
++# CONFIG_USB_OTG is not set
++CONFIG_USB_EHCI_HCD=y
++CONFIG_USB_EHCI_MSM=y
+ CONFIG_USB_GADGET=y
+ CONFIG_USB_GADGET_DEBUG_FILES=y
+ CONFIG_USB_CI13XXX_MSM=y
+diff --git a/arch/arm/mach-msm/board-q20-usb.c b/arch/arm/mach-msm/board-q20-usb.c
+index 6dfcc03..dff6c44 100644
+--- a/arch/arm/mach-msm/board-q20-usb.c
++++ b/arch/arm/mach-msm/board-q20-usb.c
+@@ -51,12 +51,15 @@
+ #include <linux/regulator/machine.h>
+ #include <linux/usb/msm_hsusb.h>
+ #include <linux/usb/android.h>
++#include <linux/gpio.h>
+ 
+ #include <asm/mach-types.h>
+ 
+ #include <mach/clk-provider.h>
+ #include <mach/irqs.h>
+ 
++#include "board-q20-tlmm.h"
++
+ #define Q20_USB_SHIM_DECLARE_ONLY
+ #include <mach/q20_usb_shim.h>
+ 
+@@ -66,6 +69,8 @@
+ 
+ static bool q20_usb_enabled = true;
+ 
++extern struct platform_device msm_device_hsusb_host;
++
+ static int __init q20_usb_setup(char *p)
+ {
+ 	if (!p)
+@@ -80,6 +85,44 @@ static int __init q20_usb_setup(char *p)
+ }
+ early_param("q20_usb", q20_usb_setup);
+ 
++#ifdef CONFIG_USB_EHCI_MSM
++/*
++ * Host mode (opt-in, q20_usb_host=on).  The OTG transceiver is then in
++ * OTG_USER_CONTROL: it starts in peripheral mode as before, and
++ * /sys/kernel/debug/msm_otg/mode (debugfs) switches to host and back.
++ * VBUS is the OTG 5 V switch on TLMM 98, the one control this kernel has:
++ * BB10 also toggles the PMIC NPA node of LDO 14 (ldo-pm892x.so: /pmic/client/nfc)
++ * before it raises the switch, and that rail has no Linux driver here.
++ * No ID pin is used, so the board revision does not matter.
++ */
++static bool q20_usb_host;
++static int q20_usb_vbus_gpio = -1;
++#define Q20_USB_VBUS_GPIO	98
++
++static int __init q20_usb_host_setup(char *p)
++{
++	if (!p)
++		return -EINVAL;
++	if (!strcmp(p, "on"))
++		q20_usb_host = true;
++	else if (!strcmp(p, "off"))
++		q20_usb_host = false;
++	else
++		return -EINVAL;
++	return 0;
++}
++early_param("q20_usb_host", q20_usb_host_setup);
++
++static int q20_usb_vbus_power(bool on)
++{
++	if (q20_usb_vbus_gpio >= 0)
++		gpio_set_value_cansleep(q20_usb_vbus_gpio, on ? 1 : 0);
++	pr_info("q20: usb: host VBUS %s (TLMM %d%s)\n", on ? "on" : "off",
++		Q20_USB_VBUS_GPIO, q20_usb_vbus_gpio >= 0 ? "" : ": GPIO not taken");
++	return 0;
++}
++#endif /* CONFIG_USB_EHCI_MSM */
++
+ /* ------------------------------------------------------------------ */
+ /* CXO buffer vote: nothing to do, BB10's vote stands                  */
+ /* ------------------------------------------------------------------ */
+@@ -380,6 +423,28 @@ static int __init q20_usb_init(void)
+ 
+ 	clkdev_add_table(q20_usb_clocks, ARRAY_SIZE(q20_usb_clocks));
+ 
++#ifdef CONFIG_USB_EHCI_MSM
++	if (q20_usb_host) {
++		ret = q20_tlmm_init();
++		if (!ret && !gpio_request_one(Q20_USB_VBUS_GPIO, GPIOF_OUT_INIT_LOW,
++					      "usb_host_pwr_en"))
++			q20_usb_vbus_gpio = Q20_USB_VBUS_GPIO;
++		if (ret || q20_usb_vbus_gpio < 0)
++			pr_err("q20: usb: host: TLMM %d not taken (%d): VBUS is not switched\n",
++			       Q20_USB_VBUS_GPIO, ret);
++		q20_usb_otg_pdata.mode = USB_OTG;
++		q20_usb_otg_pdata.otg_control = OTG_USER_CONTROL;
++		q20_usb_otg_pdata.default_mode = USB_PERIPHERAL;
++		q20_usb_otg_pdata.vbus_power = q20_usb_vbus_power;
++		ret = platform_device_register(&msm_device_hsusb_host);
++		if (ret)
++			pr_err("q20: usb: host controller: %d\n", ret);
++		else
++			pr_info("q20: usb: host mode available (debugfs msm_otg/mode; VBUS TLMM %d)\n",
++				Q20_USB_VBUS_GPIO);
++	}
++#endif
++
+ 	ret = platform_add_devices(q20_usb_devices,
+ 				   ARRAY_SIZE(q20_usb_devices));
+ 	if (ret)

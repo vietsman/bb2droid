@@ -425,6 +425,7 @@ SWITCH_OPTIONS = {
     'q20_clkmeas': (('Q20_CLK_MEASURE',), ('off',)),
     'q20_mmfab': (('Q20_CLK_MEASURE',), ()),
     'q20_usb': (('Q20_USB',), ('off',)),
+    'q20_usb_host': (('Q20_USB',), ('off',)),
     'q20_usb_replug': (('Q20_USB_WATCH',), ('off',)),
     'q20_suspend': (('Q20_STAY_AWAKE',), ('allow',)),
     'q20_batt': (('Q20_BATT',), ('off',)),
@@ -618,6 +619,8 @@ def check(blob, opt):
                 warns.append('q20_gpu_iommu=on with kgsl.mmutype=%s: kgsl keeps the GPU\'s own MMU' % _mmu[-1])
         if w.startswith('q20_display_iommu=') and w.split('=', 1)[1] not in ('on', 'off'):
             errs.append('q20_display_iommu must be on or off: %s' % w)
+        if w.startswith('q20_usb_host=') and w.split('=', 1)[1] not in ('on', 'off'):
+            errs.append('q20_usb_host must be on or off: %s' % w)
         # board-q20-batt.c. The charge limits (4350 mV, 1250 mA, 6-53 degrees C) are kernel constants;
         # nothing on the command line changes them. When q20_chg is guard or stock, adc is required
         # below (after the loop).

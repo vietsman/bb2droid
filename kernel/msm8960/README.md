@@ -470,6 +470,26 @@ configurations enable `CONFIG_MSM_REMOTE_SPINLOCK_SFPB` and `CONFIG_MSM_IOMMU_GP
 kgsl needs for per-process page tables with IOMMU v1.  Without the switch nothing changes: the
 SMMUs stay as BB10 left them and kgsl uses the GPU's own MMU.
 
+### USB host (`q20_usb_host=on`, test configuration, not run on a phone)
+
+BB10 supports USB host on the Classic: `usbmgr_script` passes
+`$DCONF_USBMGR_ARGUMENT_HOST`, which `ifs_variables.sh` sets to `-SI` (host-mode VBUS
+driving, SoC ID pin) for Classic rev 01-04 and `-SM` (PMIC ID pin) for rev 05+ and the
+Verizon boards; `usbmgr` has `start_usb_host_stack` and an "OTG dongle" path, and the
+platform DLL names `ehci-arc-msm8960`.  `libpowusb.so.1` raises VBUS through `/dev/ldo`
+(LDO 14, `ldo-pm892x.so` node `/pmic/client/nfc`) and the TLMM `USB_HOST_PWR_EN` and
+`HOST_MODE_ISET` lines.
+
+`board-q20-usb.c` (patch 0153, only built with `CONFIG_USB_EHCI_MSM`) adds
+`q20_usb_host=on`: the OTG transceiver runs in `OTG_USER_CONTROL` with default peripheral
+mode, so device mode and adb are unchanged until
+`/sys/kernel/debug/msm_otg/mode` is switched to host; the EHCI host device is registered
+and a `vbus_power` callback drives the OTG 5 V switch on TLMM 98.  No ID pin is used, so
+every board revision takes the same path.  The PMIC LDO that BB10 toggles first has no
+Linux regulator driver here and is not written, so the switch alone may not produce VBUS.
+`q20_android_test_defconfig` enables `CONFIG_USB_EHCI_HCD` and `CONFIG_USB_EHCI_MSM`;
+`CONFIG_USB_OTG` stays off (its HNP code does not build in this tree).
+
 `q20_display_iommu=on` does the same for the two MDP SMMUs (patch 0151): BB10's
 `smmu_target_config_asic_8960.so` has `SMMU_MDP4_0`/`_1` at 0x07500000/0x07600000 (IRQs 96/95
 and 94/93, context banks `RD_YCbCr` and `RDWR_RGB_Contig_YCbCr`), matching

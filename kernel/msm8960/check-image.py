@@ -458,6 +458,12 @@ def check_config(cfg):
     if ANDROID:
         over = dict(CONFIG_RULES_ANDROID)
         extra = list(CONFIG_RULES_ANDROID_EXTRA)
+        if TEST:
+            # q20_usb_host=on (patch 0153): the EHCI host controller is built, but
+            # the host role is only taken when asked at run time.
+            extra = [e if e[0] != 'USB_EHCI_MSM' else
+                     ('USB_EHCI_MSM', 'y', 'the EHCI host controller is built for q20_usb_host=on (host role only when switched, VBUS on TLMM 98)')
+                     for e in extra]
         # The Classic's drivers: both Android configurations have them.
         extra.append(('Q20_SD', 'y', 'microSD = SDCC3 (board-q20-sd.c). Registered only when the rails were handed over switched on. The PMIC is only read'))
         extra.append(('MMC_BLOCK', 'y', '/dev/mmcblk0 (read-only through the write-protect callback. Writable only with q20_sd=rw or rw-debug)'))
@@ -922,6 +928,10 @@ def check_vmlinux(elf, cfg):
             if (a, nm) in seen:
                 continue
             seen.add((a, nm))
+            if TEST and nm == 'q20_usb_init':
+                # q20_usb_host=on (patch 0153): the board initcall that registers
+                # the USB host controller is the root of this climb.
+                continue
             size = sz or 4
             for loc, kind, v in img.refs_to_range(a, a + size):
                 if a <= loc < a + size or is_skipped(loc):
@@ -933,7 +943,7 @@ def check_vmlinux(elf, cfg):
                     # (seen with msm_device_sdc2). Same rule as items 2, 3 and 3b: words there are compressed data,
                     # not addresses (no code, no relocation).
                     noise.append('%s range holds the value 0x%08x: %s' % (nm, v, desc))
-                elif DEAD_OK.match(rnm):
+                elif DEAD_OK.match(rnm) or (TEST and nm == 'msm_device_hsusb_host'):
                     todo.append((ra, rsz, rnm))
                 else:
                     bad.append('%s <- %s [%s 0x%08x]' % (nm, desc, kind, v))
@@ -1373,6 +1383,11 @@ CALL_OK_ANDROID.update({
     ('gpio_request', 'msmsdcc_get_ro'): 'only with a valid wpswitch_gpio (line 3448). The board gives none (-ENOENT at lines 6003-6004)',
     ('gpio_direction_input', 'msmsdcc_get_ro'): 'only with a valid wpswitch_gpio (line 3448)',
     ('gpio_request_one', 'mmc_cd_gpio_request'): _NOHOST_WHY,
+    ('gpio_request_one', 'q20_usb_init'): 'q20_usb_host=on only: TLMM 98, the OTG 5 V switch, as an output low (board-q20-usb.c). No PMIC write',
+    ('clk_enable', 'msm_hsusb_reset'): 'the USB clocks of board-q20-usb.c are CLK_DUMMY clocks: enabling them programs nothing',
+    ('clk_disable', 'msm_hsusb_reset'): 'the USB clocks of board-q20-usb.c are CLK_DUMMY clocks: disabling them programs nothing',
+    ('clk_prepare', 'msm_hsusb_reset'): 'the USB clocks of board-q20-usb.c are CLK_DUMMY clocks: preparing them programs nothing',
+    ('clk_unprepare', 'msm_hsusb_reset'): 'the USB clocks of board-q20-usb.c are CLK_DUMMY clocks: unpreparing them programs nothing',
     ('regulator_enable', 'mmc_regulator_set_ocr'): _NOHOST_WHY,
     ('regulator_disable', 'mmc_regulator_set_ocr'): _NOHOST_WHY,
     ('regulator_set_voltage', 'mmc_regulator_set_ocr'): _NOHOST_WHY,
