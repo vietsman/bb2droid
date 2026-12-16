@@ -1216,6 +1216,11 @@ def check_vmlinux(elf, cfg):
             # stub checked above (CONFIG_Q20_SUSPEND depends on the test initramfs).
             ok = len(insns) > 4
             row('OK' if ok else 'FAIL', fn + '() has the deep-suspend body (test)', '%d words' % len(insns))
+        elif ANDROID and fn == 'msm_iommu_init':
+            # q20_gpu_iommu=on (board-q20-gpu.c): with CONFIG_Q20_GPU the
+            # switch is a real function, so the IOMMU init body stays.
+            ok = len(insns) > 4
+            row('OK' if ok else 'FAIL', fn + '() has the Q20 GPU IOMMU switch body (Android)', '%d words' % len(insns))
         else:
             row('OK' if ok else 'FAIL', fn + '() returns without doing anything', '%d words' % len(insns))
     return img
@@ -1240,6 +1245,7 @@ SENSITIVE = re.compile(
 # (sensitive function, caller) -> why that call is harmless in the minimal configuration. Line numbers refer to the base kernel tree.
 CALL_OK = {
     ('smem_alloc', 'socinfo_init'): 'only reads SMEM. During map_io spinlocks_initialized=0, so no lock is taken either (smd.c 2421-2449)',
+    ('smem_alloc', 'msm_iommu_lock_initialize'): 'q20_gpu_iommu=on only (patch 0150): msm_iommu_init() registers the platform bus IOMMU for the GFX3D SMMU and this sets up the APPS/GPU spinlock words in SMEM, which kgsl needs for per-process page tables with IOMMU v1 (CONFIG_MSM_IOMMU_GPU_SYNC). With the switch off (the default) msm_iommu_init() returns at once and this is not reached',
     ('_remote_spin_lock_init', 'msm_smd_init'): 'only ioremaps the SFPB mutex area (remote_spinlock.c 37-53)',
     ('__arm_ioremap', 'msm_pm_setup_saved_state'): 'there is no pool, so allocate_contiguous_ebi_nomap() gives 0 -> -ENOMEM comes first (pm-8x60.c 1286-)',
     ('clk_disable', 'clock_late_init'): 'handoff_list is empty (no clock table is registered, clock.c 566-571)',

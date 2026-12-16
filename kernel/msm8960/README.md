@@ -454,6 +454,22 @@ write is made.  Runtime clock changes skip the write log of `/proc/q20_gpu` (boo
 still recorded) and `/proc/q20_gpu` has `rate:` and `scale:` lines with the rail level, levels,
 change/error counts and whether PLL2 is owned.
 
+### GPU IOMMU (`q20_gpu_iommu=on`, not run on a phone)
+
+The GFX3D SMMU (`msm_iommu.9`, 0x07C00000) is given to kgsl only with
+`q20_gpu_iommu=on` and `kgsl.mmutype=iommu`.  BB10 uses it: its
+`smmu_target_config_asic_8960.so` lists `SMMU_GFX3D` at 0x07C00000 with the nonsecure/secure
+IRQs 102/101 and two context banks (`Command_Vertex_Texture_Render_Buf_Data`,
+`SMMU_Self_Program`), which is `devices-iommu.c`'s `gfx3d_iommu` (ncb 3) with `gfx3d_user`
+(CB0, SIDs 0-15) and `gfx3d_priv` (CB1, SIDs 16-31), and `GSLKernel-A225.so` drives the same
+SMMU.  With the switch on, `msm_iommu.c` registers its bus ops and the SMEM CPU/GPU lock words
+(the Q20 normally leaves every SMMU to BB10), `board-q20-gpu.c` registers only the GFX3D SMMU
+and its two context banks after its `smmu` step (so the block is clocked and readable) and
+provides the `iface_clk` (AHB branch b15) and `core_clk` (gfx3d_clk) lookups.  The two Android
+configurations enable `CONFIG_MSM_REMOTE_SPINLOCK_SFPB` and `CONFIG_MSM_IOMMU_GPU_SYNC`, which
+kgsl needs for per-process page tables with IOMMU v1.  Without the switch nothing changes: the
+SMMUs stay as BB10 left them and kgsl uses the GPU's own MMU.
+
 ### Slower polls while the screen is blanked (test configuration, not run on a phone yet)
 
 `CONFIG_Q20_SCREENOFF` (`arch/arm/mach-msm/board-q20-screenoff.c`, patch 0103) lengthens the

@@ -13,6 +13,9 @@ are in UTC.
 
 ### Added
 
+- Q20 GPU IOMMU (`q20_gpu_iommu=on`, opt-in): with `kgsl.mmutype=iommu` the Adreno 225 runs
+  behind the GFX3D SMMU that BB10 uses, with per-process page tables. Off by default; not yet
+  run on a phone.
 - Q20 GPU frequency scaling (`q20_gpu_scale=on`): the Adreno 225 runs BB10's 200, 266.667 and
   400 MHz PLL2 levels (266.667/200 at VDD_DIG nominal, plus 400 at high), starting at 266 MHz,
   with a kgsl busy/idle policy and a 27 MHz PXO sleep rate; the boot configurations carry the

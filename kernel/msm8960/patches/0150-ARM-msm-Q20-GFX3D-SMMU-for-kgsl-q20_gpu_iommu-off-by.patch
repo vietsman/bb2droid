@@ -1,0 +1,330 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:24:33 +0000
+Subject: [PATCH] ARM: msm: Q20: GFX3D SMMU for kgsl (q20_gpu_iommu, off by
+ default)
+
+BB10 runs the Adreno 225 behind the GFX3D SMMU.  smmu_target_config_asic_8960.so
+lists SMMU_GFX3D at 0x07C00000 with the nonsecure/secure IRQs 102/101 and two
+context banks, Command_Vertex_Texture_Render_Buf_Data and
+SMMU_Self_Program; that is devices-iommu.c gfx3d_iommu (ncb 3) with
+gfx3d_user (CB0, SIDs 0-15) and gfx3d_priv (CB1, SIDs 16-31), and
+GSLKernel-A225.so drives the same SMMU.
+
+The Q20 port left every SMMU to BB10 (devices-iommu.c and msm_iommu.c return
+early for the Classic) and kgsl uses the GPU own MMU.  Add q20_gpu_iommu=on:
+msm_iommu.c then registers its bus ops and the SMEM CPU/GPU lock words,
+board-q20-gpu.c registers only the GFX3D SMMU and its two context banks after
+its smmu step (so the SMMU is clocked and readable), provides the iface_clk
+(AHB branch b15) and core_clk (gfx3d_clk) lookups, and gives kgsl the
+gfx3d_user/gfx3d_priv IOMMU data.  kgsl.mmutype=iommu selects it.  With the
+switch off nothing changes: the SMMUs stay as BB10 left them and kgsl uses
+its own MMU.
+
+q20_android_defconfig and q20_android_test_defconfig get
+CONFIG_MSM_REMOTE_SPINLOCK_SFPB and CONFIG_MSM_IOMMU_GPU_SYNC, which kgsl
+needs for per-process page tables with IOMMU v1.  Not run on a phone.
+---
+ arch/arm/configs/q20_android_defconfig      |   2 +
+ arch/arm/configs/q20_android_test_defconfig |   2 +
+ arch/arm/mach-msm/board-q20-gpu.c           | 120 +++++++++++++++++++++++++++-
+ arch/arm/mach-msm/devices-iommu.c           |  24 ++++++
+ arch/arm/mach-msm/include/mach/q20_gpu.h    |  27 +++++++
+ drivers/iommu/msm_iommu.c                   |   7 +-
+ 6 files changed, 179 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm/configs/q20_android_defconfig b/arch/arm/configs/q20_android_defconfig
+index c956696..d1e2b79 100644
+--- a/arch/arm/configs/q20_android_defconfig
++++ b/arch/arm/configs/q20_android_defconfig
+@@ -323,6 +323,8 @@ CONFIG_ANDROID_TIMED_GPIO=y
+ CONFIG_ANDROID_LOW_MEMORY_KILLER=y
+ CONFIG_ANDROID_INTF_ALARM_DEV=y
+ CONFIG_MSM_IOMMU=y
++CONFIG_MSM_REMOTE_SPINLOCK_SFPB=y
++CONFIG_MSM_IOMMU_GPU_SYNC=y
+ CONFIG_ANDROID=y
+ CONFIG_ANDROID_BINDER_IPC=y
+ CONFIG_EXT4_FS=y
+diff --git a/arch/arm/configs/q20_android_test_defconfig b/arch/arm/configs/q20_android_test_defconfig
+index b664652..6697d0a 100644
+--- a/arch/arm/configs/q20_android_test_defconfig
++++ b/arch/arm/configs/q20_android_test_defconfig
+@@ -353,6 +353,8 @@ CONFIG_ANDROID_TIMED_GPIO=y
+ CONFIG_ANDROID_LOW_MEMORY_KILLER=y
+ CONFIG_ANDROID_INTF_ALARM_DEV=y
+ CONFIG_MSM_IOMMU=y
++CONFIG_MSM_REMOTE_SPINLOCK_SFPB=y
++CONFIG_MSM_IOMMU_GPU_SYNC=y
+ CONFIG_ANDROID=y
+ CONFIG_ANDROID_BINDER_IPC=y
+ CONFIG_EXT4_FS=y
+diff --git a/arch/arm/mach-msm/board-q20-gpu.c b/arch/arm/mach-msm/board-q20-gpu.c
+index 3454b45..7a43bea 100644
+--- a/arch/arm/mach-msm/board-q20-gpu.c
++++ b/arch/arm/mach-msm/board-q20-gpu.c
+@@ -340,6 +340,32 @@ static int q20_gpu_smmu_must = 1;
+ module_param_named(smmu_must, q20_gpu_smmu_must, int, 0644);
+ MODULE_PARM_DESC(smmu_must, "register kgsl only after the smmu step has passed");
+ 
++/*
++ * q20_gpu_iommu=on: give kgsl the GFX3D SMMU (msm_iommu.9) instead of the
++ * GPU's own MMU.  Needs kgsl.mmutype=iommu, CONFIG_MSM_IOMMU_GPU_SYNC and
++ * a kernel that lets msm_iommu.c register its bus (msm_iommu_init()).
++ * Off (the default): the SMMU stays as BB10 left it, translation off after
++ * the smmu step, and kgsl uses its own MMU.
++ */
++static bool q20_gpu_iommu;
++
++int q20_gpu_iommu_wanted(void)
++{
++	return q20_gpu_iommu;
++}
++
++static int __init q20_gpu_iommu_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_gpu_iommu = true;
++	else if (p && !strcmp(p, "off"))
++		q20_gpu_iommu = false;
++	else
++		pr_warn("q20_gpu_iommu=%s ignored: on or off\n", p ? p : "");
++	return 0;
++}
++early_param("q20_gpu_iommu", q20_gpu_iommu_setup);
++
+ /* ---- state ---------------------------------------------------------------- */
+ 
+ struct q20_gpu_reg {
+@@ -1504,10 +1530,67 @@ static struct clk q20_gfx3d_imem_p_clk = {
+ 	CLK_INIT(q20_gfx3d_imem_p_clk),
+ };
+ 
++/*
++ * The GFX3D SMMU's clocks (q20_gpu_iommu=on).  msm_iommu.c asks for
++ * "iface_clk" on "msm_iommu" and "core_clk" on "msm_iommu.9" around every
++ * register access, its fault handler included.  The SMMU's AHB branch is
++ * MM_AHB_EN b15 (smmu_p, halt VEC_F b22) and its core clock is gfx3d_clk;
++ * the smmu step has already switched b15 on and the core clock runs from
++ * the handoff.  So enable only keeps the AHB branch on (a read, and a write
++ * only if it is off) and disable does nothing: no register access ever
++ * runs on a gated SMMU.
++ */
++static int q20_smmu_p_clk_enable(struct clk *c)
++{
++	struct q20_gpu_dev *q = &q20gpu;
++	u32 ahb;
++
++	if (!q->mapped || !q->mmcc)
++		return 0;
++	ahb = mm_r(MM_AHB_EN);
++	if (!(ahb & AHB_SMMU))
++		mm_w(ahb | AHB_SMMU, MM_AHB_EN, "smmu: smmu_p on (b15)");
++	return 0;
++}
++
++static int q20_smmu_clk_enable(struct clk *c)
++{
++	return 0;
++}
++
++static unsigned long q20_smmu_clk_get_rate(struct clk *c)
++{
++	return q20_gpu_hz;
++}
++
++static struct clk_ops q20_smmu_p_clk_ops = {
++	.enable = q20_smmu_p_clk_enable,
++};
++
++static struct clk_ops q20_smmu_clk_ops = {
++	.enable = q20_smmu_clk_enable,
++	.get_rate = q20_smmu_clk_get_rate,
++};
++
++static struct clk q20_smmu_p_clk = {
++	.dbg_name = "q20_smmu_p_clk",
++	.ops = &q20_smmu_p_clk_ops,
++	CLK_INIT(q20_smmu_p_clk),
++};
++
++static struct clk q20_smmu_clk = {
++	.dbg_name = "q20_smmu_clk",
++	.ops = &q20_smmu_clk_ops,
++	.rate = Q20_GPU_HZ,
++	CLK_INIT(q20_smmu_clk),
++};
++
+ static struct clk_lookup q20_gpu_clocks[] = {
+ 	CLK_LOOKUP("core_clk", q20_gfx3d_clk, "kgsl-3d0.0"),
+ 	CLK_LOOKUP("iface_clk", q20_gfx3d_p_clk, "kgsl-3d0.0"),
+ 	CLK_LOOKUP("mem_iface_clk", q20_gfx3d_imem_p_clk, "kgsl-3d0.0"),
++	CLK_LOOKUP("iface_clk", q20_smmu_p_clk, "msm_iommu"),
++	CLK_LOOKUP("core_clk", q20_smmu_clk, "msm_iommu.9"),
+ };
+ 
+ /* ---- kgsl: devices --------------------------------------------------------- */
+@@ -1611,6 +1694,25 @@ static struct platform_device q20_kgsl_3d0 = {
+ 	.dev = { .platform_data = &q20_kgsl_3d0_pdata },
+ };
+ 
++/*
++ * q20_gpu_iommu=on: the two GFX3D context banks (devices-iommu.c gfx3d_user
++ * CB0, gfx3d_priv CB1).  BB10's SMMU_GFX3D has the same two contexts
++ * (Command_Vertex_Texture_Render_Buf_Data and SMMU_Self_Program).
++ */
++static const struct kgsl_iommu_ctx q20_gpu_iommu_ctxs[] = {
++	{ "gfx3d_user", KGSL_IOMMU_CONTEXT_USER },
++	{ "gfx3d_priv", KGSL_IOMMU_CONTEXT_PRIV },
++};
++
++static struct kgsl_device_iommu_data q20_gpu_iommu_data[] = {
++	{
++		.iommu_ctxs = q20_gpu_iommu_ctxs,
++		.iommu_ctx_count = ARRAY_SIZE(q20_gpu_iommu_ctxs),
++		.physstart = Q20_SMMU_GFX3D_PHYS,
++		.physend = Q20_SMMU_GFX3D_PHYS + Q20_SMMU_SIZE - 1,
++	},
++};
++
+ static int q20_gpu_step_register(void)
+ {
+ 	struct q20_gpu_dev *q = &q20gpu;
+@@ -1632,7 +1734,7 @@ static int q20_gpu_step_register(void)
+ 		pr_err("register: the smmu step has not passed (board_q20_gpu.smmu_must=0 to go on anyway)\n");
+ 		return -EPERM;
+ 	}
+-	if (iommu_present(&platform_bus_type)) {
++	if (iommu_present(&platform_bus_type) && !q20_gpu_iommu) {
+ 		pr_err("register: an IOMMU driver is present; kgsl would use it instead of the GPU's own MMU\n");
+ 		return -EPERM;
+ 	}
+@@ -1644,6 +1746,22 @@ static int q20_gpu_step_register(void)
+ 		clkdev_add_table(q20_gpu_clocks, ARRAY_SIZE(q20_gpu_clocks));
+ 		q->clocks_added = true;
+ 	}
++	if (q20_gpu_iommu) {
++		/*
++		 * The bus ops are already set (msm_iommu_init() ran because of
++		 * the same switch).  Register the SMMU after the smmu step,
++		 * which made sure it is clocked and readable, so its probe
++		 * never touches a gated block.
++		 */
++		rc = msm_iommu_register_gfx3d();
++		if (rc) {
++			pr_err("register: GFX3D SMMU: %d\n", rc);
++			return rc;
++		}
++		q20_kgsl_3d0_pdata.iommu_data = q20_gpu_iommu_data;
++		q20_kgsl_3d0_pdata.iommu_count = ARRAY_SIZE(q20_gpu_iommu_data);
++		pr_info("register: GFX3D SMMU registered for kgsl (needs kgsl.mmutype=iommu)\n");
++	}
+ 	if (!q->ion_added) {
+ 		q20_gpu_ion_scan_heaps();
+ 		rc = platform_device_register(&q20_gpu_ion_device);
+diff --git a/arch/arm/mach-msm/devices-iommu.c b/arch/arm/mach-msm/devices-iommu.c
+index 854f8e4..d8ed0bb 100644
+--- a/arch/arm/mach-msm/devices-iommu.c
++++ b/arch/arm/mach-msm/devices-iommu.c
+@@ -923,6 +923,30 @@ static struct platform_device msm_device_vcap_vp_ctx = {
+ 	},
+ };
+ 
++/*
++ * Q20: register only the GFX3D SMMU (msm_iommu.9) and its two context
++ * banks (gfx3d_user, gfx3d_priv).  iommu_init() below leaves every SMMU of
++ * the Classic as BB10 programmed them; board-q20-gpu.c calls this after its
++ * smmu step when q20_gpu_iommu=on.  BB10's smmu_target_config_asic_8960.so
++ * has the same device (SMMU_GFX3D, 0x07C00000, IRQs 102/101) and its context
++ * banks (Command_Vertex_Texture_Render_Buf_Data and SMMU_Self_Program).
++ */
++int msm_iommu_register_gfx3d(void)
++{
++	int ret;
++
++	ret = platform_device_register(&msm_root_iommu_dev);
++	if (ret)
++		return ret;
++	ret = platform_device_register(&msm_device_iommu_gfx3d);
++	if (ret)
++		return ret;
++	ret = platform_device_register(&msm_device_gfx3d_user_ctx);
++	if (ret)
++		return ret;
++	return platform_device_register(&msm_device_gfx3d_priv_ctx);
++}
++
+ static struct platform_device *msm_iommu_common_devs[] = {
+ 	&msm_device_iommu_vpe,
+ 	&msm_device_iommu_mdp0,
+diff --git a/arch/arm/mach-msm/include/mach/q20_gpu.h b/arch/arm/mach-msm/include/mach/q20_gpu.h
+index ee75608..b496629 100644
+--- a/arch/arm/mach-msm/include/mach/q20_gpu.h
++++ b/arch/arm/mach-msm/include/mach/q20_gpu.h
+@@ -7,6 +7,8 @@
+ #ifndef __MACH_Q20_GPU_H
+ #define __MACH_Q20_GPU_H
+ 
++#include <linux/errno.h>
++
+ struct pt_regs;
+ 
+ /*
+@@ -17,6 +19,31 @@ struct pt_regs;
+ int q20_gpu_kgsl_wanted(void);
+ 
+ /*
++ * True when q20_gpu_iommu=on: the GFX3D SMMU is registered for kgsl
++ * (kgsl.mmutype=iommu) instead of the GPU's own MMU.  Read by
++ * drivers/iommu/msm_iommu.c, whose init leaves the Classic's SMMUs alone
++ * otherwise, and by board-q20-gpu.c itself.
++ */
++#ifdef CONFIG_Q20_GPU
++int q20_gpu_iommu_wanted(void);
++#else
++static inline int q20_gpu_iommu_wanted(void)
++{
++	return 0;
++}
++#endif
++
++/* devices-iommu.c: register the GFX3D SMMU and its two context banks only. */
++#ifdef CONFIG_MSM_IOMMU
++int msm_iommu_register_gfx3d(void);
++#else
++static inline int msm_iommu_register_gfx3d(void)
++{
++	return -ENODEV;
++}
++#endif
++
++/*
+  * The display code's external abort handlers.  board-q20-gpu.c installs its
+  * own after them and calls these for an abort that is not its own.
+  */
+diff --git a/drivers/iommu/msm_iommu.c b/drivers/iommu/msm_iommu.c
+index e688d09..ae65cef 100644
+--- a/drivers/iommu/msm_iommu.c
++++ b/drivers/iommu/msm_iommu.c
+@@ -31,6 +31,7 @@
+ #include <mach/iommu_hw-8xxx.h>
+ #include <mach/iommu.h>
+ #include <mach/msm_smsm.h>
++#include <mach/q20_gpu.h>
+ 
+ #define MRC(reg, processor, op1, crn, crm, op2)				\
+ __asm__ __volatile__ (							\
+@@ -1290,9 +1291,11 @@ static int __init msm_iommu_init(void)
+ {
+ 	/*
+ 	 * msm_iommu_lock_initialize() clears the APPS/GPU lock words in
+-	 * shared memory.  The Q20 uses no IOMMU and must not write SMEM.
++	 * shared memory.  The Q20 board leaves its SMMUs to BB10 unless
++	 * q20_gpu_iommu=on asks for the GFX3D one (board-q20-gpu.c), which
++	 * needs this bus registration and the same lock words BB10 uses.
+ 	 */
+-	if (machine_is_bb_classic())
++	if (machine_is_bb_classic() && !q20_gpu_iommu_wanted())
+ 		return -ENODEV;
+ 
+ 	if (!msm_soc_version_supports_iommu_v1())
