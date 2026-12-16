@@ -351,3 +351,29 @@ Only after the phone is back on BB10:
 - G1/G2/G3 only replace the eMMC boot bundle (kernel + Android ramdisk).
 - Every Android group ends with the RAM console and RPM log pulled from
   preserved memory before the next group starts.
+
+### G23 follow-up: the MPM does not wake APSS for pin 1 either (2026-12-15)
+
+The MPM pin of the PMIC IRQ was driven low through the TLMM pad (GPIO 104
+for pin 5, GPIO 46 for pin 1) with the pin enabled as level-low, a 5 s
+timer, and the RPM level capped at 7:
+
+| pin | pad | MPM pending at exit | sleep |
+|---|---|---|---|
+| 5 | GPIO 104 low | 0 | 5.13 s (timer) |
+| 1 | GPIO 46 low | 0 | 6.07 s (timer) |
+
+Both slept the full timer, so the MPM does not wake APSS for either pin,
+not just for the PMIC IRQ. The register writes were accepted (the RPM
+acknowledge page mirrored enable, detect and polarity for both).
+
+A later hang was not the suspend: the test restored GPIO 46 as an output
+with value 0 instead of its original output-high configuration, and the
+held-low touch attention line caused an interrupt storm that starved the
+shell until the TrustZone watchdog reset the phone.  The reset restores
+the pad.  A pad test must restore GPIO_IN_OUT before GPIO_CFG, or drive
+the pin back to its original level.
+
+This points at the RPM-side MPM wake enable rather than a pin mapping:
+BB10's RPM log names MPM interrupts as APSS wake sources, while Linux
+never sees one.
