@@ -841,3 +841,43 @@ So the RPM image is loaded from flash in a way that is not exposed as a
 named partition or file in the images we have; its MPM code cannot be
 analyzed from them.  The AP-side MPM programming itself is fully matched
 (previous section).
+
+## BB10's live RPM and MPM state through pdbg (2026-12-15)
+
+With root access on a Classic, `/dev/pdbg/powerman/` exposes the working
+reference directly (read-only pulls from `bb10wireless`
+(BLACKBERRY-C1A2) and `bb10root` (BLACKBERRY-976E)):
+
+* `mpm/irqs` lists every MPM pin with its function name, enable, status,
+  trigger and polarity.  Pin 5 is `PM8921 user irq (gpio 104)`, enabled,
+  trigger 0 (level), polarity 0 (low) - the same configuration the Linux
+  driver writes.  Other enabled pins: 0 (timetick), 7 and 8 (PM8018),
+  9-15 (UARTs), 32, 53 and 54.
+* `mpm/timetick` is the MPM counter; `mpm/cxo_off` read 0.
+* `rpm/version` is `rpm version 1.1.35909`.
+* `rpm/sleep_stats` counts the rpm sleep modes.  On the C1A2 after hours
+  of use: `xo shutdown` 6100 entries / 430 s, `vdd min` 293771 /
+  79,751 s, uptime 15,130 s.
+* `rpm/master_stats` shows the RPM's per-master view.  C1A2:
+  apss active_cores 3, num_shutdowns 544461; mpss 2512; lpass 61.
+  bb10root right after its reboot: apss 0 shutdowns, because the RPM is
+  reset together with the AP on a system reset.
+* `rpm/ulog` is the decoded RPM log.  It records APSS `shutdown_req` for
+  cores 0 and 2, `rpm_master_set_transition (leaving: Active Set)
+  (entering: Sleep Set)` with a timer deadline, and on wake
+  `rpm_mpm_wakeup_ints (interrupts: ...)` naming the MPM interrupt that
+  ended the sleep, followed by the transition back and `bringup_req` for
+  cores 0 and 2.
+
+Twice, a Power-key sleep of the C1A2 (once handling the phone, once
+deliberately not touching the screen) was ended by
+`rpm_mpm_wakeup_ints (interrupts: "touchscreen pen irq (gpio 46)")`, not
+by the PM8921 pin.  The AP-side MPM table does not list pin 1 as enabled,
+so the RPM's wake sources and its pin-name table are not the AP's request
+page alone.
+
+Two consequences for observability: the ulog ring is in RPM-internal
+memory, not the 4 KB AP-visible message RAM (the last ulog index is absent
+from a simultaneous 0x00108000 dump), so it cannot be read from Android;
+and a Linux session ends in a full reset that also resets the RPM, so its
+log cannot be read afterwards.
