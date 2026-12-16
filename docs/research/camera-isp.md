@@ -163,6 +163,40 @@ Demosaic defaults in `DAL_vfe_demosaic_config` come from three static tables plu
 
 These are the ABF/ABCC/DBCC defaults BB10 runs with.
 
+## Live VFE register dump (BB10 camera running, Classic)
+
+Read with `physmem-read` over root SSH while BB10's camera app was in the foreground
+(`camera2-qcom` running, CAMIF at the 8 MP still size 3280x2464). The VFE register block is
+at physical `0x04500000` (the `0x07900000` block is the VFE SMMU). `HW_VERSION` reads
+`0x00030408` (VFE33). Only configuration registers were read (no clear-on-read status, no
+command or DMI registers), and the VFE clock, halt and reset gates were checked first.
+
+The dump settles the three values that cannot be derived from the binaries:
+
+| Question | Register | Value | Meaning |
+|---|---|---|---|
+| Bayer pattern | `VFE_CFG` 0x14 | `0x1` | GRGRGR (GRBG), rear sensor |
+| Write-master YUV format | `VFE_BUS_IO_FORMAT` 0x6F8 | `0x0` | the YUV PIX output encoding; the raw 10-bit path uses `0x1000` |
+| Module enable word | `MODULE_CFG` 0x10 | `0x03fcf777` | see below |
+
+The module word for this mode turns on linearization, roll-off, start, demosaic, AE/BG
+stats, AF/BF stats, RS and CS stats, FOV crop, white balance, CLF, colour correction, RGB
+gamma, chroma enhancement, skin/BHIST stats, chroma suppression, skin enhancement, ASF,
+chroma subsample and both secondary scalers. It leaves off the AWB statistics, the main
+scaler, IHIST, luma adaptation, the colour-conversion flag and AXI output.
+
+The ISP values in the same dump fix the fixed-point conventions:
+
+- **Colour correction** (0x388-0x3A8): `a5 ff2 fe9 / fbf bd 4 / fd6 fea c0` as 12-bit signed
+  values. Each row sums to 128, so the coefficients are Q7 signed and the q-factor field
+  (0x3B8 = 0) selects `COEF_IS_Q7_SIGNED`.
+- **RGB-to-YUV** (0x3C4-0x3E4): V0/V1/V2 = 77/150/29 (sum 256) and kcr/kcb = 128, so the
+  matrix is Q8 with the BT.601 coefficients (0.299/0.587/0.114 for Y, 0.5 for the chroma
+  difference terms); the other coefficients are 87, 41 and 110, matching BT.601 in Q8.
+- **White balance** (0x384 = `0x02f58880`): three 9-bit fields (masks `0x1ff`, `0x3fe00`,
+  `0x7fc0000`) = 128, 134, 189. 128 is exactly the neutral reference, so the gains are Q7
+  (0x80 = 1.0), the same convention as colour correction.
+
 ## The public API boundary (BBNDK)
 
 The 10.3.1 NDK has the public camera headers (`camera_api.h`, `camera_meta.h`,
@@ -187,10 +221,10 @@ the ISP configuration chosen inside the service/engine, not at the public API.
   writes what its userspace gives it. A hardware ISP in our driver has to be built from
   the VFE32 register model (in this tree) with values from the BB10 defaults where they
   exist (demosaic) and standard matrices otherwise.
-- The module-enable layout, the per-module register blocks, and the demosaic tables are
-  now known (above). What is still needed for a working ISP: the field encoding of each
-  register (fixed point, sign, masks) and sensible default tuning values for WB, CCM,
-  the YUV matrix, gamma and the scaler.
+- The module-enable layout, the per-module register blocks, the demosaic tables and the
+  fixed-point conventions are now known (above). What is still needed for a working ISP:
+  the per-module register sequences assembled into a pipeline, and the Bayer-pattern and
+  output-format encoding wired into our driver (both known now: GRBG, YUV format 0).
 
 ## Plan
 
