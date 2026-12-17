@@ -1190,3 +1190,26 @@ this build so the mapping must be elsewhere.
 
 Driving the GPIO 104 pad low from Android changed none of these words,
 so this page alone does not show where a pin assertion latches.
+
+## MPM hardware register map from BB10's own pdbg formatter (2026-12-17)
+
+`rpm_pdbg_init` (libamss `0x4d6e0`) maps the MPM block at 0x00200000 and
+creates `/mpm/cxo_off` (base+0x14), `/mpm/timetick` (base+0x24) and
+`/mpm/irqs`, whose formatter `FUN_0004d0c4` reads for pin p:
+
+| field | register |
+|---|---|
+| en | byte array at base+0x48, index p>>4, bit p&0xf (sign-extended, so pins with bit index 8-15 print as enabled) |
+| trig | hardcoded string, not a register |
+| pol | byte array at base+0x50, same indexing |
+| sts | byte array at base+0x64, same indexing |
+
+So the enable words observed at 0x48/0x4c are the real hardware wake mask,
+0x50/0x54 the polarity, and 0x64/0x68 the pin status - not the 0x9d8
+request-page offsets.  On Android 0x64 = 0xfe416492 and on bb10webkit
+0x3e000080; pin 5 (byte 0, bit 5) is 0 in both, i.e. the PMIC IRQ is not
+asserted at rest.
+
+`HAL_mpmint_IsPending`/`IsEnabled` in contrast operate on the 32-bit
+request-page words (p>>5, p&0x1f) through the layout set by
+`HAL_mpmint_InitializeRegisterLayout`.
