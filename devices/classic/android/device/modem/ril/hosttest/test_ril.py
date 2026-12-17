@@ -508,7 +508,9 @@ class RilTest(unittest.TestCase):
         self.assertIn(expect, self.resp(out, 'setup_data_call'))
         self.assertIn(expect, self.resp(out, 'data_call_list'))
         self.assertIn(expect, self.resp(out, 'setup_data_call_again'))
-        self.assertIn('status=52 retry=2147483647', self.resp(out, 'setup_data_call_other_apn'))
+        second = ('status=0 retry=-1 cid=2 active=2 type=IP ifname=rmnet1 addresses=10.123.45.33/30 '
+                  'dnses=192.0.2.98 192.0.2.99 gateways=10.123.45.34 pcscf= mtu=1500')
+        self.assertIn(second, self.resp(out, 'setup_data_call_other_apn'))
         self.assertIn('e=0', self.resp(out, 'deactivate'))
         self.assertIn('e=0 len=0', self.resp(out, 'data_call_list_after'))
         self.assertIn(expect, self.resp(out, 'setup_concurrent_a'))
@@ -521,11 +523,13 @@ class RilTest(unittest.TestCase):
         for unsol in ('UNSOL 1000', 'UNSOL 1019', 'UNSOL 1002'):
             self.assertIn(unsol, out)
         # Modem state left alone: no start or stop of a call, no operating mode, no network
-        # selection, no profile write, no SMS, no call.
+        # selection, no profile write, no SMS, no call. The second APN is the one call started,
+        # and the port's call (BB10's, bound by the first) is never stopped.
         sent = set(modem.requests)
-        for svc, msg in ((1, 0x20), (1, 0x21), (1, 0x27), (1, 0x28), (2, 0x2E), (3, 0x33), (3, 0x22), (5, 0x20),
-                         (9, 0x20)):
+        for svc, msg in ((1, 0x27), (1, 0x28), (2, 0x2E), (3, 0x33), (3, 0x22), (5, 0x20), (9, 0x20)):
             self.assertNotIn(msg, [m for s, _, m in sent if s == svc], (svc, msg))
+        self.assertEqual([m for s, _, m in modem.requests if s == 1].count(0x20), 1)   # the second APN only
+        self.assertTrue(modem.call_up)                           # the bound call was released, not stopped
         self.assertIn('iface rmnet0 up llp=ip qos=on ipv4 set /30 mtu 1500', log)   # as WDA reports the port
         self.assertIn('iface rmnet0 down', log)
         self.assertIn((0x1A, 0x21), [(svc, msg) for svc, _, msg in modem.requests])
@@ -543,7 +547,7 @@ class RilTest(unittest.TestCase):
         self.assertIn('iface rmnet0 up llp=ip qos=off ipv4 set /30 mtu 1500', log)
         self.assertFalse(modem.call_up)                          # the call started before shutdown is stopped
         # Setups run one at a time: the first, the concurrent pair (one start), the one before shutdown.
-        self.assertEqual([m for s, _, m in modem.requests if s == 1].count(0x20), 3)
+        self.assertEqual([m for s, _, m in modem.requests if s == 1].count(0x20), 4)   # the second APN too
         self.assertEqual(modem.held, set())
         self.assertIn('status=0 retry=-1 cid=1 active=2 type=IP ifname=rmnet0', self.resp(out, 'setup_data_call'))
         wds = [m for s, _, m in modem.requests if s == 1]

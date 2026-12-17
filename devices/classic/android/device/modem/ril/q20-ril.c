@@ -774,29 +774,40 @@ static void setup_data_call_locked(char **args, size_t n, RIL_Token t)
     RIL_Data_Call_Response_v11 r;
     char addr[48], dns[48], gw[24];
     const char *apn = n >= 3 && args[2] ? args[2] : "";
-    int slot = 0;
-    struct call c;
+    int slot = -1, other = 0;
+    struct call c, cur;
     memset(&c, 0, sizeof(c));
-    c.cid = slot + 1;
-    c.iface = o_iface[slot];
+    memset(&cur, 0, sizeof(cur));
     if (strlen(apn) >= sizeof(c.apn)) {
         setup_failed(t, PDP_FAIL_MISSING_UKNOWN_APN, INT_MAX, "APN too long");
         return;
     }
     pthread_mutex_lock(&g_mu);
-    struct call cur = g_calls[slot];
+    for (int i = 0; i < MAX_DATA_CALLS; i++) {
+        if (g_calls[i].active && strcasecmp(g_calls[i].apn, apn) == 0)
+            slot = i;                        // the same APN again: the same call
+        else if (g_calls[i].active)
+            other = 1;
+    }
+    if (slot >= 0)
+        cur = g_calls[slot];
+    else
+        for (int i = 0; i < MAX_DATA_CALLS && slot < 0; i++)
+            if (!g_calls[i].active && c_wds[i] > 0)
+                slot = i;                    // a free slot with a WDS client of its own
     pthread_mutex_unlock(&g_mu);
-    if (cur.active) {
-        // One call only, on rmnet0. The same APN again: the same call. Another APN: refused with a
-        // cause telephony does not retry quickly.
-        if (strcasecmp(cur.apn, apn) == 0) {
-            fill_call(&cur, &r, addr, dns, gw, sizeof(addr));
-            RIL_onRequestComplete(t, RIL_E_SUCCESS, &r, sizeof(r));
-            return;
-        }
-        setup_failed(t, PDP_FAIL_ONLY_SINGLE_BEARER_ALLOWED, INT_MAX, "second APN refused");
+    if (slot < 0) {
+        setup_failed(t, PDP_FAIL_ONLY_SINGLE_BEARER_ALLOWED, INT_MAX,
+                     other ? "both data calls are in use" : "no WDS client for a second call");
         return;
     }
+    if (cur.active) {
+        fill_call(&cur, &r, addr, dns, gw, sizeof(addr));
+        RIL_onRequestComplete(t, RIL_E_SUCCESS, &r, sizeof(r));
+        return;
+    }
+    c.cid = slot + 1;
+    c.iface = o_iface[slot];
     // The hold before anything that reaches the modem or rmnet0.
     if (data_held()) {
         answer_held(t);
@@ -808,7 +819,9 @@ static void setup_data_call_locked(char **args, size_t n, RIL_Token t)
         setup_failed(t, PDP_FAIL_ERROR_UNSPECIFIED, INT_MAX, "the port is not raw IP; rmnet0 cannot carry it");
         return;
     }
-    int connected = pkt_connected(slot);
+    // A call of ours is already up: this slot's client starts its own call (the port's existing
+    // call belongs to the other slot). Alone, the RIL binds to a call BB10 left up on the port.
+    int connected = other ? 0 : pkt_connected(slot);
     if (connected == 1) {
         QLOG("setup_data_call: binding to the call already up on the port");
     } else if (connected == 0) {
@@ -2023,6 +2036,9 @@ static int get_clients(void)
     c_nas = qmi_get_client(QMI_SVC_NAS);
     c_uim = qmi_get_client(QMI_SVC_UIM);
     c_wds[0] = qmi_get_client(QMI_SVC_WDS);
+    // The second data call (the IMS PDN) has a WDS client of its own. Optional: refused (the kernel
+    // without the word, or the modem out of client ids), a second APN is answered as before.
+    c_wds[1] = qmi_get_client(QMI_SVC_WDS);
     c_wda = qmi_get_client(QMI_SVC_WDA);
     if (o_sms) {
         c_wms = qmi_get_client(QMI_SVC_WMS);
@@ -2066,8 +2082,8 @@ static void *starter(void *arg)
         }
         wait_for_device(o_dev, rc, RETRY_S);
     }
-    QLOG("clients dms %d nas %d uim %d wds %d wda %d wms %d voice %d", c_dms, c_nas, c_uim, c_wds[0], c_wda, c_wms,
-         c_voice);
+    QLOG("clients dms %d nas %d uim %d wds %d,%d wda %d wms %d voice %d", c_dms, c_nas, c_uim, c_wds[0], c_wds[1],
+         c_wda, c_wms, c_voice);
     if (o_sms && c_wms <= 0)
         QLOG("sms switched on but the WMS client was refused (kernel boot word q20_modem_allow?): "
              "its requests are answered REQUEST_NOT_SUPPORTED");
@@ -2102,7 +2118,8 @@ static void *starter(void *arg)
 static void shutdown_radio(void)
 {
     pthread_mutex_lock(&g_data_mu);
-    drop_call_locked(0);
+    for (int i = 0; i < MAX_DATA_CALLS; i++)
+        drop_call_locked(i);
     pthread_mutex_unlock(&g_data_mu);
     pthread_mutex_lock(&g_mu);
     int was_ready = g_ready;
@@ -2532,6 +2549,8 @@ const RIL_RadioFunctions *RIL_Init(const struct RIL_Env *env, int argc, char **a
             o_dev = argv[++i];
         else if (strcmp(argv[i], "-i") == 0 && i + 1 < argc)
             o_iface[0] = argv[++i];
+        else if (strcmp(argv[i], "-j") == 0 && i + 1 < argc)
+            o_iface[1] = argv[++i];
         else if (strcmp(argv[i], "-l") == 0 && i + 1 < argc) {
             i++;
             o_llp = strcmp(argv[i], "ip") == 0 ? LLP_IP : strcmp(argv[i], "keep") == 0 ? LLP_KEEP : LLP_AUTO;
@@ -2539,7 +2558,8 @@ const RIL_RadioFunctions *RIL_Init(const struct RIL_Env *env, int argc, char **a
     }
     o_sms = prop_on("ro.vendor.q20.ril.sms");
     o_voice = prop_on("ro.vendor.q20.ril.voice");
-    QLOG("init: device %s, interface %s, sms %s, voice %s", o_dev, o_iface[0], o_sms ? "on" : "off", o_voice ? "on" : "off");
+    QLOG("init: device %s, interfaces %s,%s, sms %s, voice %s", o_dev, o_iface[0], o_iface[1],
+         o_sms ? "on" : "off", o_voice ? "on" : "off");
     pthread_create(&p, NULL, starter, NULL);
     pthread_detach(p);
     return &s_functions;

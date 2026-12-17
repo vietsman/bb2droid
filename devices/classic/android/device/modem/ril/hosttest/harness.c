@@ -327,6 +327,8 @@ int main(int argc, char **argv)
     req("setup_data_call_other_apn", RIL_REQUEST_SETUP_DATA_CALL, other, sizeof(other));
     char *deact[2] = { (char *)"1", (char *)"0" };
     req("deactivate", RIL_REQUEST_DEACTIVATE_DATA_CALL, deact, sizeof(deact));
+    char *deact2[2] = { (char *)"2", (char *)"0" };
+    req("deactivate_second", RIL_REQUEST_DEACTIVATE_DATA_CALL, deact2, sizeof(deact2));
     req("data_call_list_after", RIL_REQUEST_DATA_CALL_LIST, NULL, 0);
     // Q20_HARNESS_RELEASE: the library's properties file (Q20_RIL_PROPS); "setprop vendor.q20.ril.data on"
     // happens here, between the first setups and the concurrent ones.
