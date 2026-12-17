@@ -1222,13 +1222,17 @@ GPIO 104 pad level; the MPM input may be a dedicated PMIC line rather
 than the TLMM pad, or 0x64 is not a live input level.  The pad was
 restored (cfg 0x3, io 0x1) afterwards.
 
-## Writing the RPM mode mask from the AP wedges the RPM (2026-12-17)
+## Writing the RPM mode mask from the AP: unsafe, cause not established (2026-12-17)
 
 Reading RPM SRAM through /dev/mem is safe and was used throughout
-(e.g. 0x37d80, 0x3fc20, 0x40548).  Writing it is not: the mode-mask
-words at 0x3fc38/0x3fc3c were written from the AP twice, once with 7
-and once with 3 (the value BB10 itself reaches after hours of sleep).
-Both times the AP stopped responding immediately afterwards with the
-screen still on (not a normal suspend) and the phone had to be
-rebooted.  The value is therefore not the variable - any write to that
-RPM state wedges it.  Do not write RPM-internal memory from the AP.
+(e.g. 0x37d80, 0x3fc20, 0x40548).  The mode-mask words at
+0x3fc38/0x3fc3c were written from the AP twice, once with 7 and once
+with 3 (the value BB10 itself reaches after hours of sleep).  Both
+times the USB serial console stopped answering immediately afterwards
+(screen on; the AP itself kept running - a later check showed the same
+boot with a continuous uptime) and the console only returned after the
+USB cable was unplugged and replugged or after a reboot.  Afterwards
+the words read 1 again.  Whether the RPM wedged, restored the values
+itself, or the writes were lost with the USB drop is not established.
+Treat writing RPM-internal memory from the AP as unsafe until a
+controlled test says otherwise.
