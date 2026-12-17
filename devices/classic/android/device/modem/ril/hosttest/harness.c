@@ -90,9 +90,9 @@ static void on_complete(RIL_Token t, RIL_Errno e, void *r, size_t len)
         case RIL_REQUEST_DATA_CALL_LIST: {
             RIL_Data_Call_Response_v11 *d = r;
             for (size_t i = 0; i < len / sizeof(*d); i++)
-                printf(" status=%d retry=%d cid=%d active=%d type=%s ifname=%s addresses=%s dnses=%s gateways=%s mtu=%d",
+                printf(" status=%d retry=%d cid=%d active=%d type=%s ifname=%s addresses=%s dnses=%s gateways=%s pcscf=%s mtu=%d",
                        d[i].status, d[i].suggestedRetryTime, d[i].cid, d[i].active, d[i].type, d[i].ifname,
-                       d[i].addresses, d[i].dnses, d[i].gateways, d[i].mtu);
+                       d[i].addresses, d[i].dnses, d[i].gateways, d[i].pcscf, d[i].mtu);
             break;
         }
         case RIL_REQUEST_QUERY_NETWORK_SELECTION_MODE:

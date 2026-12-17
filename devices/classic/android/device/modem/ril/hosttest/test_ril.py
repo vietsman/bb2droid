@@ -123,6 +123,7 @@ class TelephonyModem(fake_modem.DeviceModem):
 
     def __init__(self, image, path, mode='normal', refuse_services=()):
         super().__init__(image, path, mode=mode)
+        self.pcscf_in_internet = True   # the RIL must carry a P-CSCF the modem gives into its response
         self.refuse_services = set(refuse_services)   # CTL get client ID refused, as the kernel without the word
         self.lock = threading.Lock()
         self.after = []                  # indications to send after the current answer
@@ -373,13 +374,14 @@ class Driver:
 
 
 class RilTest(unittest.TestCase):
-    def run_harness(self, mode='normal', *args, qos=False, wait_ms=None, props=None, release=False):
+    def run_harness(self, mode='normal', *args, qos=False, wait_ms=None, props=None, release=False, pcscf=False):
         d = tempfile.mkdtemp(prefix='q20ril-', dir='/tmp')     # Unix socket paths must be short
         try:
             image = fake_modem.Image(os.path.join(d, 'smem'), os.path.join(d, 'ipc'))
             sock = os.path.join(d, 'dev')
             modem = fake_modem.DeviceModem(image, sock, mode=mode)
             modem.qos = qos
+            modem.pcscf_in_internet = pcscf   # the runtime settings carry a P-CSCF list
             env = dict(os.environ)
             if wait_ms:
                 env['Q20_HARNESS_WAIT_MS'] = str(wait_ms)
@@ -471,7 +473,7 @@ class RilTest(unittest.TestCase):
         self.assertLessEqual(sent, RIL_MESSAGES, sorted(sent - RIL_MESSAGES))
 
     def test_bind_and_everything_else(self):
-        out, log, modem = self.run_harness('normal', qos=True)
+        out, log, modem = self.run_harness('normal', qos=True, pcscf=True)
         self.check_only_listed_messages(modem)
         self.check_log_clean(log)
         self.assertIn('INIT version=12', out)
@@ -502,7 +504,7 @@ class RilTest(unittest.TestCase):
         self.assertIn('e=0', self.resp(out, 'set_preferred_network'))
         self.assertIn('e=0', self.resp(out, 'initial_attach_apn'))
         expect = ('status=0 retry=-1 cid=1 active=2 type=IP ifname=rmnet0 addresses=10.123.45.17/30 '
-                  'dnses=192.0.2.82 192.0.2.83 gateways=10.123.45.18 mtu=1500')
+                  'dnses=192.0.2.82 192.0.2.83 gateways=10.123.45.18 pcscf=10.200.0.5 mtu=1500')
         self.assertIn(expect, self.resp(out, 'setup_data_call'))
         self.assertIn(expect, self.resp(out, 'data_call_list'))
         self.assertIn(expect, self.resp(out, 'setup_data_call_again'))

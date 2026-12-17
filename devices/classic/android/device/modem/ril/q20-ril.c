@@ -124,6 +124,7 @@ struct call {
     int family, mtu, prefix4;
     uint32_t ipv4, gw4, dns4[2];
     char apn[100];
+    char pcscf[100];    // space-separated IPv4 P-CSCF addresses (runtime settings 0x23)
 };
 
 static struct net g_net;
@@ -547,7 +548,7 @@ static struct fmt data_format(void)
 
 static int read_runtime(struct call *c)
 {
-    static const uint8_t mask[] = { 0x10, 0x04, 0x00, 0x9F, 0xA3, 0x00, 0x00 };
+    static const uint8_t mask[] = { 0x10, 0x04, 0x00, 0x9F, 0xBF, 0x01, 0x00 };
     struct qmi_msg m;
     int err;
     uint16_t l;
@@ -561,6 +562,15 @@ static int read_runtime(struct call *c)
     c->dns4[1] = (v = qmi_tlv(&m, 0x16, &l)) && l >= 4 ? qmi_le32(v) : 0;
     c->mtu = (v = qmi_tlv(&m, 0x29, &l)) && l >= 4 ? (int)qmi_le32(v) : 0;
     c->family = (v = qmi_tlv(&m, 0x2B, &l)) && l >= 1 ? v[0] : 4;
+    c->pcscf[0] = 0;
+    if ((v = qmi_tlv(&m, 0x23, &l)) && l >= 1) {
+        size_t k = 0;
+        for (int i = 0; i < v[0] && 1u + 4u * (i + 1u) <= l && k + 18u < sizeof(c->pcscf); i++) {
+            char a[20];
+            ip4_str(qmi_le32(v + 1 + 4 * i), a, sizeof(a));
+            k += snprintf(c->pcscf + k, sizeof(c->pcscf) - k, "%s%s", k ? " " : "", a);
+        }
+    }
     return c->ipv4 ? 0 : -1;
 }
 
@@ -622,7 +632,7 @@ static void fill_call(const struct call *c, RIL_Data_Call_Response_v11 *r, char 
     r->addresses = addr;
     r->dnses = dns;
     r->gateways = gw;
-    r->pcscf = (char *)"";
+    r->pcscf = (char *)c->pcscf;
     r->mtu = c->mtu;
 }
 

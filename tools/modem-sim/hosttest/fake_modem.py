@@ -132,6 +132,7 @@ class Modem(threading.Thread):
         # (call failed, end reason 1, verbose internal 210). 'up': the network gave IPv6 too, an
         # IPv6 client reads its settings at once. 'start': as 'up' once an IPv6 client started it.
         self.ipv6 = ipv6
+        self.pcscf_in_internet = False  # the plain call's runtime settings carry a P-CSCF list (the RIL test)
         self.family_error = family_error  # set client IP family preference fails with this error
         self.refusal = refusal   # call end reason, verbose type and reason of a refused IPv6 start
         self.family = {}         # WDS client -> 4 or 6 (set client IP family preference)
@@ -433,6 +434,7 @@ class Modem(threading.Thread):
                     tlv(0x14, b'internet.example') + tlv(0x15, struct.pack('<I', 0xC0000252)) +
                     tlv(0x16, struct.pack('<I', 0xC0000253)) + tlv(0x1E, struct.pack('<I', 0x0A7B2D11)) +
                     tlv(0x20, struct.pack('<I', 0x0A7B2D12)) + tlv(0x21, struct.pack('<I', 0xFFFFFFFC)) +
+                    (tlv(0x23, bytes([1]) + struct.pack('<I', 0x0AC80005)) if self.pcscf_in_internet else b'') +
                     tlv(0x29, struct.pack('<I', 1500)) + tlv(0x2B, b'\x04') + user)
         if msg == 0x002A:
             if body[:4] != bytes([0x10, 1, 0, 0]):
