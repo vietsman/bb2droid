@@ -41,7 +41,9 @@ changing the component.
 
 1. **Never accept the shallow idle.** Screen-off shallow idle (the Power key works, but there is no deep sleep) is not an acceptable outcome for the suspend work. Do not propose it, argue for it, or present it as a usable configuration; keep working toward deep suspend with a working Power-key wake.
 
-2. **Always use REA for binary files.** Do not run ad-hoc local scans (hexdump, strings, hand-written disassembly scripts) on binary artifacts; inspect and search them with REA's tools instead.3. **Never touch a device unless the person asks for it in this conversation.** No `ssh`, no
+2. **Always use REA for binary files.** Do not run ad-hoc local scans (hexdump, strings, hand-written disassembly scripts) on binary artifacts; inspect and search them with REA's tools instead.
+
+3. **Never touch a device unless the person asks for it in this conversation.** No `ssh`, no
    `adb`, no `BB2DROID_SSH` helper, no `dd`, no `diskutil`, nothing under `/dev/`, and none of
    the scripts that do these (`tools/host-run/*`, `bb10/*/install.sh`, `bb10/loader/push*.sh`,
    `bb10/loader/loader-stage.sh`, `installer/bb2droid` with anything but `--help`: its
