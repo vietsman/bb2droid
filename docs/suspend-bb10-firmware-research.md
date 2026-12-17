@@ -1086,3 +1086,35 @@ WCNSS and SPSS each keep one core up in both systems; the modem and
 audio DSP are down.  The BB10 read was taken with the screen on, not in
 standby, so whether WCNSS releases its crystal vote in BB10 standby is
 not yet observed.
+
+## The MPM request page is in the RPM message RAM (2026-12-17)
+
+Correction to the register-table reading: the addresses 0x1089d8
+(enable), 0x108df8 (status), 0x1089e0/0x108de0 (detect), 0x1089e8/
+0x108de8 (polarity) are not the MPM hardware block.  They are the
+AP->RPM MPM request and RPM->AP ack entries inside the RPM message RAM
+at 0x108000 (the AP maps it at MSM_RPM_BASE; the kernel's
+`devices-8960.c` sets `.mpm_request_reg_base = MSM_RPM_BASE + 0x9d8`
+and `.mpm_status_reg_base = MSM_RPM_BASE + 0xdf8`).  The MPM hardware
+block itself is the separate 0x00200000 region.
+
+Consequences:
+
+* The six bank descriptors in `classic-rpm.bin` at 0x37e98 are six RPM
+  message-RAM pages at stride 0xa00 (`0x1089d8 + k*0xa00`, k=0..5),
+  one MPM enable/status/detect/polarity set per master/context page.
+  `FUN_00037adc` aggregates all six pages when it logs a wake.
+* A live scan of 0x108000-0x10bfff from Android (`devmem`, 4096 words)
+  returned 306 nonzero words.  It was validated by the master-stats
+  block at 0x10bb00 (`apss 1/7`, `mpss 0x342/0`, `lpass 0x12/0`,
+  `wcnss 0/1`, `spss 0/1`).  The APSS MPM enable word read
+  0x02000000 - only bit 25, the USB PHY IRQ armed by `msm_otg.c`; the
+  other five pages' enable words read zero.
+* `msm_mpm_enable_pin()` is a read-modify-write of the enable word, and
+  the MPM pin state mirrors IRQ mask/unmask through `gic_arch_extn`
+  (`msm_mpm_enable_irq`/`disable_irq`).  The clear pin-5 bit at scan
+  time therefore reflects the PMIC power-key IRQ's mask state at that
+  moment, not a bug; at suspend time the wake-enabled IRQ is unmasked
+  and `board-q20-suspend.c` arms pin 5 explicitly.
+* No other master has any MPM enable bits set, so the MPM aggregation is
+  not what keeps the RPM out of its sleep modes.
