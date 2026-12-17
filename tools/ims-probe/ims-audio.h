@@ -200,6 +200,7 @@ static struct {
     struct au_set set[AU_SETS];
     u32 nset;
     char host_play[AU_PATH], host_capture[AU_PATH], host_log[AU_PATH], host_busy[16];
+    char pcm_socket[AU_PATH]; // the Android side's PCM socket; empty: the sound card
     u32 host_underrun_at, host_reset_at;
 } AC;
 
@@ -275,7 +276,8 @@ static int au_line(const char *l, size_t n)
         char *to;
         size_t cap;
     } TEXT[] = { { "host_playback_file", AC.host_play, AU_PATH }, { "host_capture_file", AC.host_capture, AU_PATH },
-                 { "host_control_log", AC.host_log, AU_PATH }, { "host_busy", AC.host_busy, 16 } };
+                 { "host_control_log", AC.host_log, AU_PATH }, { "host_busy", AC.host_busy, 16 },
+                 { "pcm_socket", AC.pcm_socket, AU_PATH } };
     const char *v;
     size_t vl;
     u32 x;
@@ -367,7 +369,7 @@ static long au_ioctl(long fd, u32 request, void *arg) { return ioctl((int)fd, re
 #define AU_CHUNK 1024u
 
 static struct {
-    int on;
+    int on, pcm;
     long ctl, pfd, cfd;
     u32 codec_rate, play_period, play_buffer, capture_period, capture_buffer, got;
     struct rs rs_play, rs_capture;
@@ -384,7 +386,7 @@ static struct {
     u32 controls_set, controls_failed, rewritten, restored, restore_failed;
     u32 played, play_dropped, underruns, play_errors, play_peak;
     u32 captured, capture_dropped, overruns, capture_errors, capture_peak, starved, ducked;
-} A = { .ctl = -1, .pfd = -1, .cfd = -1, .play_word = "off", .capture_word = "off" };
+} A = { .pcm = -1, .ctl = -1, .pfd = -1, .cfd = -1, .play_word = "off", .capture_word = "off" };
 
 static const char *au_errno(long e)
 {
@@ -628,6 +630,12 @@ static long au_write(const s16 *mono, u32 frames)
             out[2u * i] = out[2u * i + 1u] = mono[i];
         src = out;
     }
+    if (A.pcm >= 0) {
+        ssize_t n = write(A.pcm, src, (size_t)frames * AC.play_channels * 2u);
+        if (n < 0)
+            return errno == EAGAIN || errno == EWOULDBLOCK ? -EAGAIN : -errno;
+        return (u32)n == frames * AC.play_channels * 2u ? 0 : -EAGAIN;
+    }
     while (off < frames) {
         struct k_xferi x = { 0, (void *)(uintptr_t)(src + off * AC.play_channels), frames - off };
         long r = au_ioctl(A.pfd, PCM_WRITEI, &x);
@@ -663,7 +671,7 @@ static void au_play(const s16 *pcm, u32 n)
         sum += (u32)(pcm[i] < 0 ? -pcm[i] : pcm[i]);
     if (sum / (n ? n : 1u) > 1000u)
         A.duck = 10; // the other side speaks: echo_guard holds the microphone down for 200 ms
-    if (A.pfd < 0)
+    if (A.pfd < 0 && A.pcm < 0)
         return;
     rs_push(&A.rs_play, pcm, n);
     while ((m = rs_pull(&A.rs_play, hw, AU_CHUNK)) != 0) {
@@ -693,25 +701,32 @@ static void au_play(const s16 *pcm, u32 n)
 static void au_read(void)
 {
     u32 ch = AC.capture_channels;
-    for (int turn = 0; turn < 12 && A.cfd >= 0; turn++) {
-        struct k_xferi x = { 0, A.part + A.got * ch, A.capture_period - A.got };
-        long r = au_ioctl(A.cfd, PCM_READI, &x);
-        if (r == -EPIPE) { // the buffer ran full: start again
-            A.overruns++;
-            A.got = 0;
-            if (au_ioctl(A.cfd, PCM_PREPARE, 0) || au_ioctl(A.cfd, PCM_START, 0)) {
+    for (int turn = 0; turn < 12 && (A.cfd >= 0 || A.pcm >= 0); turn++) {
+        if (A.pcm >= 0) {
+            ssize_t got = read(A.pcm, A.part + A.got * ch, (A.capture_period - A.got) * ch * 2u);
+            if (got <= 0)
+                break;
+            A.got += (u32)got / (ch * 2u);
+        } else {
+            struct k_xferi x = { 0, A.part + A.got * ch, A.capture_period - A.got };
+            long r = au_ioctl(A.cfd, PCM_READI, &x);
+            if (r == -EPIPE) { // the buffer ran full: start again
+                A.overruns++;
+                A.got = 0;
+                if (au_ioctl(A.cfd, PCM_PREPARE, 0) || au_ioctl(A.cfd, PCM_START, 0)) {
+                    A.capture_errors++;
+                    break;
+                }
+                continue;
+            }
+            if (r == -EAGAIN || r == -EINTR || (!r && x.result <= 0))
+                break;
+            if (r) {
                 A.capture_errors++;
                 break;
             }
-            continue;
+            A.got += (u32)x.result < A.capture_period - A.got ? (u32)x.result : A.capture_period - A.got;
         }
-        if (r == -EAGAIN || r == -EINTR || (!r && x.result <= 0))
-            break;
-        if (r) {
-            A.capture_errors++;
-            break;
-        }
-        A.got += (u32)x.result < A.capture_period - A.got ? (u32)x.result : A.capture_period - A.got;
         if (A.got < A.capture_period)
             continue;
         A.got = 0;
@@ -777,7 +792,7 @@ static void au_capture(s16 *out, u32 n)
 
 static void au_tick(u32 now)
 {
-    if (A.on && due(&A.check, now)) {
+    if (A.on && A.pcm < 0 && due(&A.check, now)) {
         au_ctl_check();
         arm(&A.check, now + 1000u);
     }
@@ -793,6 +808,40 @@ static void au_error(const char *stream, long r)
     o_end();
 }
 
+// The Android side's PCM socket (there the audio service owns the card): S16_LE mono, 20 ms
+// frames at the codec's rate, both ways, one line of header first. Non-blocking: the call's loop
+// never waits on it.
+static long pcm_open(u32 rate)
+{
+    struct sockaddr_un a;
+    if (strlen(AC.pcm_socket) >= sizeof(a.sun_path))
+        return -ENAMETOOLONG;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0)
+        return -errno;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    memcpy(a.sun_path, AC.pcm_socket, strlen(AC.pcm_socket) + 1u);
+    if (connect(fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
+        long r = -errno;
+        close(fd);
+        return r;
+    }
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    char head[80];
+    struct tb b;
+    tb_init(&b, head, sizeof(head));
+    tb_s(&b, "pcm rate=");
+    tb_u(&b, rate);
+    tb_s(&b, " channels=1 frame_ms=20 format=s16le\n");
+    if (b.over || write(fd, head, b.n) != (ssize_t)b.n) {
+        close(fd);
+        return -EIO;
+    }
+    return fd;
+}
+
 // The controls, then the streams. The call goes on with what could be opened.
 static void au_start(u32 codec_rate)
 {
@@ -802,6 +851,23 @@ static void au_start(u32 codec_rate)
         return;
     A.on = 1;
     A.codec_rate = codec_rate;
+    if (AC.pcm_socket[0]) { // the sound goes to the Android side, not to the card
+        AC.play_rate = AC.capture_rate = codec_rate;
+        AC.play_channels = AC.capture_channels = 1;
+        A.pcm = (int)pcm_open(codec_rate);
+        if (A.pcm >= 0) {
+            A.play_period = A.capture_period = codec_rate / 50u; // 20 ms
+            rs_init(&A.rs_play, codec_rate, codec_rate);
+            rs_init(&A.rs_capture, codec_rate, codec_rate);
+            A.play_word = A.capture_word = "pcm";
+        }
+        au_error("pcm", A.pcm < 0 ? A.pcm : 0);
+        o_begin("audio");
+        o_kv_s("pcm", A.pcm >= 0 ? "connected" : au_errno(A.pcm));
+        o_kv_u("rate", codec_rate);
+        o_end();
+        return;
+    }
     au_path(path, "controlC", AC.card, 0, 0, 0);
     A.ctl = au_open(path);
     if (A.ctl < 0) {
@@ -858,6 +924,10 @@ static void au_stop(void)
     if (!A.on)
         return;
     A.on = 0;
+    if (A.pcm >= 0) {
+        close(A.pcm);
+        A.pcm = -1;
+    }
     if (A.pfd >= 0) {
         au_ioctl(A.pfd, PCM_DROP, 0);
         au_close(A.pfd);
@@ -930,6 +1000,7 @@ static void au_reset(void)
     if (A.on)
         return;
     memset(&A, 0, sizeof(A));
+    A.pcm = -1;
     A.ctl = A.pfd = A.cfd = -1;
     A.play_word = A.capture_word = "off";
 }
