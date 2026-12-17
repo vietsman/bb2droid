@@ -814,14 +814,18 @@ static void au_error(const char *stream, long r)
 static long pcm_open(u32 rate)
 {
     struct sockaddr_un a;
-    if (strlen(AC.pcm_socket) >= sizeof(a.sun_path))
+    const char *name = AC.pcm_socket;
+    int abstract = name[0] == '@'; // the Android side's LocalServerSocket: a name, not a file
+    if (abstract)
+        name++;
+    if (strlen(name) + (size_t)abstract >= sizeof(a.sun_path))
         return -ENAMETOOLONG;
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0)
         return -errno;
     memset(&a, 0, sizeof(a));
     a.sun_family = AF_UNIX;
-    memcpy(a.sun_path, AC.pcm_socket, strlen(AC.pcm_socket) + 1u);
+    memcpy(a.sun_path + abstract, name, strlen(name) + 1u);
     if (connect(fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
         long r = -errno;
         close(fd);

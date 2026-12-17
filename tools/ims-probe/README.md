@@ -452,6 +452,7 @@ starts a comment line.
 | `playback_channels`, `capture_channels` | 1 or 2 (played: the same in both; captured: the first is used) | 1, 1 |
 | `period_ms`, `periods` | Period 10 to 40 ms; 2, 4, 8 or 16 periods | 20, 4 |
 | `playback`, `capture` | `yes` or `no`: use that stream and its controls | yes, yes |
+| `pcm_socket` | Instead of the sound card: a Unix socket the call's sound goes over, S16 mono 20 ms frames both ways, one header line on connect. A path, or `@NAME` for an abstract socket (the Android side, `devices/classic/android/ims-service`) | (none) |
 | `restore` | `yes` or `no`: write the controls back at the end | yes |
 | `echo_guard` | `yes` or `no`, see above | no |
 | `playback_control`, `capture_control` | `NAME=VALUE`, one line for each control, set in the order of the file. VALUE is a number, or for an enumerated control the name of an item. The first such line replaces the whole built-in list; `playback_control=none` leaves an empty list | below |
@@ -724,9 +725,9 @@ imsd -X quit
 - One call at a time: no second call, no call waiting, no conference, no transfer (REFER is
   refused), no video, no text.
 - No sound before the answer in either direction (the Android side plays the ringing tones).
-- Sound through the sound card only. A mode in which 20 ms PCM frames go to and from the
-  Android side over a second socket is not written; the places for it are `sound_start`,
-  `sound_stop` and the capture and playback calls of `ims-audio.h`.
+- Sound through the sound card, or over a Unix socket to the Android side (`pcm_socket`, S16
+  mono 20 ms frames both ways); the Android end is `devices/classic/android/ims-service`
+  (PcmBridge.java). No phone has run either end.
 - `dtmf` sends whole events of a given length; there is no start and stop of a key held down.
   Telephone-events received are counted, not reported.
 - The settings file is read on a timer, not watched; no configuration file; exit codes do not
