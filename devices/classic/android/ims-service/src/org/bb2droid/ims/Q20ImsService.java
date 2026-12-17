@@ -77,11 +77,10 @@ public final class Q20ImsService extends ImsService {
     private static final class Registration extends ImsRegistrationImplBase {
     }
 
-    // The session of the call being set up or up (one at a time): the poller updates it from
-    // imsd's call line.
-    void setCall(Q20CallSession session) {
+    // The call being set up or up (one at a time): the poller updates it from imsd's call line.
+    void setCall(Q20CallSession imsCall) {
         synchronized (lock) {
-            call = session;
+            call = imsCall;
         }
     }
 
