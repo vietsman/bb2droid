@@ -37,10 +37,11 @@
 //     code, no address or part of one (IPv4 only as "set" and the prefix length), no SMS text or
 //     PDU, no number dialled or calling, no DTMF digit.
 //
-// rild arguments (vendor.rild.libargs): -d <device> (default /dev/smdcntl0), -i <interface>, -j
-// <second interface> (default rmnet0, rmnet1), -l auto|ip|keep (auto, the default: the link
-// protocol and QoS header as WDA get data format reports the port's; ip: raw IP and the QoS
-// header; keep: the interfaces left as they are).
+// rild arguments (vendor.rild.libargs): -d <device>, -e <second device> (default
+// /dev/smdcntl0 and /dev/smdcntl1: the QMUX channel of each data call slot, whose DMUX channel
+// is the same index), -i <interface>, -j <second interface> (default rmnet0, rmnet1),
+// -l auto|ip|keep (auto, the default: the link protocol and QoS header as WDA get data format
+// reports the port's; ip: raw IP and the QoS header; keep: the interfaces left as they are).
 #define RIL_SHLIB
 #include <telephony/ril.h>
 
@@ -91,7 +92,8 @@ static const struct RIL_Env *s_env;
 // ------------------------------------------------------------------------------------------
 // Options and state
 
-static const char *o_dev = "/dev/smdcntl0";
+static const char *o_dev = "/dev/smdcntl0";    // the main QMUX channel, DATA5_CNTL
+static const char *o_dev2 = "/dev/smdcntl1";   // the second data call's, DATA6_CNTL (rmnet1)
 // One slot per data call. Each slot has its own WDS client and rmnet interface: a QMI WDS client
 // owns one call (its handle identifies it), so two calls need two clients.
 #define MAX_DATA_CALLS 2
@@ -105,6 +107,9 @@ static int g_ready;
 static int g_shutdown;        // RIL_REQUEST_SHUTDOWN received: nothing more is sent
 static int c_dms, c_nas, c_uim, c_wda, c_wms, c_voice;
 static int c_wds[MAX_DATA_CALLS];
+// One QMUX channel per data call slot: the modem carries a call started on smdcntlN on
+// DMUX channel N (the kernel's rmnetN).
+static struct qmi *g_port[MAX_DATA_CALLS];
 
 struct net {
     int valid;
@@ -148,15 +153,22 @@ static struct call g_calls[MAX_DATA_CALLS];
 // ------------------------------------------------------------------------------------------
 // Helpers
 
-static int ask(uint8_t svc, uint8_t client, uint16_t msg, const uint8_t *t, size_t n, struct qmi_msg *m,
-               int *err)
+static int ask_on(struct qmi *q, uint8_t svc, uint8_t client, uint16_t msg, const uint8_t *t, size_t n,
+                  struct qmi_msg *m, int *err)
 {
-    int rc = qmi_request(svc, client, msg, t, n, m, err, 5000);
+    int rc = qmi_request(q, svc, client, msg, t, n, m, err, 5000);
     if (rc)
         QLOG("request svc=%u msg=0x%04x failed rc=%d", svc, msg, rc);
     else if (*err)
         QLOG("request svc=%u msg=0x%04x qmi error %d", svc, msg, *err);
     return rc;
+}
+
+// The main QMUX channel: every service except a second data call's WDS client.
+static int ask(uint8_t svc, uint8_t client, uint16_t msg, const uint8_t *t, size_t n, struct qmi_msg *m,
+               int *err)
+{
+    return ask_on(g_port[0], svc, client, msg, t, n, m, err);
 }
 
 static void hex_of(const uint8_t *b, size_t n, char *out, size_t cap)
@@ -537,7 +549,7 @@ static int pkt_connected(int slot)
     int err;
     uint16_t l;
     const uint8_t *v;
-    if (ask(QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x0022, NULL, 0, &m, &err) || err || !(v = qmi_tlv(&m, 0x01, &l)) || l < 1)
+    if (ask_on(g_port[slot], QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x0022, NULL, 0, &m, &err) || err || !(v = qmi_tlv(&m, 0x01, &l)) || l < 1)
         return -1;
     return v[0] == 2;
 }
@@ -566,7 +578,7 @@ static int read_runtime(int slot, struct call *c)
     int err;
     uint16_t l;
     const uint8_t *v;
-    if (ask(QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x002D, mask, sizeof(mask), &m, &err) || err)
+    if (ask_on(g_port[slot], QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x002D, mask, sizeof(mask), &m, &err) || err)
         return -1;
     c->ipv4 = (v = qmi_tlv(&m, 0x1E, &l)) && l >= 4 ? qmi_le32(v) : 0;
     c->prefix4 = (v = qmi_tlv(&m, 0x21, &l)) && l >= 4 ? prefix_of(qmi_le32(v)) : 32;
@@ -597,7 +609,7 @@ static int find_profile(int slot, const char *apn)
     const uint8_t *v;
     uint8_t idx[24];
     int n = 0;
-    if (ask(QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x002A, list_req, sizeof(list_req), &m, &err) || err ||
+    if (ask_on(g_port[slot], QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x002A, list_req, sizeof(list_req), &m, &err) || err ||
         !(v = qmi_tlv(&m, 0x01, &l)) || l < 1)
         return -1;
     size_t off = 1;
@@ -608,7 +620,7 @@ static int find_profile(int slot, const char *apn)
     }
     for (int i = 0; i < n; i++) {
         uint8_t r[5] = { 0x01, 0x02, 0x00, 0x00, idx[i] };
-        if (ask(QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x002B, r, sizeof(r), &m, &err) || err)
+        if (ask_on(g_port[slot], QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x002B, r, sizeof(r), &m, &err) || err)
             continue;
         const uint8_t *a = qmi_tlv(&m, 0x14, &l);
         if (a && l == strlen(apn) && strncasecmp((const char *)a, apn, l) == 0)
@@ -818,7 +830,7 @@ static void stop_own_call(int slot, const struct call *c)
     size_t k = 0;
     if (!c->started || !c->handle || qmi_put_tlv(req, sizeof(req), &k, 0x01, h, 4))
         return;
-    ask(QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x0021, req, k, &m, &err);
+    ask_on(g_port[slot], QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x0021, req, k, &m, &err);
 }
 
 // Called with g_data_mu held.
@@ -892,7 +904,7 @@ static void setup_data_call_locked(char **args, size_t n, RIL_Token t)
             setup_failed(t, PDP_FAIL_MISSING_UKNOWN_APN, INT_MAX, "request does not fit");
             return;
         }
-        if (ask(QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x0020, req, k, &m, &err) || (err && err != 0x1A)) {
+        if (ask_on(g_port[slot], QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x0020, req, k, &m, &err) || (err && err != 0x1A)) {
             if ((v = qmi_tlv(&m, 0x10, &l)) && l >= 2)
                 QLOG("setup_data_call: call end reason %u", qmi_le16(v));
             setup_failed(t, PDP_FAIL_ERROR_UNSPECIFIED, 30000, "start failed");
@@ -1125,7 +1137,7 @@ static void sms_send(char **args, RIL_Token t)
         return;
     }
     // A send waits for the network: longer than the other requests.
-    int rc = qmi_request(QMI_SVC_WMS, (uint8_t)c_wms, 0x0020, req, k, &m, &err, 60000);
+    int rc = qmi_request(g_port[0], QMI_SVC_WMS, (uint8_t)c_wms, 0x0020, req, k, &m, &err, 60000);
     if (rc) {
         QLOG("send_sms: no answer from the modem (rc %d)", rc);
         RIL_onRequestComplete(t, RIL_E_GENERIC_FAILURE, NULL, 0);
@@ -1980,7 +1992,7 @@ static void *poller(void *arg)
         }
         if (call_dropped)
             reply_call_list(NULL, 1);
-        if (!qmi_alive()) {
+        if (!qmi_alive(g_port[0])) {
             QLOG("the QMUX channel stopped; radio unavailable");
             pthread_mutex_lock(&g_mu);
             g_ready = 0;
@@ -2059,12 +2071,12 @@ static void release_clients(void)
     int *ids[] = { &c_dms, &c_nas, &c_uim, &c_wda, &c_wms, &c_voice };
     for (size_t i = 0; i < sizeof(svcs); i++) {
         if (*ids[i] > 0)
-            qmi_release_client(svcs[i], (uint8_t)*ids[i]);
+            qmi_release_client(g_port[0], svcs[i], (uint8_t)*ids[i]);
         *ids[i] = 0;
     }
     for (int i = 0; i < MAX_DATA_CALLS; i++) {
-        if (c_wds[i] > 0)
-            qmi_release_client(QMI_SVC_WDS, (uint8_t)c_wds[i]);
+        if (c_wds[i] > 0 && g_port[i])
+            qmi_release_client(g_port[i], QMI_SVC_WDS, (uint8_t)c_wds[i]);
         c_wds[i] = 0;
     }
 }
@@ -2085,22 +2097,22 @@ static int ask_byte(uint8_t svc, int client, uint16_t msg, uint8_t type, uint8_t
 // q20_modem_allow), their requests answer REQUEST_NOT_SUPPORTED.
 static int get_clients(void)
 {
-    c_dms = qmi_get_client(QMI_SVC_DMS);
-    c_nas = qmi_get_client(QMI_SVC_NAS);
-    c_uim = qmi_get_client(QMI_SVC_UIM);
-    c_wds[0] = qmi_get_client(QMI_SVC_WDS);
-    // The second data call (the IMS PDN) has a WDS client of its own. Optional: refused (the kernel
-    // without the word, or the modem out of client ids), a second APN is answered as before.
-    c_wds[1] = qmi_get_client(QMI_SVC_WDS);
-    c_wda = qmi_get_client(QMI_SVC_WDA);
+    c_dms = qmi_get_client(g_port[0], QMI_SVC_DMS);
+    c_nas = qmi_get_client(g_port[0], QMI_SVC_NAS);
+    c_uim = qmi_get_client(g_port[0], QMI_SVC_UIM);
+    // A WDS client per data call slot, each on its own QMUX channel. The second is optional:
+    // without its channel or refused, a second APN is answered as before.
+    for (int i = 0; i < MAX_DATA_CALLS; i++)
+        c_wds[i] = g_port[i] ? qmi_get_client(g_port[i], QMI_SVC_WDS) : -ENODEV;
+    c_wda = qmi_get_client(g_port[0], QMI_SVC_WDA);
     if (o_sms) {
-        c_wms = qmi_get_client(QMI_SVC_WMS);
+        c_wms = qmi_get_client(g_port[0], QMI_SVC_WMS);
         // WMS set event report, TLV 0x10 = 1: MT messages reported to this client (its own setting).
         if (c_wms > 0 && ask_byte(QMI_SVC_WMS, c_wms, 0x0001, 0x10, 1))
             QLOG("sms: MT message reports not set up; nothing will be received");
     }
     if (o_voice) {
-        c_voice = qmi_get_client(QMI_SVC_VOICE);
+        c_voice = qmi_get_client(g_port[0], QMI_SVC_VOICE);
         // VOICE indication register, TLV 0x13 = 1: call events (all call status) to this client.
         if (c_voice > 0 && ask_byte(QMI_SVC_VOICE, c_voice, 0x0003, 0x13, 1))
             QLOG("calls: call indications not set up");
@@ -2118,15 +2130,23 @@ static void *starter(void *arg)
         pthread_mutex_unlock(&g_mu);
         if (stop)
             return NULL;
-        int rc = qmi_open(o_dev, on_indication, NULL);
+        int rc = qmi_open(&g_port[0], o_dev, on_indication, NULL);
         if (rc == 0) {
+            // The second channel (the IMS PDN's data call) is optional: without it the RIL has
+            // one data call, as before.
+            int rc2 = qmi_open(&g_port[1], o_dev2, on_indication, NULL);
+            if (rc2)
+                QLOG("second QMUX channel %s not open (%d): one data call only", o_dev2, rc2);
             if (get_clients() == 0)
                 break;
             // Give back what was allocated and close: a later try starts clean.
             if (missing++ % 60 == 0)
                 QLOG("a QMI client is missing; the others given back, device closed; radio unavailable");
             release_clients();
-            qmi_close();
+            for (int i = 0; i < MAX_DATA_CALLS; i++) {
+                qmi_close(g_port[i]);
+                g_port[i] = NULL;
+            }
             rc = -EAGAIN;
         } else if (attempt == 0 || attempt % 60 == 0) {
             // The radio stays UNAVAILABLE meanwhile; rild keeps running. One log line at the first
@@ -2601,6 +2621,8 @@ const RIL_RadioFunctions *RIL_Init(const struct RIL_Env *env, int argc, char **a
     for (int i = 0; i < argc; i++) {
         if (strcmp(argv[i], "-d") == 0 && i + 1 < argc)
             o_dev = argv[++i];
+        else if (strcmp(argv[i], "-e") == 0 && i + 1 < argc)
+            o_dev2 = argv[++i];
         else if (strcmp(argv[i], "-i") == 0 && i + 1 < argc)
             o_iface[0] = argv[++i];
         else if (strcmp(argv[i], "-j") == 0 && i + 1 < argc)
@@ -2612,7 +2634,7 @@ const RIL_RadioFunctions *RIL_Init(const struct RIL_Env *env, int argc, char **a
     }
     o_sms = prop_on("ro.vendor.q20.ril.sms");
     o_voice = prop_on("ro.vendor.q20.ril.voice");
-    QLOG("init: device %s, interfaces %s,%s, sms %s, voice %s", o_dev, o_iface[0], o_iface[1],
+    QLOG("init: devices %s,%s, interfaces %s,%s, sms %s, voice %s", o_dev, o_dev2, o_iface[0], o_iface[1],
          o_sms ? "on" : "off", o_voice ? "on" : "off");
     pthread_create(&p, NULL, starter, NULL);
     pthread_detach(p);

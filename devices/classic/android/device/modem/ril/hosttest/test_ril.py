@@ -401,8 +401,10 @@ class FakeImsd(threading.Thread):
 
 
 class RilTest(unittest.TestCase):
-    def run_harness(self, mode='normal', *args, qos=False, wait_ms=None, props=None, release=False, pcscf=False):
+    def run_harness(self, mode='normal', *args, qos=False, wait_ms=None, props=None, release=False, pcscf=False,
+                    second=False, second_mode='normal'):
         d = tempfile.mkdtemp(prefix='q20ril-', dir='/tmp')     # Unix socket paths must be short
+        self.second_modem = None
         try:
             image = fake_modem.Image(os.path.join(d, 'smem'), os.path.join(d, 'ipc'))
             sock = os.path.join(d, 'dev')
@@ -420,12 +422,23 @@ class RilTest(unittest.TestCase):
                 if release:
                     env['Q20_HARNESS_RELEASE'] = path
             modem.start()
+            modem2 = None
+            if second:      # a second QMUX channel, the device of the second data call (-e)
+                image2 = fake_modem.Image(os.path.join(d, 'smem2'), os.path.join(d, 'ipc2'))
+                modem2 = fake_modem.DeviceModem(image2, os.path.join(d, 'dev2'), mode=second_mode)
+                modem2.start()
+                args = tuple(args) + ('-e', 'unix:' + os.path.join(d, 'dev2'))
             try:
                 p = subprocess.run([HARNESS, sock] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    timeout=120, env=env)
             finally:
                 modem.stop()
+                if modem2 is not None:
+                    modem2.stop()
+            self.second_modem = modem2
             self.assertIsNone(modem.error)
+            if modem2 is not None:
+                self.assertIsNone(modem2.error)
             out, log = p.stdout.decode(), p.stderr.decode()
             self.assertEqual(p.returncode, 0, out + log)
             self.assertIn('END', out, out + log)
@@ -500,7 +513,7 @@ class RilTest(unittest.TestCase):
         self.assertLessEqual(sent, RIL_MESSAGES, sorted(sent - RIL_MESSAGES))
 
     def test_bind_and_everything_else(self):
-        out, log, modem = self.run_harness('normal', qos=True, pcscf=True)
+        out, log, modem = self.run_harness('normal', qos=True, pcscf=True, second=True)
         self.check_only_listed_messages(modem)
         self.check_log_clean(log)
         self.assertIn('INIT version=12', out)
@@ -541,6 +554,9 @@ class RilTest(unittest.TestCase):
         both = self.resp(out, 'data_call_list_two')
         self.assertIn('cid=1 active=2 type=IP ifname=rmnet0 addresses=10.123.45.17/30', both)
         self.assertIn('cid=2 active=2 type=IP ifname=rmnet1 addresses=10.123.45.33/30', both)
+        # The second call's QMI traffic went to the second QMUX channel, not the first.
+        self.assertIn(0x2D, [m for svc, _, m in self.second_modem.requests if svc == 1])
+        self.assertNotIn(0x20, [m for svc, _, m in modem.requests if svc == 1][2:])
         self.assertIn('e=0', self.resp(out, 'deactivate'))
         self.assertIn('e=0 len=0', self.resp(out, 'data_call_list_after'))
         self.assertIn(expect, self.resp(out, 'setup_concurrent_a'))
@@ -558,7 +574,8 @@ class RilTest(unittest.TestCase):
         sent = set(modem.requests)
         for svc, msg in ((1, 0x27), (1, 0x28), (2, 0x2E), (3, 0x33), (3, 0x22), (5, 0x20), (9, 0x20)):
             self.assertNotIn(msg, [m for s, _, m in sent if s == svc], (svc, msg))
-        self.assertEqual([m for s, _, m in modem.requests if s == 1].count(0x20), 1)   # the second APN only
+        self.assertEqual([m for s, _, m in modem.requests if s == 1].count(0x20), 0)   # nothing on DATA5
+        self.assertEqual([m for s, _, m in self.second_modem.requests if s == 1].count(0x20), 1)   # the second APN
         self.assertTrue(modem.call_up)                           # the bound call was released, not stopped
         self.assertIn('iface rmnet0 up llp=ip qos=on ipv4 set /30 mtu 1500', log)   # as WDA reports the port
         self.assertIn('iface rmnet0 down', log)
@@ -571,13 +588,14 @@ class RilTest(unittest.TestCase):
         self.assertEqual(modem.held, set())
 
     def test_start_when_no_call(self):
-        out, log, modem = self.run_harness('nocall')
+        out, log, modem = self.run_harness('nocall', second=True, second_mode='nocall')
         self.check_log_clean(log)
         self.check_only_listed_messages(modem)
         self.assertIn('iface rmnet0 up llp=ip qos=off ipv4 set /30 mtu 1500', log)
         self.assertFalse(modem.call_up)                          # the call started before shutdown is stopped
         # Setups run one at a time: the first, the concurrent pair (one start), the one before shutdown.
-        self.assertEqual([m for s, _, m in modem.requests if s == 1].count(0x20), 4)   # the second APN too
+        self.assertEqual([m for s, _, m in modem.requests if s == 1].count(0x20), 3)
+        self.assertEqual([m for s, _, m in self.second_modem.requests if s == 1].count(0x20), 1)   # the second APN
         self.assertEqual(modem.held, set())
         self.assertIn('status=0 retry=-1 cid=1 active=2 type=IP ifname=rmnet0', self.resp(out, 'setup_data_call'))
         wds = [m for s, _, m in modem.requests if s == 1]
