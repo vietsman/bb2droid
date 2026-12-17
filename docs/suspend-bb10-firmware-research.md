@@ -1139,3 +1139,26 @@ Consequences:
   helper compares the clamped resource delays (0x38e34/0x38e38, set by
   the sleep service loop at 0x36354) against the next scheduled event
   and logs 0x29/0x2a before setting the mode with 0x36cac.
+
+## MPM hardware state and per-master pages (2026-12-17)
+
+* The MPM hardware block (AP view, 0x00200000) reads zero for
+  enable/detect/polarity/status (0x9d8, 0x9e0, 0x9e8, 0xdf8, 0xdd8)
+  while the RPM request page at 0x1089d8 holds 0x02000020 (USB pin 25
+  and PMIC pin 5).  The AP asks; the RPM has not applied it.  Writes to
+  the MPM enable register from the AP do not stick (a 32-bit write of
+  0x20 reads back 0), and the only AP kernel user of the MPM hardware
+  block is timer.c reading the counter at +0x24.  The AP therefore
+  cannot arm the MPM itself; the RPM must do it when it sleeps.
+* The RPM message RAM is organised as 0xa00-byte per-master/context
+  blocks at 0x108000, 0x108a00, 0x109400, 0x109e00, 0x10a800 and
+  0x10b200, each with status, control, request and ack pages; the MPM
+  request words sit at +0x9d8 of each block.  Only the APSS block has
+  MPM enable bits set.
+* BB10 comparison (bb10webkit, 2026-12-17): WCNSS 1 active core with 0
+  shutdowns and SPSS 1 active, yet the RPM logged vdd min 24908 entries
+  / 15,026 s and xo shutdown 11344 entries.  Active remote cores do not
+  gate the RPM's deep sleep.
+* RPM request page entries are indexed by `target_enum(id)`, a
+  per-platform mapping (rpm.c `target_enum`), not by the AP enum id
+  directly; request-page decoding must use that mapping.
