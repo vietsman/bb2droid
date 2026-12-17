@@ -13,6 +13,13 @@ are in UTC.
 
 ### Added
 
+- Q20 touch jitter (`f12_jitter`): the F12 firmware jitter filter strength is set to 4
+  after the controller is configured, and again after a chip reset, instead of the 1
+  BB10 leaves; `/sys/devices/platform/q20-touch/f12_jitter` shows and changes it
+  (0 disables the filter). Measured on a Classic: a held finger's residual wobble is
+  about 0.7 px RMS at 1 and 0 at 4 and 8 (720 px screen); the F12 control 20 report
+  thresholds only lower the report rate. See `docs/research/touch-f12-jitter.md`; the
+  kernel patch is 0158.
 - Q20 IMS service (`org.bb2droid.ims`, `devices/classic/android/ims-service`): the Android
   ImsService that reads imsd's registration over its control socket, offers voice over LTE
   while registered and places its calls through imsd; with it, the RIL's second data call
