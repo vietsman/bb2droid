@@ -85,7 +85,10 @@ static const struct RIL_Env *s_env;
 // Options and state
 
 static const char *o_dev = "/dev/smdcntl0";
-static const char *o_iface = "rmnet0";
+// One slot per data call. Each slot has its own WDS client and rmnet interface: a QMI WDS client
+// owns one call (its handle identifies it), so two calls need two clients.
+#define MAX_DATA_CALLS 2
+static const char *o_iface[MAX_DATA_CALLS] = { "rmnet0", "rmnet1" };
 enum { LLP_AUTO, LLP_IP, LLP_KEEP };
 static int o_llp = LLP_AUTO;  // -l auto|ip|keep
 static int o_sms, o_voice;    // ro.vendor.q20.ril.sms, ro.vendor.q20.ril.voice = on (read at RIL_Init)
@@ -93,7 +96,8 @@ static int o_sms, o_voice;    // ro.vendor.q20.ril.sms, ro.vendor.q20.ril.voice 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_ready;
 static int g_shutdown;        // RIL_REQUEST_SHUTDOWN received: nothing more is sent
-static int c_dms, c_nas, c_uim, c_wds, c_wda, c_wms, c_voice;
+static int c_dms, c_nas, c_uim, c_wda, c_wms, c_voice;
+static int c_wds[MAX_DATA_CALLS];
 
 struct net {
     int valid;
@@ -125,12 +129,14 @@ struct call {
     uint32_t ipv4, gw4, dns4[2];
     char apn[100];
     char pcscf[100];    // space-separated IPv4 P-CSCF addresses (runtime settings 0x23)
+    int cid;            // the call id Android sees (RIL_Data_Call_Response_v11.cid)
+    const char *iface;  // the rmnet interface of the call
 };
 
 static struct net g_net;
 static struct sig g_sig;
 static struct card g_card;
-static struct call g_call;
+static struct call g_calls[MAX_DATA_CALLS];
 
 // ------------------------------------------------------------------------------------------
 // Helpers
@@ -518,13 +524,13 @@ struct fmt {
 static pthread_mutex_t g_data_mu = PTHREAD_MUTEX_INITIALIZER; // one data request at a time
 static int iface_setup(int up, const struct call *c, const struct fmt *f);
 
-static int pkt_connected(void)
+static int pkt_connected(int slot)
 {
     struct qmi_msg m;
     int err;
     uint16_t l;
     const uint8_t *v;
-    if (ask(QMI_SVC_WDS, (uint8_t)c_wds, 0x0022, NULL, 0, &m, &err) || err || !(v = qmi_tlv(&m, 0x01, &l)) || l < 1)
+    if (ask(QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x0022, NULL, 0, &m, &err) || err || !(v = qmi_tlv(&m, 0x01, &l)) || l < 1)
         return -1;
     return v[0] == 2;
 }
@@ -546,14 +552,14 @@ static struct fmt data_format(void)
     return f;
 }
 
-static int read_runtime(struct call *c)
+static int read_runtime(int slot, struct call *c)
 {
     static const uint8_t mask[] = { 0x10, 0x04, 0x00, 0x9F, 0xBF, 0x01, 0x00 };
     struct qmi_msg m;
     int err;
     uint16_t l;
     const uint8_t *v;
-    if (ask(QMI_SVC_WDS, (uint8_t)c_wds, 0x002D, mask, sizeof(mask), &m, &err) || err)
+    if (ask(QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x002D, mask, sizeof(mask), &m, &err) || err)
         return -1;
     c->ipv4 = (v = qmi_tlv(&m, 0x1E, &l)) && l >= 4 ? qmi_le32(v) : 0;
     c->prefix4 = (v = qmi_tlv(&m, 0x21, &l)) && l >= 4 ? prefix_of(qmi_le32(v)) : 32;
@@ -575,7 +581,7 @@ static int read_runtime(struct call *c)
 }
 
 // The 3GPP profile whose APN is apn, or -1. Reads only.
-static int find_profile(const char *apn)
+static int find_profile(int slot, const char *apn)
 {
     static const uint8_t list_req[] = { 0x10, 0x01, 0x00, 0x00 };
     struct qmi_msg m;
@@ -584,7 +590,7 @@ static int find_profile(const char *apn)
     const uint8_t *v;
     uint8_t idx[24];
     int n = 0;
-    if (ask(QMI_SVC_WDS, (uint8_t)c_wds, 0x002A, list_req, sizeof(list_req), &m, &err) || err ||
+    if (ask(QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x002A, list_req, sizeof(list_req), &m, &err) || err ||
         !(v = qmi_tlv(&m, 0x01, &l)) || l < 1)
         return -1;
     size_t off = 1;
@@ -595,7 +601,7 @@ static int find_profile(const char *apn)
     }
     for (int i = 0; i < n; i++) {
         uint8_t r[5] = { 0x01, 0x02, 0x00, 0x00, idx[i] };
-        if (ask(QMI_SVC_WDS, (uint8_t)c_wds, 0x002B, r, sizeof(r), &m, &err) || err)
+        if (ask(QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x002B, r, sizeof(r), &m, &err) || err)
             continue;
         const uint8_t *a = qmi_tlv(&m, 0x14, &l);
         if (a && l == strlen(apn) && strncasecmp((const char *)a, apn, l) == 0)
@@ -610,10 +616,10 @@ static void fill_call(const struct call *c, RIL_Data_Call_Response_v11 *r, char 
     memset(r, 0, sizeof(*r));
     r->status = PDP_FAIL_NONE;
     r->suggestedRetryTime = -1;
-    r->cid = 1;
+    r->cid = c->cid;
     r->active = c->active ? 2 : 0;
     r->type = (char *)"IP";
-    r->ifname = (char *)o_iface;
+    r->ifname = (char *)c->iface;
     ip4_str(c->ipv4, a, sizeof(a));
     snprintf(addr, cap, "%s/%d", a, c->prefix4);
     dns[0] = 0;
@@ -638,18 +644,23 @@ static void fill_call(const struct call *c, RIL_Data_Call_Response_v11 *r, char 
 
 static void reply_call_list(RIL_Token t, int unsol)
 {
-    RIL_Data_Call_Response_v11 r;
-    char addr[48], dns[48], gw[24];
-    struct call c;
+    RIL_Data_Call_Response_v11 r[MAX_DATA_CALLS];
+    char addr[MAX_DATA_CALLS][48], dns[MAX_DATA_CALLS][48], gw[MAX_DATA_CALLS][24];
+    struct call c[MAX_DATA_CALLS];
+    int n = 0;
     pthread_mutex_lock(&g_mu);
-    c = g_call;
+    memcpy(c, g_calls, sizeof(c));
     pthread_mutex_unlock(&g_mu);
-    if (c.active)
-        fill_call(&c, &r, addr, dns, gw, sizeof(addr));
+    for (int i = 0; i < MAX_DATA_CALLS; i++) {
+        if (!c[i].active)
+            continue;
+        fill_call(&c[i], &r[n], addr[n], dns[n], gw[n], sizeof(addr[n]));
+        n++;
+    }
     if (unsol)
-        RIL_onUnsolicitedResponse(RIL_UNSOL_DATA_CALL_LIST_CHANGED, c.active ? &r : NULL, c.active ? sizeof(r) : 0);
+        RIL_onUnsolicitedResponse(RIL_UNSOL_DATA_CALL_LIST_CHANGED, n ? r : NULL, n * sizeof(r[0]));
     else
-        RIL_onRequestComplete(t, RIL_E_SUCCESS, c.active ? &r : NULL, c.active ? sizeof(r) : 0);
+        RIL_onRequestComplete(t, RIL_E_SUCCESS, n ? r : NULL, n * sizeof(r[0]));
 }
 
 // A failed setup, answered as a data call response so that telephony applies the retry time.
@@ -745,7 +756,7 @@ static void answer_held(RIL_Token t)
     fail_response(t, PDP_FAIL_SERVICE_OPTION_OUT_OF_ORDER, 60000);
 }
 
-static void stop_own_call(const struct call *c)
+static void stop_own_call(int slot, const struct call *c)
 {
     struct qmi_msg m;
     int err;
@@ -754,7 +765,7 @@ static void stop_own_call(const struct call *c)
     size_t k = 0;
     if (!c->started || !c->handle || qmi_put_tlv(req, sizeof(req), &k, 0x01, h, 4))
         return;
-    ask(QMI_SVC_WDS, (uint8_t)c_wds, 0x0021, req, k, &m, &err);
+    ask(QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x0021, req, k, &m, &err);
 }
 
 // Called with g_data_mu held.
@@ -763,14 +774,17 @@ static void setup_data_call_locked(char **args, size_t n, RIL_Token t)
     RIL_Data_Call_Response_v11 r;
     char addr[48], dns[48], gw[24];
     const char *apn = n >= 3 && args[2] ? args[2] : "";
+    int slot = 0;
     struct call c;
     memset(&c, 0, sizeof(c));
+    c.cid = slot + 1;
+    c.iface = o_iface[slot];
     if (strlen(apn) >= sizeof(c.apn)) {
         setup_failed(t, PDP_FAIL_MISSING_UKNOWN_APN, INT_MAX, "APN too long");
         return;
     }
     pthread_mutex_lock(&g_mu);
-    struct call cur = g_call;
+    struct call cur = g_calls[slot];
     pthread_mutex_unlock(&g_mu);
     if (cur.active) {
         // One call only, on rmnet0. The same APN again: the same call. Another APN: refused with a
@@ -794,11 +808,11 @@ static void setup_data_call_locked(char **args, size_t n, RIL_Token t)
         setup_failed(t, PDP_FAIL_ERROR_UNSPECIFIED, INT_MAX, "the port is not raw IP; rmnet0 cannot carry it");
         return;
     }
-    int connected = pkt_connected();
+    int connected = pkt_connected(slot);
     if (connected == 1) {
         QLOG("setup_data_call: binding to the call already up on the port");
     } else if (connected == 0) {
-        int profile = find_profile(apn);
+        int profile = find_profile(slot, apn);
         uint8_t req[128];
         size_t k = 0;
         struct qmi_msg m;
@@ -812,7 +826,7 @@ static void setup_data_call_locked(char **args, size_t n, RIL_Token t)
             setup_failed(t, PDP_FAIL_MISSING_UKNOWN_APN, INT_MAX, "request does not fit");
             return;
         }
-        if (ask(QMI_SVC_WDS, (uint8_t)c_wds, 0x0020, req, k, &m, &err) || (err && err != 0x1A)) {
+        if (ask(QMI_SVC_WDS, (uint8_t)c_wds[slot], 0x0020, req, k, &m, &err) || (err && err != 0x1A)) {
             if ((v = qmi_tlv(&m, 0x10, &l)) && l >= 2)
                 QLOG("setup_data_call: call end reason %u", qmi_le16(v));
             setup_failed(t, PDP_FAIL_ERROR_UNSPECIFIED, 30000, "start failed");
@@ -827,8 +841,8 @@ static void setup_data_call_locked(char **args, size_t n, RIL_Token t)
         RIL_onRequestComplete(t, RIL_E_MODEM_ERR, NULL, 0);
         return;
     }
-    if (read_runtime(&c) || iface_setup(1, &c, &f)) {
-        stop_own_call(&c);
+    if (read_runtime(slot, &c) || iface_setup(1, &c, &f)) {
+        stop_own_call(slot, &c);
         iface_setup(0, &c, &f);
         setup_failed(t, PDP_FAIL_ERROR_UNSPECIFIED, 30000, "settings or interface failed");
         return;
@@ -836,9 +850,9 @@ static void setup_data_call_locked(char **args, size_t n, RIL_Token t)
     c.active = 1;
     snprintf(c.apn, sizeof(c.apn), "%s", apn);
     pthread_mutex_lock(&g_mu);
-    g_call = c;
+    g_calls[slot] = c;
     pthread_mutex_unlock(&g_mu);
-    QLOG("setup_data_call: up on %s, ipv4 set /%d, mtu %d, family %d", o_iface, c.prefix4, c.mtu, c.family);
+    QLOG("setup_data_call: up on %s, ipv4 set /%d, mtu %d, family %d", c.iface, c.prefix4, c.mtu, c.family);
     fill_call(&c, &r, addr, dns, gw, sizeof(addr));
     RIL_onRequestComplete(t, RIL_E_SUCCESS, &r, sizeof(r));
 }
@@ -850,26 +864,35 @@ static void setup_data_call(char **args, size_t n, RIL_Token t)
     pthread_mutex_unlock(&g_data_mu);
 }
 
-// Ends what this library holds of the data call: stops the call only if it started it (a call BB10
-// left stays up in the modem), takes rmnet0 down. Called with g_data_mu held. 1 if there was a call.
-static int drop_call_locked(void)
+// Ends what this library holds of the data call of a slot: stops the call only if it started it (a
+// call BB10 left stays up in the modem), takes the slot's interface down. Called with g_data_mu
+// held. 1 if there was a call.
+static int drop_call_locked(int slot)
 {
     pthread_mutex_lock(&g_mu);
-    struct call c = g_call;
-    memset(&g_call, 0, sizeof(g_call));
+    struct call c = g_calls[slot];
+    memset(&g_calls[slot], 0, sizeof(g_calls[slot]));
     pthread_mutex_unlock(&g_mu);
     if (!c.active)
         return 0;
-    stop_own_call(&c);
+    stop_own_call(slot, &c);
     iface_setup(0, &c, NULL);
-    QLOG("data call: %s", c.started ? "stopped our call" : "released (the modem's call stays up)");
+    QLOG("data call %d: %s", slot + 1, c.started ? "stopped our call" : "released (the modem's call stays up)");
     return 1;
 }
 
-static void deactivate_data_call(RIL_Token t)
+// The call id (args[0]) names the slot, as in DATA_CALL_LIST.
+static void deactivate_data_call(char **args, size_t n, RIL_Token t)
 {
+    int cid = n >= 1 && args[0] ? atoi(args[0]) : 0;
     pthread_mutex_lock(&g_data_mu);
-    drop_call_locked();
+    for (int i = 0; i < MAX_DATA_CALLS; i++) {
+        pthread_mutex_lock(&g_mu);
+        int mine = g_calls[i].active && g_calls[i].cid == cid;
+        pthread_mutex_unlock(&g_mu);
+        if (mine)
+            drop_call_locked(i);
+    }
     pthread_mutex_unlock(&g_data_mu);
     RIL_onRequestComplete(t, RIL_E_SUCCESS, NULL, 0);
 }
@@ -878,9 +901,9 @@ static void deactivate_data_call(RIL_Token t)
 static int iface_setup(int up, const struct call *c, const struct fmt *f)
 {
     if (!up)
-        QLOG("iface %s down", o_iface);
+        QLOG("iface %s down", c->iface);
     else
-        QLOG("iface %s up llp=%s qos=%s ipv4 set /%d mtu %d", o_iface, o_llp == LLP_KEEP ? "keep" : "ip",
+        QLOG("iface %s up llp=%s qos=%s ipv4 set /%d mtu %d", c->iface, o_llp == LLP_KEEP ? "keep" : "ip",
              o_llp == LLP_KEEP ? "keep" : f->qos ? "on" : "off", c->prefix4, c->mtu);
     return 0;
 }
@@ -897,7 +920,7 @@ static int iface_setup(int up, const struct call *c, const struct fmt *f)
         return -1;
     }
     memset(&r, 0, sizeof(r));
-    snprintf(r.ifr_name, sizeof(r.ifr_name), "%s", o_iface);
+    snprintf(r.ifr_name, sizeof(r.ifr_name), "%s", c->iface);
     if (ioctl(s, SIOCGIFFLAGS, &r) == 0 && (r.ifr_flags & IFF_UP)) {
         r.ifr_flags &= ~IFF_UP;
         if (ioctl(s, SIOCSIFFLAGS, &r) < 0)
@@ -905,7 +928,7 @@ static int iface_setup(int up, const struct call *c, const struct fmt *f)
     }
     if (!up) {
         close(s);
-        QLOG("iface %s down", o_iface);
+        QLOG("iface %s down", c->iface);
         return 0;
     }
     if (o_llp != LLP_KEEP) {
@@ -946,7 +969,7 @@ static int iface_setup(int up, const struct call *c, const struct fmt *f)
         }
     }
     close(s);
-    QLOG("iface %s %s, llp %s, qos %s, ipv4 set /%d", o_iface, rc ? "not up" : "up", o_llp == LLP_KEEP ? "keep" : "ip",
+    QLOG("iface %s %s, llp %s, qos %s, ipv4 set /%d", c->iface, rc ? "not up" : "up", o_llp == LLP_KEEP ? "keep" : "ip",
          o_llp == LLP_KEEP ? "keep" : f->qos ? "on" : "off", c->prefix4);
     return rc;
 }
@@ -1849,7 +1872,7 @@ static void *poller(void *arg)
         read_sig(&s);
         if (round % 3 == 0)
             read_card(&c);
-        int net_changed, sig_changed, card_changed = 0, call_dropped = 0;
+        int net_changed, sig_changed, card_changed = 0, call_dropped = 0, active[MAX_DATA_CALLS];
         pthread_mutex_lock(&g_mu);
         net_changed = net_differs(&n, &g_net);
         sig_changed = memcmp(&s, &g_sig, sizeof(s)) != 0;
@@ -1859,14 +1882,20 @@ static void *poller(void *arg)
             card_changed = memcmp(&c, &g_card, sizeof(c)) != 0;
             g_card = c;
         }
-        int call_active = g_call.active;
+        for (int i = 0; i < MAX_DATA_CALLS; i++)
+            active[i] = g_calls[i].active;
         pthread_mutex_unlock(&g_mu);
-        if (call_active) {
+        for (int i = 0; i < MAX_DATA_CALLS; i++) {
+            if (!active[i])
+                continue;
             // Under the data lock: a setup or deactivate running now finishes first.
             pthread_mutex_lock(&g_data_mu);
-            if (g_call.active && pkt_connected() == 0) {
-                QLOG("data call dropped by the network");
-                call_dropped = drop_call_locked();
+            pthread_mutex_lock(&g_mu);
+            int still = g_calls[i].active;
+            pthread_mutex_unlock(&g_mu);
+            if (still && pkt_connected(i) == 0) {
+                QLOG("data call %d dropped by the network", i + 1);
+                call_dropped |= drop_call_locked(i);
             }
             pthread_mutex_unlock(&g_data_mu);
         }
@@ -1959,13 +1988,18 @@ static void wait_for_device(const char *dev, int failure, int max_s)
 // crash or SIGKILL the kernel releases them when the device is closed).
 static void release_clients(void)
 {
-    static const uint8_t svcs[] = { QMI_SVC_DMS, QMI_SVC_NAS, QMI_SVC_UIM, QMI_SVC_WDS,
+    static const uint8_t svcs[] = { QMI_SVC_DMS, QMI_SVC_NAS, QMI_SVC_UIM,
                                     QMI_SVC_WDA, QMI_SVC_WMS, QMI_SVC_VOICE };
-    int *ids[] = { &c_dms, &c_nas, &c_uim, &c_wds, &c_wda, &c_wms, &c_voice };
+    int *ids[] = { &c_dms, &c_nas, &c_uim, &c_wda, &c_wms, &c_voice };
     for (size_t i = 0; i < sizeof(svcs); i++) {
         if (*ids[i] > 0)
             qmi_release_client(svcs[i], (uint8_t)*ids[i]);
         *ids[i] = 0;
+    }
+    for (int i = 0; i < MAX_DATA_CALLS; i++) {
+        if (c_wds[i] > 0)
+            qmi_release_client(QMI_SVC_WDS, (uint8_t)c_wds[i]);
+        c_wds[i] = 0;
     }
 }
 
@@ -1988,7 +2022,7 @@ static int get_clients(void)
     c_dms = qmi_get_client(QMI_SVC_DMS);
     c_nas = qmi_get_client(QMI_SVC_NAS);
     c_uim = qmi_get_client(QMI_SVC_UIM);
-    c_wds = qmi_get_client(QMI_SVC_WDS);
+    c_wds[0] = qmi_get_client(QMI_SVC_WDS);
     c_wda = qmi_get_client(QMI_SVC_WDA);
     if (o_sms) {
         c_wms = qmi_get_client(QMI_SVC_WMS);
@@ -2002,7 +2036,7 @@ static int get_clients(void)
         if (c_voice > 0 && ask_byte(QMI_SVC_VOICE, c_voice, 0x0003, 0x13, 1))
             QLOG("calls: call indications not set up");
     }
-    return c_dms > 0 && c_nas > 0 && c_uim > 0 && c_wds > 0 ? 0 : -1;
+    return c_dms > 0 && c_nas > 0 && c_uim > 0 && c_wds[0] > 0 ? 0 : -1;
 }
 
 static void *starter(void *arg)
@@ -2032,7 +2066,7 @@ static void *starter(void *arg)
         }
         wait_for_device(o_dev, rc, RETRY_S);
     }
-    QLOG("clients dms %d nas %d uim %d wds %d wda %d wms %d voice %d", c_dms, c_nas, c_uim, c_wds, c_wda, c_wms,
+    QLOG("clients dms %d nas %d uim %d wds %d wda %d wms %d voice %d", c_dms, c_nas, c_uim, c_wds[0], c_wda, c_wms,
          c_voice);
     if (o_sms && c_wms <= 0)
         QLOG("sms switched on but the WMS client was refused (kernel boot word q20_modem_allow?): "
@@ -2068,7 +2102,7 @@ static void *starter(void *arg)
 static void shutdown_radio(void)
 {
     pthread_mutex_lock(&g_data_mu);
-    drop_call_locked();
+    drop_call_locked(0);
     pthread_mutex_unlock(&g_data_mu);
     pthread_mutex_lock(&g_mu);
     int was_ready = g_ready;
@@ -2379,7 +2413,7 @@ static void on_request(int request, void *data, size_t datalen, RIL_Token t)
         setup_data_call((char **)data, datalen / sizeof(char *), t);
         return;
     case RIL_REQUEST_DEACTIVATE_DATA_CALL:
-        deactivate_data_call(t);
+        deactivate_data_call((char **)data, datalen / sizeof(char *), t);
         return;
     case RIL_REQUEST_DATA_CALL_LIST:
         reply_call_list(t, 0);
@@ -2497,7 +2531,7 @@ const RIL_RadioFunctions *RIL_Init(const struct RIL_Env *env, int argc, char **a
         if (strcmp(argv[i], "-d") == 0 && i + 1 < argc)
             o_dev = argv[++i];
         else if (strcmp(argv[i], "-i") == 0 && i + 1 < argc)
-            o_iface = argv[++i];
+            o_iface[0] = argv[++i];
         else if (strcmp(argv[i], "-l") == 0 && i + 1 < argc) {
             i++;
             o_llp = strcmp(argv[i], "ip") == 0 ? LLP_IP : strcmp(argv[i], "keep") == 0 ? LLP_KEEP : LLP_AUTO;
@@ -2505,7 +2539,7 @@ const RIL_RadioFunctions *RIL_Init(const struct RIL_Env *env, int argc, char **a
     }
     o_sms = prop_on("ro.vendor.q20.ril.sms");
     o_voice = prop_on("ro.vendor.q20.ril.voice");
-    QLOG("init: device %s, interface %s, sms %s, voice %s", o_dev, o_iface, o_sms ? "on" : "off", o_voice ? "on" : "off");
+    QLOG("init: device %s, interface %s, sms %s, voice %s", o_dev, o_iface[0], o_sms ? "on" : "off", o_voice ? "on" : "off");
     pthread_create(&p, NULL, starter, NULL);
     pthread_detach(p);
     return &s_functions;
