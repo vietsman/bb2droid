@@ -538,6 +538,9 @@ class RilTest(unittest.TestCase):
         second = ('status=0 retry=-1 cid=2 active=2 type=IP ifname=rmnet1 addresses=10.123.45.33/30 '
                   'dnses=192.0.2.98 192.0.2.99 gateways=10.123.45.34 pcscf= mtu=1500')
         self.assertIn(second, self.resp(out, 'setup_data_call_other_apn'))
+        both = self.resp(out, 'data_call_list_two')
+        self.assertIn('cid=1 active=2 type=IP ifname=rmnet0 addresses=10.123.45.17/30', both)
+        self.assertIn('cid=2 active=2 type=IP ifname=rmnet1 addresses=10.123.45.33/30', both)
         self.assertIn('e=0', self.resp(out, 'deactivate'))
         self.assertIn('e=0 len=0', self.resp(out, 'data_call_list_after'))
         self.assertIn(expect, self.resp(out, 'setup_concurrent_a'))

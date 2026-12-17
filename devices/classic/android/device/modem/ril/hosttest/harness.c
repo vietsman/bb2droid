@@ -330,6 +330,7 @@ int main(int argc, char **argv)
     char *other[7] = { (char *)"16", (char *)"1", (char *)"other.example", (char *)"", (char *)"", (char *)"0",
                        (char *)"IP" };
     req("setup_data_call_other_apn", RIL_REQUEST_SETUP_DATA_CALL, other, sizeof(other));
+    req("data_call_list_two", RIL_REQUEST_DATA_CALL_LIST, NULL, 0);
     char *deact[2] = { (char *)"1", (char *)"0" };
     req("deactivate", RIL_REQUEST_DEACTIVATE_DATA_CALL, deact, sizeof(deact));
     char *deact2[2] = { (char *)"2", (char *)"0" };
