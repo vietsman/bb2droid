@@ -36,10 +36,15 @@ Android, matching BB10, including **Power-key wake**; then notify
   RPM's runtime configuration and the MPM hardware input routing, not
   the code.  (An earlier version of this handoff wrongly said the image
   could not be obtained.)
-- **Biggest unresolved possibility**: we have never observed a clean BB10
-  Power-key wake. Both captured BB10 wakes were the touchscreen pin. It
-  is possible that BB10's Power key does not wake through MPM pin 5 at
-  all, in which case matching BB10's MPM programming cannot fix it.
+- **BB10's clean Power-key wakes were attributed to pin 1, not pin 5.**
+  Twice a BB10 sleep whose only physical action was a Power-key press
+  (screen untouched, no swipe gesture) was ended by
+  `rpm_mpm_wakeup_ints (interrupts: "touchscreen pen irq (gpio 46)")`,
+  i.e. pin 1, not `PM8921 user irq (gpio 104)` (pin 5).  The pin table
+  still lists pin 5 as the PMIC IRQ, so how the Power key reaches pin 1
+  (board/PMIC/touch-controller route, RPM attribution, or something
+  else) is unresolved.  Matching only pin 5 programming cannot be
+  assumed to reproduce BB10's observed Power-key wake.
 
 ## 3. Proven facts (with evidence)
 
@@ -57,10 +62,13 @@ Android, matching BB10, including **Power-key wake**; then notify
 - Classic libraries are byte-identical to the copies in
   `/Users/alex/Parallels/research/ifs_root` (so that analysis applies to the Classic).
 - BB10's RPM does wake APSS on MPM interrupts and names the pin in its
-  log (`rpm_mpm_wakeup_ints (interrupts: "...")`).  Twice the captured
-  BB10 wake named pin 1 (touchscreen, GPIO 46), not pin 5, although the
-  AP-side BB10 `mpm/irqs` table does not list pin 1 as enabled.  The
-  RPM's MPM wake sources are therefore not the AP request page alone.
+  log (`rpm_mpm_wakeup_ints (interrupts: "...")`).  Twice a clean
+  BB10 Power-key wake (Power press only, screen untouched, no swipe
+  gesture) named pin 1 (`touchscreen pen irq (gpio 46)`), not pin 5,
+  although the AP-side BB10 `mpm/irqs` table does not list pin 1 as
+  enabled.  The RPM's MPM wake sources are therefore not the AP request
+  page alone, and the observed Power-key wake does not run through
+  pin 5 in the RPM log.
 - Linux APSS Sleep Set entry/exit confirmed in the RPM ring.
 - In Linux, MPM pending is 0 at every exit, for every configuration
   tried (see section 4), including a real key press during sleep.  The
@@ -84,8 +92,13 @@ Android, matching BB10, including **Power-key wake**; then notify
 
 ## 5. Open questions / uncertainties
 
-1. Does a BB10 Power-key wake actually go through MPM pin 5? (Never
-   captured cleanly; the touchscreen woke BB10 first twice.)
+1. How does a clean BB10 Power-key press reach MPM pin 1?  The two
+   clean Power-key-only wakes were attributed to pin 1, not pin 5.
+   Determine from BB10 firmware and the RPM log/pin table whether the
+   Power key's signal is routed to GPIO 46 (board/PMIC/touch controller)
+   or whether pin 1 attribution means something other than the physical
+   input.  Also explain why Linux did not latch pin 1 when GPIO 46 was
+   driven low with pin 1 enabled as level-low.
 2. Why does the MPM not latch a pad/PMIC input in Linux even with BB10's
    exact words?  The RPM firmware is now dumped: check how its MPM
    init/wake code (`FUN_000377ac`, `FUN_00037adc`) configures the
@@ -226,11 +239,14 @@ decoder `rpmlog_parse_message` (string xref at `0x4de7a`); format `0x1f`
 
 ## 11. Suggested next steps
 
-1. **Clean BB10 Power-key wake capture** (the key open question). Needs
-   BB10 genuinely asleep with no host traffic during the sleep, then read
-   the RPM ulog and look for `rpm_mpm_wakeup_ints`. If it names pin 5, the
-   MPM path is right and the problem is Linux-specific; if it never names
-   pin 5, reconsider the whole MPM approach.
+1. **Explain the BB10 pin 1 Power-key wake attribution** (the key open
+   question).  The clean BB10 Power-key-only sleeps already showed
+   `rpm_mpm_wakeup_ints` naming pin 1 (`touchscreen pen irq (gpio 46)`),
+   not pin 5.  From BB10 firmware and the RPM pin-name/wake code, work
+   out how a Power press reaches pin 1 and compare with the pin table
+   (pin 5 = PM8921 user irq, GPIO 104).  Since Linux did not latch pin 1
+   when GPIO 46 was driven low, use `classic-rpm.bin` to see what arms
+   pin 1 in the RPM and why the Linux request does not.
 2. **Analyze the dumped RPM firmware statically** (`classic-rpm.bin`):
    MPM init `FUN_000377ac` and wake handler `FUN_00037adc`, what writes
    the internal banks `0x1093d8`/`0x1097d8`/`0x109dd8`, whether the RPM

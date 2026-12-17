@@ -878,12 +878,14 @@ reference directly (read-only pulls from `bb10wireless`
   ended the sleep, followed by the transition back and `bringup_req` for
   cores 0 and 2.
 
-Twice, a Power-key sleep of the C1A2 (once handling the phone, once
-deliberately not touching the screen) was ended by
+Twice, a clean Power-key sleep of the C1A2 (the only physical action
+was a Power-key press, screen untouched, no swipe gesture) was ended by
 `rpm_mpm_wakeup_ints (interrupts: "touchscreen pen irq (gpio 46)")`, not
-by the PM8921 pin.  The AP-side MPM table does not list pin 1 as enabled,
-so the RPM's wake sources and its pin-name table are not the AP's request
-page alone.
+by the PM8921 pin.  The AP-side MPM table does not list pin 1 as
+enabled, so the RPM's wake sources and its pin-name table are not the
+AP's request page alone.  The pin table lists pin 5 as the PM8921 user
+IRQ (GPIO 104), yet the clean Power-key wake is attributed to pin 1;
+how a Power press reaches pin 1 is not yet explained.
 
 Two consequences for observability: the ulog ring is in RPM-internal
 memory, not the 4 KB AP-visible message RAM (the last ulog index is absent

@@ -377,7 +377,9 @@ shell until the TrustZone watchdog reset the phone.  The reset restores
 the pad.  A pad test must restore GPIO_IN_OUT before GPIO_CFG, or drive
 the pin back to its original level.
 
-This points at the RPM-side MPM wake enable rather than a pin mapping:
-BB10's RPM log names MPM interrupts as APSS wake sources, while Linux
-never sees one.  The RPM firmware dump now allows this to be checked
-statically.
+This points at the RPM-side MPM wake enable rather than only a pin
+mapping: a clean BB10 Power-key wake was attributed to pin 1, and Linux
+did not latch pin 1 either (GPIO 46 driven low was rejected like pin 5),
+while BB10's RPM log names MPM interrupts as APSS wake sources and Linux
+never sees one.  The RPM firmware dump now allows the pin 1 arming and
+RPM-side MPM handling to be checked statically.
