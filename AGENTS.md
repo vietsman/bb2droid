@@ -39,45 +39,47 @@ changing the component.
 
 ## Hard rules
 
-1. **Never touch a device unless the person asks for it in this conversation.** No `ssh`, no
+1. **Never accept the shallow idle.** Screen-off shallow idle (the Power key works, but there is no deep sleep) is not an acceptable outcome for the suspend work. Do not propose it, argue for it, or present it as a usable configuration; keep working toward deep suspend with a working Power-key wake.
+
+2. **Never touch a device unless the person asks for it in this conversation.** No `ssh`, no
    `adb`, no `BB2DROID_SSH` helper, no `dd`, no `diskutil`, nothing under `/dev/`, and none of
    the scripts that do these (`tools/host-run/*`, `bb10/*/install.sh`, `bb10/loader/push*.sh`,
    `bb10/loader/loader-stage.sh`, `installer/bb2droid` with anything but `--help`: its
    commands contact the phone, `--dry-run` included). Host tests and builds are safe.
-2. **Never write to the BB10 boot areas or the modem calibration data,** and never add code
+3. **Never write to the BB10 boot areas or the modem calibration data,** and never add code
    that can. Do not switch on kernel options the configuration keeps off for that reason, and
    do not loosen a refusal in the loader, the payload, `make-atags.py`, `check-image.py` or
    the card writer.
-3. **Never commit** firmware, binary blobs, keys or passcodes, build outputs, or anything
+4. **Never commit** firmware, binary blobs, keys or passcodes, build outputs, or anything
    under `local/`; identifiers of a person or a phone (serial number, IMEI, PIN, MAC address,
    network name, account name, real name, email address, host name, home folder path); logs
    with key or touch events, or any raw log. This applies to commit messages and pull request
    text as well.
-4. **Keep the licence headers.** New files start with `SPDX-License-Identifier: Apache-2.0`
+5. **Keep the licence headers.** New files start with `SPDX-License-Identifier: Apache-2.0`
    and `Copyright The bb2droid Authors` (`GPL-2.0-only` for files a kernel patch creates).
    Leave the notices of adapted files unchanged.
-5. **English only,** in code, comments, messages, documentation and names. Android
+6. **English only,** in code, comments, messages, documentation and names. Android
    localisation resources are the exception.
-6. **Use the glossary terms** of `docs/architecture.md`: handoff, loader, payload, boot bundle,
+7. **Use the glossary terms** of `docs/architecture.md`: handoff, loader, payload, boot bundle,
    boot chooser, boot chooser app, autostart hook, parked core, preserved memory, AP watchdog,
    PMIC watchdog, TrustZone watchdog. Do not invent synonyms.
-7. **Kernel changes go through the patch series.** Do not edit files in
+8. **Kernel changes go through the patch series.** Do not edit files in
    `kernel/msm8960/patches/` by hand; follow "Kernel changes" in `CONTRIBUTING.md` and add
    patches at the end.
-8. **The sign-off belongs to a person.** `Signed-off-by` is the human author's DCO statement.
+9. **The sign-off belongs to a person.** `Signed-off-by` is the human author's DCO statement.
    A contributor's agent does not add it: the contributor adds it with `git commit -s`. The
    maintainer has chosen to let their own agent commit with `-s` under the maintainer's name for
    work the maintainer directs; that does not extend to anyone else's agent. Patch files in
    `kernel/msm8960/patches/` and `android/patches/` carry no `Signed-off-by` line; the commit
    that adds them carries the sign-off.
-9. **No "generated with" line** in pull request descriptions, issue text or documentation. A
+10. **No "generated with" line** in pull request descriptions, issue text or documentation. A
    `Co-Authored-By` commit trailer naming the tool is the place to show its part, and the only
    place a tool is named.
-10. Keep identifiers that other components read (file names, environment variables, output
+11. Keep identifiers that other components read (file names, environment variables, output
     tokens that tests parse, kernel command-line switches, Android module names, SELinux
     types) unless the task is to rename them everywhere at once.
-11. A new dependency needs an entry in `THIRD-PARTY-NOTICES.md` in the same change.
-12. Do not weaken, skip or delete a test or a static check to make something pass.
+12. A new dependency needs an entry in `THIRD-PARTY-NOTICES.md` in the same change.
+13. Do not weaken, skip or delete a test or a static check to make something pass.
 
 ## Build
 
