@@ -47,6 +47,7 @@
 
 #include "qmi.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -75,7 +76,6 @@
 #define QLOG(...) do { fprintf(stderr, "Q20RIL "); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #else
 #define LOG_TAG "Q20RIL"
-#include <arpa/inet.h>
 #include <sys/system_properties.h>
 #include <linux/sockios.h>
 #include <log/log.h>
@@ -589,11 +589,19 @@ static int read_runtime(int slot, struct call *c)
     c->mtu = (v = qmi_tlv(&m, 0x29, &l)) && l >= 4 ? (int)qmi_le32(v) : 0;
     c->family = (v = qmi_tlv(&m, 0x2B, &l)) && l >= 1 ? v[0] : 4;
     c->pcscf[0] = 0;
-    if ((v = qmi_tlv(&m, 0x23, &l)) && l >= 1) {
-        size_t k = 0;
+    size_t k = 0;
+    if ((v = qmi_tlv(&m, 0x23, &l)) && l >= 1) {      // IPv4 P-CSCF addresses
         for (int i = 0; i < v[0] && 1u + 4u * (i + 1u) <= l && k + 18u < sizeof(c->pcscf); i++) {
             char a[20];
             ip4_str(qmi_le32(v + 1 + 4 * i), a, sizeof(a));
+            k += snprintf(c->pcscf + k, sizeof(c->pcscf) - k, "%s%s", k ? " " : "", a);
+        }
+    }
+    if ((v = qmi_tlv(&m, 0x2E, &l)) && l >= 1) {      // IPv6 ones, in the same list
+        for (int i = 0; i < v[0] && 1u + 16u * (i + 1u) <= l && k + 40u < sizeof(c->pcscf); i++) {
+            char a[48];
+            if (!inet_ntop(AF_INET6, v + 1 + 16 * i, a, sizeof(a)))
+                continue;
             k += snprintf(c->pcscf + k, sizeof(c->pcscf) - k, "%s%s", k ? " " : "", a);
         }
     }

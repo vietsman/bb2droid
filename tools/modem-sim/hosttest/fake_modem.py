@@ -457,7 +457,8 @@ class Modem(threading.Thread):
                     tlv(0x16, struct.pack('<I', 0xC0000253 + 0x10 * idx)) +
                     tlv(0x1E, struct.pack('<I', 0x0A7B2D11 + 0x10 * idx)) +
                     tlv(0x20, struct.pack('<I', 0x0A7B2D12 + 0x10 * idx)) + tlv(0x21, struct.pack('<I', 0xFFFFFFFC)) +
-                    (tlv(0x23, bytes([1]) + struct.pack('<I', 0x0AC80005)) if self.pcscf_in_internet and idx == 0 else b'') +
+                    (tlv(0x23, bytes([1]) + struct.pack('<I', 0x0AC80005)) + tlv(0x2E, bytes([1]) + PCSCF6)
+                     if self.pcscf_in_internet and idx == 0 else b'') +
                     tlv(0x29, struct.pack('<I', 1500)) + tlv(0x2B, b'\x04') + user)
         if msg == 0x002A:
             if body[:4] != bytes([0x10, 1, 0, 0]):
