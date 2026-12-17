@@ -1265,3 +1265,22 @@ already writes, so the AP's sleep-request content is captured and
 matched - and matching it did not make the RPM enter VDD-min (G24).
 The remaining difference is in the RPM's internal sequencing of the
 sleep transition, which only the RPM's own code decides.
+
+## BB10's ordered sleep mode sequence captured (2026-12-17)
+
+From /dev/pdbg/powerman/ulog/Sleep_Requests on bb10webkit during an
+unplugged standby window: the AP toggles `pxo.shutdown` on and off once
+per sleep cycle (many enable/disable pairs in 40 s), interleaved with
+`vdd_dig_svs` level changes (`svs_min_level` <-> `svs_nom_level`).  PXO
+shutdown is therefore a reference-counted LPR mode raised and dropped
+around every sleep, not a static sleep-set value.  The kernel instead
+writes PXO off once (`msm_rpmrs_pxo_low_power`, `MSM_RPMRS_PXO_OFF = 0`)
+and does not drive the RPM through the same per-cycle mode transitions.
+
+The composite recipes are strings in `powermgr_asic_8960.so`
+(0x471b3..0x48024), e.g. "spm_core0.handshake_with_rpm + rpm.handshake
++ pxo.shutdown + mpm_warmup.slow_warmup + vdd_dig.min_level_0 +
+mpm_rampup.slow_rampup + afab.afab_min_level + l2_cache.no_retention +
+rpm_batch.send_handshake + cpu_vdd0.power_collapse_rpmhs +
+swfi_core0.l2cache_power_collapse"; its mode table around 0x51f54 holds
+the name strings and Thumb helpers (e.g. 0x298bc arms a deadline).
