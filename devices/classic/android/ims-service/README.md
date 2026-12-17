@@ -9,8 +9,8 @@ socket. `imsd` owns the IMS data call, SIP, the registration and the call media;
 reports what it says and sends it the framework's commands. It has no UI, no activity and no
 permission of its own. Platform APIs, platform-signed, privileged.
 
-It is not carried by an image yet: `build.sh` makes the APK, and the wiring below is what an
-image needs.
+The dev telephony flavour carries it: `telephony.mk` adds the module and the telephony overlay
+points `config_ims_mmtel_package` at it. `build.sh` also makes the APK by itself.
 
 ## What it does
 
@@ -40,11 +40,11 @@ Output: `out/Q20ImsService.apk`, unsigned (the image build signs it with the pla
 
 ## Wiring it into an image
 
-1. `PRODUCT_PACKAGES += Q20ImsService` in the device makefile (a privileged app goes to
+1. `PRODUCT_PACKAGES += Q20ImsService`: done in `modem/ril/telephony.mk` (a privileged app,
    `/system/priv-app`).
-2. Point telephony at it: override `config_ims_package` (`frameworks/base/core/res`) with
-   `org.bb2droid.ims` - the dev flavour's telephony overlay
-   (`device/overlay-telephony-dev/.../config.xml`) is the place, beside `config_voice_capable`.
+2. Point telephony at it: done - `config_ims_mmtel_package` = `org.bb2droid.ims` in the dev
+   flavour's telephony overlay (`device/overlay-telephony-dev/.../config.xml`, beside
+   `config_voice_capable`).
 3. Run `imsd` as a service (an init `.rc` with a `socket imsd stream 660 radio radio` line and
    the daemon's `-s imsd`), with the IMS data call up first (the `qmi-query data -I` path of
    `tools/ims-probe`), or point `vendor.q20.ims.socket` at its `-u` socket. SELinux rules for
