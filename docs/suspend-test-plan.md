@@ -408,3 +408,21 @@ running, `xo shutdown` and `vdd min` counts did not move (10015 /
 482 s, 6124 / 6476 s) while `uptime` grew exactly with wall time, and
 158 dumps held no Sleep Set entry and no MPM wake line.  A wake test
 cannot be captured by polling; the capture must be event-driven.
+
+## G25: BB10's S3/LDO24 rail votes in the sleep set: still no VDD min (2026-12-17)
+
+Patch 0215 adds the PM8921 S3 pair (0x0088339c/0x04800401) and LDO24
+pair (0x008b71b0/0x00000401) captured from BB10's sleep-set request page
+to the q20_bb10_set sleep extra (previously only S1, the ARB arrays and
+the four fabric clocks).  Test kernel zImage b88325f1..., boot bundle
+89213fc0...:5974124 installed on the eMMC phone.
+
+One 10 s timer suspend at q20_rpm_levels_now=9: MPM counter
+0x011b3abc -> 0x012053c3 (0x51907 ticks = 10.20 s of real sleep).  The
+RPM ring contains no format-0x1e (vdd min) record: the only two 0x1e
+words in it are resource ids inside format-0x09 driver-dispatch records
+(verified by reading their records), and 0x1d/0x1f do not occur at all.
+The halt path logged 43 records.
+
+So BB10's rail votes in the sleep set are not the gate either.  The
+patch is kept in the series (no harm, closer to BB10's request).
