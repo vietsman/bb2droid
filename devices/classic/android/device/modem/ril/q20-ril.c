@@ -13,9 +13,12 @@
 //   - Data: SETUP_DATA_CALL binds to the call already up on the port (BB10's) or starts one on
 //     the profile whose APN matches, reads the runtime settings, sets up the interface (raw IP and
 //     the QoS header as WDA reports the port's format, address, MTU, up; ConnectivityService does
-//     not set addresses on cellular links) and answers with the call's real IP family. Data
-//     requests run one at a time. No profile is written; SET_INITIAL_ATTACH_APN and
+//     not set addresses on cellular links) and answers with the call's real IP family. Two calls
+//     at once, one per WDS client and rmnet interface (-i, -j): the second is the IMS PDN.
+//     Data requests run one at a time. No profile is written; SET_INITIAL_ATTACH_APN and
 //     SET_DATA_PROFILE are answered with success and change nothing.
+//   - IMS registration is imsd's (tools/ims-probe): IMS_REGISTRATION_STATE reads its control
+//     socket (vendor.q20.ims.socket, default /dev/socket/imsd) and answers what it says.
 //   - The modem's state stays as BB10 left it: the operating mode is never set (RADIO_POWER on is
 //     answered with success, off is refused with OPERATION_NOT_ALLOWED and the radio stays
 //     reported on), the network selection and the preferred network type are never changed,
@@ -34,22 +37,26 @@
 //     code, no address or part of one (IPv4 only as "set" and the prefix length), no SMS text or
 //     PDU, no number dialled or calling, no DTMF digit.
 //
-// rild arguments (vendor.rild.libargs): -d <device> (default /dev/smdcntl0), -i <interface>
-// (default rmnet0), -l auto|ip|keep (auto, the default: rmnet0's link protocol and QoS header as WDA
-// get data format reports the port's; ip: raw IP and the QoS header; keep: rmnet0 left as it is).
+// rild arguments (vendor.rild.libargs): -d <device> (default /dev/smdcntl0), -i <interface>, -j
+// <second interface> (default rmnet0, rmnet1), -l auto|ip|keep (auto, the default: the link
+// protocol and QoS header as WDA get data format reports the port's; ip: raw IP and the QoS
+// header; keep: the interfaces left as they are).
 #define RIL_SHLIB
 #include <telephony/ril.h>
 
 #include "qmi.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #if defined(__linux__)
@@ -717,6 +724,52 @@ static int prop_on(const char *name)
     char v[96];
     prop_get(name, v, sizeof(v));
     return strcmp(v, "on") == 0;
+}
+
+// The IMS registration state, from imsd's control socket (tools/ims-probe/README.md, "The socket"):
+// the "registration state=" line of the state it sends. 1 only for "registered" (not
+// "unregistered" or "registering"). No daemon, no answer in time, or anything else: 0, which is
+// what the RIL answered before. The socket is /dev/socket/imsd unless vendor.q20.ims.socket says
+// otherwise (the host test sets it).
+static int ims_registered(void)
+{
+    char path[128], buf[1024];
+    struct sockaddr_un a;
+    prop_get("vendor.q20.ims.socket", path, sizeof(path));
+    if (!path[0])
+        snprintf(path, sizeof(path), "%s", "/dev/socket/imsd");
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof(a.sun_path))
+        return 0;
+    snprintf(a.sun_path, sizeof(a.sun_path), "%s", path);
+    int reg = 0;
+    static const int types[] = { SOCK_STREAM, SOCK_SEQPACKET };   // imsd's -u socket, or init's
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]) && !reg; i++) {
+        int fd = socket(AF_UNIX, types[i], 0);
+        if (fd < 0)
+            return 0;
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+        struct timeval tv = { 0, 200000 };     // a daemon on the phone answers at once; never wait long
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        if (connect(fd, (struct sockaddr *)&a, sizeof(a)) == 0 && send(fd, "status\n", 7, MSG_NOSIGNAL) == 7) {
+            size_t len = 0;
+            while (len + 1 < sizeof(buf)) {
+                ssize_t got = read(fd, buf + len, sizeof(buf) - 1 - len);
+                if (got <= 0)
+                    break;
+                len += (size_t)got;
+                buf[len] = 0;
+                if (strstr(buf, "registration state="))
+                    break;
+            }
+            const char *p = strstr(buf, "registration state=");
+            reg = p && strncmp(p + strlen("registration state="), "registered", 10) == 0;
+        }
+        close(fd);
+    }
+    return reg;
 }
 
 // The data hold. Telephony asks for a data call by itself as soon as the SIM is loaded; bringing rmnet0
@@ -2313,7 +2366,8 @@ static void on_request(int request, void *data, size_t datalen, RIL_Token t)
         reply_ints(t, PREF_NET_TYPE_LTE_GSM_WCDMA, 0, 1);
         return;
     case RIL_REQUEST_IMS_REGISTRATION_STATE:
-        reply_ints(t, 0, RADIO_TECH_3GPP, 2);
+        // The IMS stack is imsd (tools/ims-probe), not the modem's: its state is the answer.
+        reply_ints(t, ims_registered(), RADIO_TECH_3GPP, 2);
         return;
     case RIL_REQUEST_QUERY_TTY_MODE:
         reply_ints(t, 0, 0, 1);

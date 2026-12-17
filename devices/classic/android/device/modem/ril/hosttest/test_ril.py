@@ -19,6 +19,7 @@ import glob
 import os
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -373,6 +374,32 @@ class Driver:
             return '\n'.join(self.log)
 
 
+class FakeImsd(threading.Thread):
+    """imsd's control socket as tools/ims-probe/README.md writes it: on connect and for "status",
+    the state lines then the answer. Only what the RIL reads is sent."""
+
+    def __init__(self, path, state='registered'):
+        super().__init__(daemon=True)
+        self.state = state
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(path)
+        self.sock.listen(4)
+
+    def run(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            with conn:
+                conn.recv(64)     # "status"
+                conn.sendall(('registration state=%s reason=none expires=600000\n' % self.state).encode())
+                conn.sendall(b'datacall state=up\nok cmd=status\n')
+
+    def stop(self):
+        self.sock.close()
+
+
 class RilTest(unittest.TestCase):
     def run_harness(self, mode='normal', *args, qos=False, wait_ms=None, props=None, release=False, pcscf=False):
         d = tempfile.mkdtemp(prefix='q20ril-', dir='/tmp')     # Unix socket paths must be short
@@ -650,6 +677,31 @@ class RilTest(unittest.TestCase):
         self.assertIn('sms off, voice off', log)
         self.assertLessEqual(set(sess.modem.asked), {1, 2, 3, 0x0B, 0x1A})
         self.assertEqual([(s, m) for s, _, m in sess.modem.requests if s in (5, 9)], [])
+
+    def test_ims_registration_from_imsd(self):
+        # IMS_REGISTRATION_STATE is what imsd's control socket says: registered 1; registering and
+        # unregistered 0; no daemon at all 0, as the RIL answered before.
+        d = tempfile.mkdtemp(prefix='imsd-', dir='/tmp')
+        path = os.path.join(d, 'imsd.sock')
+        daemon = FakeImsd(path)
+        daemon.start()
+        sess = Driver('vendor.q20.ims.socket=%s\n' % path)
+        try:
+            self.assertIn('reg=1 tech=1', sess.cmd('ims_reg'))
+            daemon.state = 'registering'
+            self.assertIn('reg=0 tech=1', sess.cmd('ims_reg'))
+            daemon.state = 'unregistered'
+            self.assertIn('reg=0 tech=1', sess.cmd('ims_reg'))
+        finally:
+            log = self.finish(sess)
+            daemon.stop()
+            shutil.rmtree(d, ignore_errors=True)
+        self.check_log_clean(log)
+        sess = Driver('vendor.q20.ims.socket=%s\n' % os.path.join(d, 'gone.sock'))
+        try:
+            self.assertIn('reg=0 tech=1', sess.cmd('ims_reg'))
+        finally:
+            self.finish(sess)
 
     def test_switched_on_but_refused(self):
         # Both properties on, the kernel booted without q20_modem_allow (WMS and VOICE clients refused): the
