@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The bb2droid Authors
-# The kernel's QMUX control device of DATA5_CNTL (CONFIG_Q20_MODEM), the only one rild uses; the
-# others keep the default label and stay root 0600 (ueventd.classic.rc). radio_device is AOSP's type,
+# The kernel's QMUX control devices of DATA5_CNTL and DATA6_CNTL (CONFIG_Q20_MODEM), one per data
+# call; the others keep the default label and stay root 0600 (ueventd.classic.rc). radio_device is AOSP's type,
 # which rild may already read and write (system/sepolicy vendor/rild.te); a type of its own is for
 # when SELinux enforces.
 /dev/smdcntl0    u:object_r:radio_device:s0
+/dev/smdcntl1    u:object_r:radio_device:s0
