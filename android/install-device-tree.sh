@@ -280,6 +280,16 @@ for f in $IMS_FILES; do
 done
 echo "IMS service: $DEST/$IMS_DIR (module Q20ImsService, built from source)"
 
+# IMS daemon: the NDK build's output kept in local/imsd (tools/ims-probe/build.sh) and
+# devices/classic/android/imsd/Android.bp, only when the binary was built (telephony.mk adds the
+# module only then). A binary is never repository content: local/ is not committed.
+if [ -f "$REPO/local/imsd" ]; then
+    mkdir -p "$DEST/imsd"
+    cp -R "$REPO/devices/classic/android/imsd/Android.bp" "$DEST/imsd/"
+    cp "$REPO/local/imsd" "$DEST/imsd/imsd"
+    echo "IMS daemon: $DEST/imsd (module imsd, prebuilt)"
+fi
+
 # Guard makefile for the msm8960 CAF HALs. The official and the LineageOS-UL manifests
 # create this link only for msm8974 and later.
 CAF="$ROOT/hardware/qcom-caf"

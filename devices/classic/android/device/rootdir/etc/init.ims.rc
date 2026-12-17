@@ -3,10 +3,11 @@
 #
 # IMS (dev telephony flavour): imsd is the IMS stack the Q20 IMS service
 # (org.bb2droid.ims, devices/classic/android/ims-service) drives over its control
-# socket. This file defines the service; it is disabled because the two inputs it
-# needs are not in the image yet:
-#   - /vendor/bin/imsd: tools/ims-probe/build.sh builds it with the NDK
-#     (out/imsd); no NDK is set up in this repository, so no image can carry it yet.
+# socket. This file defines the service; it is disabled because one input it
+# needs is not in the image yet:
+#   - /vendor/bin/imsd comes from local/imsd when it exists (tools/ims-probe/build.sh
+#     builds it with the NDK; install-device-tree.sh copies it, the module imsd
+#     installs it).
 #   - /data/misc/radio/qmi-ims.env: the IMS data call's settings, written by
 #     qmi-query (tools/modem-sim) with the carrier's IMS APN, e.g.
 #     qmi-query data -d /dev/smdcntl2 -a <IMS APN> -I -f 4 -i rmnet1 -H 600 \

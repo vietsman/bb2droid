@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The bb2droid Authors
+//
+// The IMS daemon as a prebuilt (tools/ims-probe builds it with the NDK, a static ARM
+// executable). install-device-tree.sh copies it here with this file when local/imsd exists;
+// telephony.mk adds the module only then.
+
+cc_prebuilt_binary {
+    name: "imsd",
+    srcs: ["imsd"],
+    vendor: true,
+    strip: {
+        none: true,
+    },
+}
