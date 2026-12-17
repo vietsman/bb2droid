@@ -23,6 +23,7 @@ public final class Q20CallSession extends ImsCallSessionImplBase {
     private volatile int id;                 // imsd's call id; -1 before dial is answered
     private volatile int callState = State.IDLE;
     private volatile String lastImsdState = "";
+    private volatile boolean wasHeld;
     private ImsCallSessionListener listener;
 
     Q20CallSession(Q20ImsService service, ImsCallProfile profile) {
@@ -159,13 +160,20 @@ public final class Q20CallSession extends ImsCallSessionImplBase {
             }
         } else if (imsdState.equals("active")) {
             if (changed) {
+                boolean resumed = wasHeld;
+                wasHeld = false;
                 callState = State.ESTABLISHED;
                 service.pcmStart();          // the sound goes over the PCM socket from now on
-                if (listener != null)
-                    listener.callSessionInitiated(profile);
+                if (listener != null) {
+                    if (resumed)
+                        listener.callSessionResumed(profile);
+                    else
+                        listener.callSessionInitiated(profile);
+                }
             }
         } else if (imsdState.equals("held")) {
             if (changed) {
+                wasHeld = true;
                 callState = State.ESTABLISHED;
                 service.pcmStop();
                 if (listener != null)

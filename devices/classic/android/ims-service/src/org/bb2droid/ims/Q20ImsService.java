@@ -77,6 +77,14 @@ public final class Q20ImsService extends ImsService {
     private static final class Registration extends ImsRegistrationImplBase {
     }
 
+    // The session of the call being set up or up (one at a time): the poller updates it from
+    // imsd's call line.
+    void setCall(Q20CallSession session) {
+        synchronized (lock) {
+            call = session;
+        }
+    }
+
     // The audio bridge of a call: the PCM socket to imsd and Android's audio devices.
     void pcmStart() {
         pcm.start();

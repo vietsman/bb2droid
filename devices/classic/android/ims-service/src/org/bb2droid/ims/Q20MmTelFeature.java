@@ -64,7 +64,9 @@ public final class Q20MmTelFeature extends MmTelFeature {
 
     @Override
     public ImsCallSessionImplBase createCallSession(ImsCallProfile profile) {
-        return new Q20CallSession(service, profile);
+        Q20CallSession session = new Q20CallSession(service, profile);
+        service.setCall(session);       // so the poller's call line updates reach it
+        return session;
     }
 
     @Override
