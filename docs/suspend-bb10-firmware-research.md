@@ -1213,3 +1213,11 @@ asserted at rest.
 `HAL_mpmint_IsPending`/`IsEnabled` in contrast operate on the 32-bit
 request-page words (p>>5, p&0x1f) through the layout set by
 `HAL_mpmint_InitializeRegisterLayout`.
+
+Driving the GPIO 104 pad low (verified: GPIO_IN_OUT read back 0 while
+driven, cfg function 0 + output enable) left the MPM status word at
+0x200064 unchanged (0xfe416592, pin 5 bit clear), and the enable word
+0x200048 stayed 0x02000020.  So the MPM pin-5 status does not follow the
+GPIO 104 pad level; the MPM input may be a dedicated PMIC line rather
+than the TLMM pad, or 0x64 is not a live input level.  The pad was
+restored (cfg 0x3, io 0x1) afterwards.
