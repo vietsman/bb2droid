@@ -1118,3 +1118,24 @@ Consequences:
   and `board-q20-suspend.c` arms pin 5 explicitly.
 * No other master has any MPM enable bits set, so the MPM aggregation is
   not what keeps the RPM out of its sleep modes.
+
+## RPM sleep-mode selection (2026-12-17)
+
+* The sleep modes are entered only through the RPM's internal sleep
+  service.  `rpm_halt` enter (0x35988) runs a shallow WFI on the
+  0x63000 block and calls the decision helper 0x36d08, which logs the
+  otherwise unused formats 0x29 and 0x2a (time and reason code).
+  `vdd_min` (0x37568) and `xo_shutdown` (0x37b80) log 0x1e/0x1d
+  unconditionally when they run.
+* Android's RPM ring contains only the halt path (0x29/0x2a
+  included); every BB10 capture lacks 0x29/0x2a and contains 0x1e.  The
+  RPM therefore consistently selects halt on Android.
+* The mode objects are registered in the RPM-internal sleep service
+  (`/node/sleep/uber`, `lpr://uber`) and carry service id 0x1e9 (489).
+  The AP's RPM resource id space has 452 ids (max 451), so the AP
+  cannot request an RPM sleep mode through a resource id.
+* Remaining question: the RPM-internal condition that makes the sleep
+  service enter vdd_min or xo_shutdown instead of halt.  The decision
+  helper compares the clamped resource delays (0x38e34/0x38e38, set by
+  the sleep service loop at 0x36354) against the next scheduled event
+  and logs 0x29/0x2a before setting the mode with 0x36cac.
