@@ -21,6 +21,7 @@ image needs.
 | Service | `Q20ImsService.java` | Polls `status` every 2 s; reports `registration state=` to `ImsRegistrationImplBase` (LTE) only when it changes; tracks the one call |
 | MMTEL | `Q20MmTelFeature.java` | Voice capability while registered; `shouldProcessCall` sends emergency numbers to CSFB (the modem's voice DSP, `imsd` refuses them) |
 | Calls | `Q20CallSession.java` | `dial`, `answer`, `reject`, `hangup`, `hold`, `resume`, `mute`, `dtmf` to `imsd`; `alerting` -> progressing, `active` -> initiated, `held`, `ended` -> terminated |
+| Sound | `PcmBridge.java` | While a call is active: listens on imsd's PCM socket (`pcm_socket=@ims-pcm` in its settings; `vendor.q20.ims.pcm_socket`, default abstract name `ims-pcm`), reads the header's rate, and moves 20 ms S16 frames between it and `AudioRecord`/`AudioTrack` in voice communication mode |
 
 The socket contract is documented in `tools/ims-probe/README.md` ("imsd: the daemon", "The
 socket").
@@ -48,8 +49,9 @@ Output: `out/Q20ImsService.apk`, unsigned (the image build signs it with the pla
    the daemon's `-s imsd`), with the IMS data call up first (the `qmi-query data -I` path of
    `tools/ims-probe`), or point `vendor.q20.ims.socket` at its `-u` socket. SELinux rules for
    the two ends are for when SELinux enforces.
-4. The audio bridge (Android's in-call audio to and from `imsd`) is not written: `imsd` opens
-    the sound card itself today.
+4. The audio bridge: `PcmBridge.java` is the Android end, `imsd`'s PCM socket the other
+    (`pcm_socket`); neither end has run on a phone. `imsd` still opens the sound card itself unless
+    its settings say otherwise.
 
 ## Tests
 
