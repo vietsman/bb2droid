@@ -1236,3 +1236,32 @@ the words read 1 again.  Whether the RPM wedged, restored the values
 itself, or the writes were lost with the USB drop is not established.
 Treat writing RPM-internal memory from the AP as unsafe until a
 controlled test says otherwise.
+
+## Full BB10 sleep-set request page recovered (2026-12-17)
+
+Read from /dev/mem at 0x108000 (4 KiB, RPM message RAM) on bb10webkit
+after the phone had been through real standby cycles.  The page held the
+sleep-set request, not the active set:
+
+| hw index | value | earlier interpretation |
+|---|---|---|
+| 8 / 9 / 10 | 0xfffefcff / 0xffffffff / 0xffffffff | invalidation selector mask |
+| 28 | 0x0001eb86 | System Fabric Clock |
+| 30 | 0x0000fa00 | Daytona Fabric Clock |
+| 41 | 0x001e001e | Apps fabric ARB word |
+| 45 | 0x1f000000 | Apps fabric ARB word |
+| 49 | 0x00001f00 | Apps fabric ARB word |
+| 59 | 0x001e001e | System fabric ARB word |
+| 117 / 118 | 0x0092b128 / 0x069323e8 | PM8921 SMPS1 |
+| 121 / 122 | 0x0088339c / 0x04800401 | PM8921 SMPS3 |
+| 179 / 180 | 0x008b71b0 / 0x00000401 | PM8921 LDO24 |
+| 246 / 248 / 250 | 0x600100a0 / 0x9dfffd5f / 0xfffefdde | MPM enable / detect / polarity, sleep-time pins cleared |
+
+Note: the page index is `target_enum(id)`, the per-platform hardware
+resource index, not the AP enum id.
+
+These entries are the same values the kernel's `q20_bb10set` replay
+already writes, so the AP's sleep-request content is captured and
+matched - and matching it did not make the RPM enter VDD-min (G24).
+The remaining difference is in the RPM's internal sequencing of the
+sleep transition, which only the RPM's own code decides.
