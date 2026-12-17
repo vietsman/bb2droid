@@ -1162,3 +1162,31 @@ Consequences:
 * RPM request page entries are indexed by `target_enum(id)`, a
   per-platform mapping (rpm.c `target_enum`), not by the AP enum id
   directly; request-page decoding must use that mapping.
+
+## MPM hardware words from bb10webkit (2026-12-17)
+
+Read from /dev/mem 0x00200000 (one 4 KiB page) on bb10webkit while its
+`mpm/irqs` table showed pins 0,5,7-15,32,53,54 enabled:
+
+| offset | value |
+|---|---|
+| 0x048 | 0x600100a1 |
+| 0x04c | 0x00416492 |
+| 0x050 | 0xfffefddf |
+| 0x054 | 0xfffebbed |
+| 0x058 | 0x9ffffd5f |
+| 0x05c | 0x01bfbfef |
+| 0x060 | 0x00000208 |
+| 0x064 | 0x3e000080 |
+
+The 0x050/0x054 words equal the polarity words captured from a BB10
+suspend earlier, and 0x058/0x05c equal its detect words, so the
+hardware order is 0x048 enable, 0x050 polarity, 0x058 detect.  The
+enable bitmap is not the logical pin list of `mpm/irqs` (14 pins but
+15 bits set, and pin 25 is set on Android although it is not in the
+table), so the hardware bit layout uses a different encoding than the
+logical pin numbers; `HAL_mpmint_GetPhysNumber` is an identity stub in
+this build so the mapping must be elsewhere.
+
+Driving the GPIO 104 pad low from Android changed none of these words,
+so this page alone does not show where a pin assertion latches.
