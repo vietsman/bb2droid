@@ -1,0 +1,73 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright The bb2droid Authors -->
+
+# ims-service: Q20 IMS
+
+The Android side of the Classic's IMS stack: an `ImsService` (package `org.bb2droid.ims`,
+label **Q20 IMS**) that bridges telephony to `imsd` in `tools/ims-probe` over its control
+socket. `imsd` owns the IMS data call, SIP, the registration and the call media; this app
+reports what it says and sends it the framework's commands. It has no UI, no activity and no
+permission of its own. Platform APIs, platform-signed, privileged.
+
+It is not carried by an image yet: `build.sh` makes the APK, and the wiring below is what an
+image needs.
+
+## What it does
+
+| Part | Source | What |
+|---|---|---|
+| Socket | `ImsdSocket.java` | `imsd`'s Unix socket through `LocalSocket` (path from `vendor.q20.ims.socket`, default `/dev/socket/imsd`) |
+| Protocol | `ImsdClient.java` | Lines of words: a command, its one answer (`ok`/`error`), events in between; parses the state (`registration`, `datacall`, `emergency`, `call`, `audio`) |
+| Service | `Q20ImsService.java` | Polls `status` every 2 s; reports `registration state=` to `ImsRegistrationImplBase` (LTE) only when it changes; tracks the one call |
+| MMTEL | `Q20MmTelFeature.java` | Voice capability while registered; `shouldProcessCall` sends emergency numbers to CSFB (the modem's voice DSP, `imsd` refuses them) |
+| Calls | `Q20CallSession.java` | `dial`, `answer`, `reject`, `hangup`, `hold`, `resume`, `mute`, `dtmf` to `imsd`; `alerting` -> progressing, `active` -> initiated, `held`, `ended` -> terminated |
+
+The socket contract is documented in `tools/ims-probe/README.md` ("imsd: the daemon", "The
+socket").
+
+## Building the APK
+
+Needs the Docker image `bb2droid-android-build` and the volumes of the LineageOS source
+(`bb2droid-android-src`) and of a previous Android build (`bb2droid-android-out`: the app uses
+the platform framework, where `ImsService` and `MmTelFeature` live).
+
+```sh
+devices/classic/android/ims-service/build.sh
+```
+
+Output: `out/Q20ImsService.apk`, unsigned (the image build signs it with the platform key).
+
+## Wiring it into an image
+
+1. `PRODUCT_PACKAGES += Q20ImsService` in the device makefile (a privileged app goes to
+   `/system/priv-app`).
+2. Point telephony at it: override `config_ims_package` (`frameworks/base/core/res`) with
+   `org.bb2droid.ims` - the dev flavour's telephony overlay
+   (`device/overlay-telephony-dev/.../config.xml`) is the place, beside `config_voice_capable`.
+3. Run `imsd` as a service (an init `.rc` with a `socket imsd stream 660 radio radio` line and
+   the daemon's `-s imsd`), with the IMS data call up first (the `qmi-query data -I` path of
+   `tools/ims-probe`), or point `vendor.q20.ims.socket` at its `-u` socket. SELinux rules for
+   the two ends are for when SELinux enforces.
+4. The audio bridge (Android's in-call audio to and from `imsd`) is not written: `imsd` opens
+    the sound card itself today.
+
+## Tests
+
+```sh
+sh devices/classic/android/ims-service/hosttest/run.sh
+```
+
+Checks the manifest, the module and the source rules, then (with a JDK) compiles `ImsdClient`
+with `ClientCheck` and runs it against a scripted daemon - the protocol, the state parse and the
+answers, without Android or a socket. `build.sh` compiles the Android classes against this
+device's own 12L framework jar.
+
+## What is verified, and what is not
+
+Verified on the computer: the imsd protocol client (host test), and that every Android class
+and method used exists with these signatures in this device's 12L framework build (`build.sh`
+javac, `-Werror`).
+
+Not verified: nothing of it has run on a phone. Registration, capability reporting, incoming
+and outgoing calls through Telecom, and the image wiring above are untested; a phone with a
+SIM with IMS provisioning and an IMS-capable network is needed for the end-to-end check.

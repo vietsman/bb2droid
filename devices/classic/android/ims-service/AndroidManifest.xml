@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright The bb2droid Authors
+
+     Q20 IMS: the ImsService telephony binds to (config_ims_package). No activity, no
+     permission of its own: the framework holds BIND_IMS_SERVICE, and the imsd socket is
+     reached by the file's own permissions. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.bb2droid.ims">
+
+    <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="32" />
+
+    <application
+        android:allowBackup="false"
+        android:directBootAware="true"
+        android:label="Q20 IMS">
+
+        <service
+            android:name=".Q20ImsService"
+            android:directBootAware="true"
+            android:exported="true"
+            android:permission="android.permission.BIND_IMS_SERVICE">
+            <intent-filter>
+                <action android:name="android.telephony.ims.ImsService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
