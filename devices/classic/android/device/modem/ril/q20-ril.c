@@ -542,6 +542,7 @@ struct fmt {
 
 static pthread_mutex_t g_data_mu = PTHREAD_MUTEX_INITIALIZER; // one data request at a time
 static int iface_setup(int up, const struct call *c, const struct fmt *f);
+static void prop_get(const char *name, char *out, size_t cap);
 
 static int pkt_connected(int slot)
 {
@@ -597,6 +598,47 @@ static int read_runtime(int slot, struct call *c)
         }
     }
     return c->ipv4 ? 0 : -1;
+}
+
+// The second data call's settings in the file imsd reads (-e): STATE, IFACE, IPV4, MTU, DNS4 and
+// the P-CSCF list, so imsd registers over the IMS PDN Android set up instead of making its own
+// call. STATE=down when the call is gone (imsd then tries nothing). The path is
+// vendor.q20.ims.env, default /data/misc/radio/qmi-ims.env; radio-owned, 0600, never logged.
+static void write_ims_env(int slot)
+{
+    char path[128], text[512], a[20], gw[20], dns[48], d[20];
+    struct call c;
+    prop_get("vendor.q20.ims.env", path, sizeof(path));
+    if (!path[0])
+        snprintf(path, sizeof(path), "%s", "/data/misc/radio/qmi-ims.env");
+    pthread_mutex_lock(&g_mu);
+    c = g_calls[slot];
+    pthread_mutex_unlock(&g_mu);
+    int n;
+    if (c.active) {
+        ip4_str(c.ipv4, a, sizeof(a));
+        ip4_str(c.gw4, gw, sizeof(gw));
+        dns[0] = 0;
+        for (int i = 0; i < 2; i++) {
+            if (!c.dns4[i])
+                continue;
+            ip4_str(c.dns4[i], d, sizeof(d));
+            size_t k = strlen(dns);
+            snprintf(dns + k, sizeof(dns) - k, "%s%s", k ? "," : "", d);
+        }
+        n = snprintf(text, sizeof(text), "STATE=up\nIFACE=%s\nIPV4=%s\nMTU=%d\nDNS4=%s\nGATEWAY4=%s\nPCSCF4=%s\n",
+                     c.iface, a, c.mtu, dns, gw, c.pcscf);
+    } else {
+        n = snprintf(text, sizeof(text), "STATE=down\n");
+    }
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        QLOG("ims settings file: open errno %d", errno);
+        return;
+    }
+    if (write(fd, text, (size_t)n) != n)
+        QLOG("ims settings file: write errno %d", errno);
+    close(fd);
 }
 
 // The 3GPP profile whose APN is apn, or -1. Reads only.
@@ -931,6 +973,8 @@ static void setup_data_call_locked(char **args, size_t n, RIL_Token t)
     g_calls[slot] = c;
     pthread_mutex_unlock(&g_mu);
     QLOG("setup_data_call: up on %s, ipv4 set /%d, mtu %d, family %d", c.iface, c.prefix4, c.mtu, c.family);
+    if (slot == 1)
+        write_ims_env(slot);   // what imsd reads: the IMS PDN is the second call
     fill_call(&c, &r, addr, dns, gw, sizeof(addr));
     RIL_onRequestComplete(t, RIL_E_SUCCESS, &r, sizeof(r));
 }
@@ -956,6 +1000,8 @@ static int drop_call_locked(int slot)
     stop_own_call(slot, &c);
     iface_setup(0, &c, NULL);
     QLOG("data call %d: %s", slot + 1, c.started ? "stopped our call" : "released (the modem's call stays up)");
+    if (slot == 1)
+        write_ims_env(slot);   // STATE=down: imsd stops trying
     return 1;
 }
 

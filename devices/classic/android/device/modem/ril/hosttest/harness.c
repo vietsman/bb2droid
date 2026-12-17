@@ -10,7 +10,8 @@
 // With Q20_HARNESS_INTERACTIVE set, the fixed list is replaced by commands read from standard input, one
 // a line, once the radio is up (the SMS and call tests drive the simulated modem's indications and the
 // requests in turn): calls, dial <number> [clir], answer, hangup <id>, hangup_waiting,
-// hangup_foreground, last_fail, dtmf <c>, dtmf_start <c>, dtmf_stop, ims_reg, mute, set_mute <n>,
+// hangup_foreground, last_fail, dtmf <c>, dtmf_start <c>, dtmf_stop, setup <apn>, deactivate <cid>,
+// ims_reg, mute, set_mute <n>,
 // send_sms <smsc hex or -> <pdu hex>, send_sms_more <smsc or -> <pdu>, ack <1|0> [cause], smsc,
 // set_smsc <address>, end. Each command prints its RESP line, then "DONE <command>"; "end" shuts the
 // library down and exits.
@@ -214,6 +215,12 @@ static void interactive(void)
             req("dtmf_start", RIL_REQUEST_DTMF_START, a, sizeof(char *));
         } else if (strcmp(cmd, "dtmf_stop") == 0) {
             req("dtmf_stop", RIL_REQUEST_DTMF_STOP, NULL, 0);
+        } else if (strcmp(cmd, "setup") == 0) {
+            char *setup[7] = { (char *)"16", (char *)"0", a, (char *)"", (char *)"", (char *)"0", (char *)"IP" };
+            req("setup", RIL_REQUEST_SETUP_DATA_CALL, setup, sizeof(setup));
+        } else if (strcmp(cmd, "deactivate") == 0) {
+            char *deact[2] = { a, (char *)"0" };
+            req("deactivate", RIL_REQUEST_DEACTIVATE_DATA_CALL, deact, sizeof(deact));
         } else if (strcmp(cmd, "ims_reg") == 0) {
             req("ims_registration", RIL_REQUEST_IMS_REGISTRATION_STATE, NULL, 0);
         } else if (strcmp(cmd, "mute") == 0) {

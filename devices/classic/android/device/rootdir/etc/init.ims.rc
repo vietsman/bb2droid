@@ -8,12 +8,11 @@
 #   - /vendor/bin/imsd comes from local/imsd when it exists (tools/ims-probe/build.sh
 #     builds it with the NDK; install-device-tree.sh copies it, the module imsd
 #     installs it).
-#   - /data/misc/radio/qmi-ims.env: the IMS data call's settings, written by
-#     qmi-query (tools/modem-sim) with the carrier's IMS APN, e.g.
-#     qmi-query data -d /dev/smdcntl2 -a <IMS APN> -I -f 4 -i rmnet1 -H 600 \
-#               -o /data/misc/radio/qmi-ims.env
-#     (the APN can also come from Android's data call: the RIL has the IMS PDN
-#     as a second call on /dev/smdcntl1 and rmnet1.)
+#   - /data/misc/radio/qmi-ims.env: the IMS data call's settings.  The RIL
+#     writes them when Android's IMS PDN (its second data call, on
+#     /dev/smdcntl1 and rmnet1) comes up - STATE, IFACE, IPV4, MTU, DNS4,
+#     GATEWAY4, PCSCF4 - and STATE=down when it goes; qmi-query can write
+#     the same file with the carrier's IMS APN instead.
 # With both in place: setprop ctl.start imsd
 #
 # root: it opens the modem's QMUX device (root 0600 for smdcntl2), the sound

@@ -281,18 +281,26 @@ class TelephonyModem(fake_modem.DeviceModem):
 class Driver:
     """The harness in interactive mode against a TelephonyModem: commands in, lines out as they come."""
 
-    def __init__(self, props, mode='normal', refuse_services=()):
+    def __init__(self, props, mode='normal', refuse_services=(), second=False):
         self.dir = tempfile.mkdtemp(prefix='q20ril-', dir='/tmp')     # Unix socket paths must be short
         image = fake_modem.Image(os.path.join(self.dir, 'smem'), os.path.join(self.dir, 'ipc'))
         sock = os.path.join(self.dir, 'dev')
         self.modem = TelephonyModem(image, sock, mode=mode, refuse_services=refuse_services)
+        self.modem2 = None
+        args = []
+        if second:      # a second QMUX channel, the device of the second data call (-e)
+            image2 = fake_modem.Image(os.path.join(self.dir, 'smem2'), os.path.join(self.dir, 'ipc2'))
+            sock2 = os.path.join(self.dir, 'dev2')
+            self.modem2 = TelephonyModem(image2, sock2)
+            self.modem2.start()
+            args = ['-e', 'unix:' + sock2]
         env = dict(os.environ, Q20_HARNESS_INTERACTIVE='1')
         path = os.path.join(self.dir, 'props')
         with open(path, 'w') as f:
             f.write(props)
         env['Q20_RIL_PROPS'] = path
         self.modem.start()
-        self.p = subprocess.Popen([HARNESS, sock], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.p = subprocess.Popen([HARNESS, sock] + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, env=env, text=True)
         self.lines, self.log = [], []
         self.cv = threading.Condition()
@@ -369,6 +377,8 @@ class Driver:
             for f in (self.p.stdin, self.p.stdout, self.p.stderr):
                 f.close()
             self.modem.stop()
+            if self.modem2 is not None:
+                self.modem2.stop()
             shutil.rmtree(self.dir, ignore_errors=True)
         with self.cv:
             return '\n'.join(self.log)
@@ -723,6 +733,31 @@ class RilTest(unittest.TestCase):
             self.assertIn('reg=0 tech=1', sess.cmd('ims_reg'))
         finally:
             self.finish(sess)
+
+    def test_ims_settings_file(self):
+        # The second data call's settings go to imsd's file (vendor.q20.ims.env): up with the
+        # address, interface, MTU, DNS, gateway and P-CSCF after SETUP_DATA_CALL, down after
+        # DEACTIVATE; the first call writes nothing.
+        env = '/tmp/q20ims-%d.env' % os.getpid()
+        if os.path.exists(env):
+            os.unlink(env)
+        sess = Driver('vendor.q20.ims.env=%s\n' % env, second=True)
+        try:
+            self.assertIn('cid=1 active=2', sess.cmd('setup internet.example'))
+            self.assertFalse(os.path.exists(env))
+            self.assertIn('cid=2 active=2 type=IP ifname=rmnet1', sess.cmd('setup other.example'))
+            with open(env) as f:
+                lines = f.read().splitlines()
+            for line in ('STATE=up', 'IFACE=rmnet1', 'IPV4=10.123.45.33', 'MTU=1500',
+                         'DNS4=192.0.2.98,192.0.2.99', 'GATEWAY4=10.123.45.34', 'PCSCF4='):
+                self.assertIn(line, lines)
+            self.assertIn(' e=0 ', sess.cmd('deactivate 2'))
+            with open(env) as f:
+                self.assertEqual(f.read(), 'STATE=down\n')
+        finally:
+            self.finish(sess)
+            if os.path.exists(env):
+                os.unlink(env)
 
     def test_switched_on_but_refused(self):
         # Both properties on, the kernel booted without q20_modem_allow (WMS and VOICE clients refused): the
