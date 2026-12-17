@@ -717,9 +717,9 @@ The fence (`q20_emmc_request`):
   configuration only with the user area selected, so the boot areas and RPMB can never be
   selected;
 - **passes writes** (CMD24, CMD25) only for a block-addressed card, after the allow table is
-  sealed, and only when every sector lies inside user0 (hard-coded from the phone's partition
-  table, see [docs/research/emmc.md](../../docs/research/emmc.md)) and inside one entry of the
-  table;
+  sealed, and only when every sector lies inside the card's own capacity (the value the card
+  reports; user0's end is the default if it is not readable yet) and inside one entry of the
+  allow table;
 - **refuses everything else**, erase and write protection included, with `-EPERM` before the
   controller, and counts it.
 

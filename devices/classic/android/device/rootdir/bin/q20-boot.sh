@@ -354,7 +354,13 @@ firmware-import)
 			if [ $(($2 % 4096)) = 0 ] && [ $(($2 + $3)) -le 3145728 ]; then
 				tail -c +$(($2 + 1)) "$area" 2>/dev/null | head -c "$3" > "$part"
 				sum=$(sha256sum "$part" | cut -d' ' -f1)
-				pinned "$slot" "$sum" "$3" && place "$slot" "$part" && state=ok
+				if [ "$slot" = wifi-cal ]; then
+					# The header is the record of the file BB10 chose at install time
+					# (firmware.sh read it from BB10's /var/wlan link): compare the bytes with it.
+					[ "$sum" = "$4" ] && place "$slot" "$part" && state=ok
+				else
+					pinned "$slot" "$sum" "$3" && place "$slot" "$part" && state=ok
+				fi
 			fi
 		fi
 		if [ "$state" != ok ]; then

@@ -18,8 +18,9 @@ import zlib
 MIB = 1 << 20
 FILES = ('system', 'vendor', 'userdata', 'firmware')
 FIRMWARE_BYTES = 3 * MIB
-# user0, BB10's data partition: first sector and size (docs/research/emmc.md); emmc-map verify proves the first sector
-USER0 = (2883584, 27652096)
+# user0, BB10's data partition: first sector and size, only for a map that reports none (an old
+# emmc-map). The phone's own values are used when it reports them (docs/research/emmc.md).
+USER0_DEFAULT = (2883584, 27652096)
 MAP_HEADER = 'BB2DROID-EMMC-MAP 1'
 MAP_SLOT_LINE = b'BB2DROID-EMMC-MAP-SLOT 1\n'
 MAP_SLOT_BYTES = 16384
@@ -63,9 +64,11 @@ def map_from_records(records):
         if step == 'emmc-device':
             if len(lines) != 1:
                 raise MapError('a second device line')
-            if (int(fields['offset']), int(fields['size'])) != USER0:
-                raise MapError('the map is of another partition')
-            lines.append('device /dev/emmc/user0 offset %s size %s' % (fields['offset'], fields['size']))
+            offset = int(fields['offset'] or USER0_DEFAULT[0])
+            size = int(fields['size'] or USER0_DEFAULT[1])
+            if offset <= 0 or size <= 0:
+                raise MapError('the map has no valid partition geometry')
+            lines.append('device /dev/emmc/user0 offset %d size %d' % (offset, size))
         elif step == 'emmc-mfile':
             if fields['name'] not in FILES or fields['name'] in names or extents:
                 raise MapError('a file line out of place')

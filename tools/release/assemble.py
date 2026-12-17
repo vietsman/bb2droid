@@ -6,17 +6,16 @@
     tools/release/assemble.py --flavour dev|standard --version ID --out FOLDER \\
         --kernel DIR --ramdisk FILE --system FILE --vendor FILE [--build-record FILE] \\
         [--boot-config JSON] [--input ROLE=PATH ...] [--without-autostart-hook] \\
-        [--platform-cert FILE] [--xz] [--work FOLDER] [--accept-stale-builtin-init] \\
-        [--device-tree android|android-11] \\
-        [--emmc-ramdisk FILE --emmc-vendor FILE [--emmc-build-record FILE] [--emmc-boot-config JSON]]
+        [--storage sd|emmc] [--platform-cert FILE] [--xz] [--work FOLDER] \\
+        [--accept-stale-builtin-init] [--device-tree android|android-11]
 
 It builds no program and no image. It takes what the builds left, checks it, makes the two things
 that exist only per release (the ramdisk for the boot bundle, and the boot bundle), and writes a
 folder with every file the installer places plus the release.json that installer/lib/release.py
-reads. With --emmc-ramdisk and --emmc-vendor (fork, docs/emmc-install.md) the folder also carries
-the files of the installation on the internal storage: the BB10 tool emmc-map, a second boot bundle
-(boot-emmc.bundle) whose ramdisk holds the first step of android/emmc-init and an empty map slot,
-and the vendor image built with Q20_STORAGE=emmc (vendor-emmc.img); system.img serves both.
+reads. With --storage emmc (fork, docs/emmc-install.md) it is the release for the installation on
+the internal storage: boot.bundle's ramdisk holds the first step of android/emmc-init and an empty
+map slot, vendor.img is the image built with Q20_STORAGE=emmc, and the folder also carries the BB10
+tool emmc-map. The role names are the same for both storages; system.img serves both.
 What each flavour is (boot configuration, ramdisk, signing, forbidden files and command-line
 switches) comes from devices/classic/android/flavours.json, the same definition the Android build
 uses (android/build/flavour.py). The finished folder is read back with that module before it gets its name; a folder that
@@ -26,9 +25,12 @@ bb10/loader/make-boot-bundle.sh (sh, python3, shasum, cksum).
 
 Inputs
   --kernel DIR       output folder of kernel/msm8960/build.sh: zImage, build-info.txt, kernel.config
-  --ramdisk FILE     ramdisk.img of the Android build (not yet passed through mk-q20-ramdisk.py)
+  --storage sd|emmc  where Android is installed: sd (the microSD card, default) or emmc (the internal
+                     storage). With emmc the boot configuration defaults to the flavour's -emmc one
+  --ramdisk FILE     ramdisk.img of the Android build for that storage (not yet passed through
+                     mk-q20-ramdisk.py)
   --system FILE      system.img of the Android build (raw ext4, not sparse)
-  --vendor FILE      vendor.img of the Android build (raw ext4, not sparse)
+  --vendor FILE      vendor.img of the Android build for that storage (raw ext4, not sparse)
   --build-record FILE  bb2droid-build.json that android/build/build.sh wrote next to the images
                      (android/build/export.sh copies both out of the build volume). Required for
                      standard; for dev it is checked when given
@@ -44,7 +46,7 @@ Inputs
         boot-chooser.bar  [bb10/boot-chooser-app/out/boot-chooser.bar]
         autostart-hook    [bb10/autostart-hook/out/libslog2.so.1]   (left out with --without-autostart-hook)
         boot-chooser.sh, start.sh, settings.example   [bb10/boot-chooser/<name>]
-        emmc-map          [bb10/emmc-map/out/emmc-map]   (only with --emmc-ramdisk and --emmc-vendor)
+        emmc-map          [bb10/emmc-map/out/emmc-map]   (only with --storage emmc)
         emmc-init         [android/emmc-init/out/q20-emmc-init]   (the same; not a file of the release: it
                           becomes /init of the eMMC ramdisk)
   --device-tree NAME the Android device tree the images were built from: android (default,
@@ -52,20 +54,10 @@ Inputs
                      (devices/classic/android-11/device, the fork's LineageOS 18.1, Android 11;
                      android/lineage-18.1/README.md). The ramdisks' fstab and the device tree state
                      of the build records are checked against that tree
-  --emmc-ramdisk FILE  ramdisk.img of the Android build made with Q20_STORAGE=emmc (its /fstab.classic
-                     names /dev/block/dm-0); not yet passed through mk-q20-ramdisk.py
-  --emmc-vendor FILE vendor.img of that build (raw ext4). --emmc-ramdisk and --emmc-vendor go together;
-                     without them the release is the one for the microSD card alone
-  --emmc-build-record FILE  bb2droid-build.json of the Q20_STORAGE=emmc build. Required for standard
-                     with --emmc-ramdisk; for dev it is checked when given
-  --emmc-boot-config JSON  boot configuration of the eMMC bundle (default: the flavour's boot_config with
-                     -emmc before .json: devices/classic/boot/development-emmc.json for dev,
-                     default-emmc.json for standard)
   --platform-cert FILE  the certificate (PEM or DER) the Android images are signed with. Without
                      it the certificate is read from the SELinux policy file in the system image
                      (the signer of seinfo "platform"); with it the two must agree.
-  --xz               store system.img, vendor.img and vendor-emmc.img xz-compressed (slow; for
-                     publishing)
+  --xz               store system.img and vendor.img xz-compressed (slow; for publishing)
   --work FOLDER      intermediates (default tools/release/out/work/<version>-<flavour>)
   --accept-stale-builtin-init
                      dev only: take a kernel whose built-in test ramdisk was made from another
@@ -137,31 +129,31 @@ What is checked. Any failure refuses the whole release (exit status 3) and leave
       as GPU microcode exactly a225_pm4.fw and a225_pfp.fw built in: not a225p5_pm4.fw, which no
       licence lets anyone pass on and which the phone has itself) and was built without a
       configuration fragment
-  with --emmc-ramdisk and --emmc-vendor, both flavours, in addition
+  with --storage emmc, both flavours, in addition
     - the device tree has rootdir/etc/fstab.classic.emmc (the Android 11 tree has; the 12L tree has
       one too; --device-tree selects which fstab the images are checked against)
     - emmc-map is checked like the other BB10 programs; emmc-init equals the .sha256 file its build
       wrote next to it and is a 32-bit ARM ELF file
-    - the eMMC ramdisk is made by android/ramdisk/mk-q20-ramdisk.py with --emmc-init and
+    - the ramdisk is made by android/ramdisk/mk-q20-ramdisk.py with --emmc-init and
       --emmc-map-slot (and --debug for a debug ramdisk, as the other); its /fstab.classic equals the
       tree's fstab.classic.emmc
-    - the eMMC bundle is made like the other (same kernel, preserved-memory and parked core
-      addresses, run id) from the eMMC ramdisk and the eMMC boot configuration, and read back with
-      the same checks and the same flavour rules; besides, its ramdisk is a gzip archive whose /init
-      is the given emmc-init, with the build's init as /init.android and the eMMC fstab, followed by
-      an uncompressed archive that holds only the empty map slot /emmc.map; installer/lib/emmc.py
+    - boot.bundle is made from that ramdisk and the eMMC boot configuration, and read back with the
+      same checks and the same flavour rules; besides, its ramdisk is a gzip archive whose /init is
+      the given emmc-init, with the build's init as /init.android and the eMMC fstab, followed by an
+      uncompressed archive that holds only the empty map slot /emmc.map; installer/lib/emmc.py
       fill_slot() accepts the bundle (exactly one empty map slot, inside the ramdisk segment); the
       last q20_emmc= word of its command line is rw and the last q20_sd= word, if any, is off
-    - images with the Bluetooth HAL come with q20_bt=on in the eMMC bundle as well
-    - system.img and vendor-emmc.img are raw ext4 images and a whole number of MiB (the installer
-      writes them as files on the internal storage, and the first step of the ramdisk checks for the
-      ext4 superblock); vendor-emmc.img holds the bytes of fstab.classic.emmc (the build copies it
-      to /vendor/etc/fstab.classic) and vendor.img does not
-    - vendor-emmc.img's flavour property, when present, names this flavour
-    - with an eMMC build record: the same checks as for the build record, with vendor-emmc.img as
-      its vendor.img and the eMMC ramdisk as its ramdisk.img; system.img, if it names one, is the
-      release's; it says Q20_STORAGE=emmc; for standard it has a list of app certificates
+    - images with the Bluetooth HAL come with q20_bt=on as well
+    - system.img and vendor.img are raw ext4 images and a whole number of MiB (the installer writes
+      them as files on the internal storage, and the first step of the ramdisk checks for the ext4
+      superblock); vendor.img holds the bytes of fstab.classic.emmc (the build copies it to
+      /vendor/etc/fstab.classic)
+    - vendor.img's flavour property, when present, names this flavour
+    - with a build record: the same checks as for the build record, with vendor.img as its vendor
+      image and the ramdisk as its ramdisk.img; system.img, if it names one, is the release's; it
+      says Q20_STORAGE=emmc; for standard it has a list of app certificates
     - the folder is accepted by installer/lib/release.py with has_emmc() true
+  with --storage sd, in addition: vendor.img does not hold the eMMC fstab
   recorded, not refused: files that must not be published (BlackBerry Wi-Fi and Bluetooth
   firmware and the GPU microcode a225p5_pm4.fw in a dev build made with
   Q20_FIRMWARE_IN_IMAGE=true, Google apps; not_for_publication
@@ -741,13 +733,13 @@ def check_record(record, rules, definition, images, ramdisk_source, certificate,
                  tree=DEVICE_TREES[DEFAULT_TREE], storage='sd'):
     """The build record against the images given and the flavour's rules. Returns facts for release-info.
 
-    storage 'emmc': the record of the Q20_STORAGE=emmc build. images['vendor.img'] is then vendor-emmc.img and
-    ramdisk_source the eMMC ramdisk; the record need not name a system.img, but one it names is the release's."""
+    storage 'emmc': the record of the Q20_STORAGE=emmc build. images['vendor.img'] and ramdisk_source are then
+    the eMMC ones; the record need not name a system.img, but one it names is the release's."""
     name = rules['name']
     own_keys, strict = rules['signing'] == 'own-keys', rules['build_record'] == 'required'
     emmc = storage == 'emmc'
     what = 'the eMMC build record' if emmc else 'the build record'
-    given = {'system.img': 'system.img', 'vendor.img': 'vendor-emmc.img' if emmc else 'vendor.img'}
+    given = {'system.img': 'system.img', 'vendor.img': 'vendor.img'}
     if record['flavour'] != name:
         raise Refused('%s is for the %s flavour, not %s' % (what, record['flavour'], name))
     built = record['images']
@@ -885,18 +877,14 @@ def assemble(options, root=ROOT):
         raise Refused('--device-tree takes one of: %s' % ', '.join(sorted(DEVICE_TREES)))
     tree = DEVICE_TREES[tree_name]
     fstab = os.path.join(root, tree, 'rootdir', 'etc', 'fstab.classic')
-    emmc = bool(options.emmc_ramdisk or options.emmc_vendor)
-    if emmc and not (options.emmc_ramdisk and options.emmc_vendor):
-        raise Refused('the installation on the internal storage needs both --emmc-ramdisk and --emmc-vendor')
-    if not emmc and (options.emmc_build_record or options.emmc_boot_config):
-        raise Refused('--emmc-build-record and --emmc-boot-config go with --emmc-ramdisk and --emmc-vendor')
+    emmc = options.storage == 'emmc'
     inputs = dict((role, os.path.join(root, path) if path else None) for role, path in DEFAULTS.items())
     for item in options.input:
         role, _, path = item.partition('=')
         if role not in inputs or not path:
             raise Refused('--input takes ROLE=PATH with one of: %s' % ', '.join(sorted(inputs)))
         if role in EMMC_INPUTS and not emmc:
-            raise Refused('--input %s goes with --emmc-ramdisk and --emmc-vendor' % role)
+            raise Refused('--input %s goes with --storage emmc' % role)
         inputs[role] = os.path.abspath(path)
     if not emmc:
         for role in EMMC_INPUTS:
@@ -905,8 +893,13 @@ def assemble(options, root=ROOT):
         inputs['autostart-hook'] = None
     if options.accept_stale_builtin_init and rules['release_kernel']:
         raise Refused('%s: --accept-stale-builtin-init is only for flavours without a release kernel' % flavour)
-    boot_config = os.path.abspath(options.boot_config) if options.boot_config else \
-        os.path.join(root, rules['boot_config'])
+    if options.boot_config:
+        boot_config = os.path.abspath(options.boot_config)
+    elif emmc:
+        base, extension = os.path.splitext(rules['boot_config'])
+        boot_config = os.path.join(root, base + '-emmc' + extension)
+    else:
+        boot_config = os.path.join(root, rules['boot_config'])
     check_command_line(boot_command_line(boot_config).split(), rules, os.path.basename(boot_config))
     for path in (options.ramdisk, options.system, options.vendor):
         if not os.path.isfile(path):
@@ -915,25 +908,10 @@ def assemble(options, root=ROOT):
     if not record and strict:
         raise Refused('%s: give the build record of the images (--build-record; android/build/export.sh copies it '
                       'out with them)' % flavour)
-    emmc_record = None
-    if emmc:
-        emmc_fstab = os.path.join(root, tree, 'rootdir', 'etc', 'fstab.classic.emmc')
-        if not os.path.isfile(emmc_fstab):
-            raise Refused('the device tree %s has no rootdir/etc/fstab.classic.emmc: the installation on the internal '
-                          'storage needs a tree that has one' % tree)
-        if options.emmc_boot_config:
-            emmc_boot_config = os.path.abspath(options.emmc_boot_config)
-        else:
-            base, extension = os.path.splitext(rules['boot_config'])
-            emmc_boot_config = os.path.join(root, base + '-emmc' + extension)
-        check_command_line(boot_command_line(emmc_boot_config).split(), rules, os.path.basename(emmc_boot_config))
-        for path in (options.emmc_ramdisk, options.emmc_vendor):
-            if not os.path.isfile(path):
-                raise Refused('an input is missing: %s' % path)
-        emmc_record = read_build_record(options.emmc_build_record)
-        if not emmc_record and strict:
-            raise Refused('%s: give the build record of the eMMC images (--emmc-build-record: the bb2droid-build.json '
-                          'of the Q20_STORAGE=emmc build)' % flavour)
+    emmc_fstab = os.path.join(root, tree, 'rootdir', 'etc', 'fstab.classic.emmc')
+    if emmc and not os.path.isfile(emmc_fstab):
+        raise Refused('the device tree %s has no rootdir/etc/fstab.classic.emmc: the installation on the internal '
+                      'storage needs a tree that has one' % tree)
 
     # 1. the small inputs
     say('Checking the BB10 programs, the scripts and the app package ...')
@@ -970,30 +948,18 @@ def assemble(options, root=ROOT):
         shutil.rmtree(work)
     os.makedirs(work)
     say('Making the ramdisk (%s) ...' % rules['ramdisk'])
+    emmc_fstab_data = read(emmc_fstab, 'the eMMC fstab') if os.path.isfile(emmc_fstab) else None
     ramdisk_source = read(options.ramdisk, 'the ramdisk')
-    ramdisk = read(make_ramdisk(os.path.abspath(options.ramdisk), rules['ramdisk'], work, root, fstab),
+    ramdisk = read(make_ramdisk(os.path.abspath(options.ramdisk), rules['ramdisk'], work, root,
+                                emmc_fstab if emmc else fstab, inputs['emmc-init'] if emmc else None),
                    'the ramdisk made')
     say('Making the boot bundle (%s) ...' % os.path.basename(boot_config))
     identity = run_id(version, flavour)
     files['boot.bundle'] = read(make_bundle(os.path.abspath(options.kernel), boot_config, os.path.join(work, 'ramdisk.img'),
                                             pmem, park, identity, work, root), 'the boot bundle')
-    bundle = check_bundle(files['boot.bundle'], kernel, ramdisk, pmem, park, rules, root)
-    if emmc:
-        # The same kernel, addresses and run id; the eMMC ramdisk and boot configuration. Intermediates in work/emmc.
-        emmc_work = os.path.join(work, 'emmc')
-        os.makedirs(emmc_work)
-        say('Making the eMMC ramdisk (%s, with the map slot) ...' % rules['ramdisk'])
-        emmc_ramdisk_source = read(options.emmc_ramdisk, 'the eMMC ramdisk')
-        emmc_ramdisk = read(make_ramdisk(os.path.abspath(options.emmc_ramdisk), rules['ramdisk'], emmc_work, root,
-                                         emmc_fstab, inputs['emmc-init']), 'the eMMC ramdisk made')
-        say('Making the eMMC boot bundle (%s) ...' % os.path.basename(emmc_boot_config))
-        files['boot-emmc.bundle'] = read(make_bundle(os.path.abspath(options.kernel), emmc_boot_config,
-                                                     os.path.join(emmc_work, 'ramdisk.img'), pmem, park, identity,
-                                                     emmc_work, root), 'the eMMC boot bundle')
-        emmc_fstab_data = read(emmc_fstab, 'the eMMC fstab')
-        emmc_bundle = check_bundle(files['boot-emmc.bundle'], kernel, emmc_ramdisk, pmem, park, rules, root,
-                                   {'init': emmc_init, 'fstab': emmc_fstab_data,
-                                    'fstab_name': '%s/rootdir/etc/fstab.classic.emmc' % tree})
+    bundle = check_bundle(files['boot.bundle'], kernel, ramdisk, pmem, park, rules, root,
+                          {'init': emmc_init, 'fstab': emmc_fstab_data,
+                           'fstab_name': '%s/rootdir/etc/fstab.classic.emmc' % tree} if emmc else None)
 
     # 3. the folder
     part = out + '.part'
@@ -1015,11 +981,9 @@ def assemble(options, root=ROOT):
         images = {}
         properties = tuple(READ_PROPERTIES) + tuple(sorted(rules['image_properties']))
         sources = [('system.img', options.system), ('vendor.img', options.vendor)]
-        # In an eMMC release the vendor images are told apart by the eMMC fstab, which the build copies to
-        # /vendor/etc/fstab.classic.
-        needles = {'emmc-fstab': emmc_fstab_data} if emmc else None
-        if emmc:
-            sources.append(('vendor-emmc.img', options.emmc_vendor))
+        # The vendor image is told apart by the fstab the build copies to /vendor/etc/fstab.classic: the eMMC
+        # one for the internal storage, and never that one for the card.
+        needles = {'fstab': emmc_fstab_data} if emmc_fstab_data else None
         for role, source in sources:
             say('Placing %s%s ...' % (role, ' (xz)' if options.xz else ''))
             name = role + ('.xz' if options.xz else '')
@@ -1037,7 +1001,7 @@ def assemble(options, root=ROOT):
                     raise Refused('%s: %s is not a raw ext4 image, so its bytes cannot be searched for the '
                                   'flavour property and the platform signer' % (flavour, role))
         if emmc:
-            for role in ('system.img', 'vendor-emmc.img'):
+            for role in ('system.img', 'vendor.img'):
                 if not images[role]['ext4']:
                     raise Refused('%s is not a raw ext4 image: the installer writes it as it is to the internal storage, '
                                   'and the first step of the eMMC ramdisk refuses a file without an ext4 superblock'
@@ -1045,12 +1009,12 @@ def assemble(options, root=ROOT):
                 if images[role]['size'] % MIB:
                     raise Refused('%s is %d bytes, not a whole number of MiB: the installer refuses it for the internal '
                                   'storage' % (role, images[role]['size']))
-            if 'emmc-fstab' not in images['vendor-emmc.img']['needles']:
-                raise Refused('vendor-emmc.img does not hold %s/rootdir/etc/fstab.classic.emmc: it was not built with '
+            if 'fstab' not in images['vendor.img']['needles']:
+                raise Refused('vendor.img does not hold %s/rootdir/etc/fstab.classic.emmc: it was not built with '
                               'Q20_STORAGE=emmc from that tree' % tree)
-            if 'emmc-fstab' in images['vendor.img']['needles']:
-                raise Refused('vendor.img holds the eMMC fstab: it is a vendor image for the internal storage; give the '
-                              'one built for the microSD card (without Q20_STORAGE=emmc)')
+        elif 'fstab' in images['vendor.img']['needles']:
+            raise Refused('vendor.img holds the eMMC fstab: give --storage emmc, or the vendor image built for the '
+                          'microSD card (without Q20_STORAGE=emmc)')
 
         signers = images['system.img']['signers']
         if len(signers) > 1:
@@ -1078,20 +1042,13 @@ def assemble(options, root=ROOT):
                 raise Refused('%s: the images are signed with the public AOSP test certificate' % flavour)
             if 'test-keys' in found['ro.build.tags']:
                 raise Refused('%s: the images say ro.build.tags=test-keys' % flavour)
-        checked_record = check_record(record, rules, definition, images, ramdisk_source, certificate, root, tree) \
-            if record else None
+        checked_record = check_record(record, rules, definition, images, ramdisk_source, certificate, root, tree,
+                                      'emmc' if emmc else 'sd') if record else None
         bluetooth_hal = has_bluetooth_hal(images, ('system.img', 'vendor.img'), [record])
         bluetooth_switch = check_bluetooth(bundle['command_line'], bluetooth_hal)
         audio_hal = images['vendor.img']['audio_hal'] or \
             bool(record and listed(record_files(record), AUDIO_HAL_FILE))
         audio_switch, audio_amp = check_audio(bundle['command_line'], audio_hal)
-        if emmc:
-            emmc_images = {'system.img': images['system.img'], 'vendor.img': images['vendor-emmc.img']}
-            checked_emmc_record = check_record(emmc_record, rules, definition, emmc_images, emmc_ramdisk_source,
-                                               certificate, root, tree, 'emmc') if emmc_record else None
-            emmc_bluetooth_hal = has_bluetooth_hal(images, ('system.img', 'vendor-emmc.img'), [emmc_record])
-            emmc_bluetooth_switch = check_bluetooth(emmc_bundle['command_line'], emmc_bluetooth_hal, 'the eMMC bundle')
-            check_audio(emmc_bundle['command_line'], audio_hal)
 
         description = {'schema': 1, 'release': version, 'device': 'classic',
                        'platform_cert_sha256': {flavour: certificate}, 'assets': assets}
@@ -1155,24 +1112,9 @@ def assemble(options, root=ROOT):
             lines += record_lines('', checked_record, options.build_record)
         else:
             lines.append('build_record=none')
+        lines.append('storage=%s' % ('emmc' if emmc else 'sd'))
         if emmc:
-            lines += [
-                'emmc_boot_config=%s sha256=%s' % (os.path.basename(emmc_boot_config),
-                                                   sha256_bytes(read(emmc_boot_config, 'eMMC boot configuration'))),
-                'emmc_command_line=%s' % emmc_bundle['command_line'],
-                'emmc_usb_root_shell=%d' % emmc_bundle['usb_shell'],
-                'emmc_init_sha256=%s' % sha256_bytes(emmc_init),
-                'emmc_ramdisk_input_sha256=%s' % sha256_bytes(emmc_ramdisk_source),
-                'emmc_ramdisk_sha256=%s size=%d' % (sha256_bytes(emmc_ramdisk), len(emmc_ramdisk)),
-                'emmc_ramdisk_debug=%d' % emmc_bundle['debug_ramdisk'],
-                'vendor_emmc_sha256=%s' % images['vendor-emmc.img']['sha256'],
-                'emmc_bluetooth_hal=%d' % emmc_bluetooth_hal,
-                'emmc_command_line_q20_bt=%s' % emmc_bluetooth_switch,
-            ]
-            if checked_emmc_record:
-                lines += record_lines('emmc_', checked_emmc_record, options.emmc_build_record)
-            else:
-                lines.append('emmc_build_record=none')
+            lines.append('emmc_init_sha256=%s' % sha256_bytes(emmc_init))
         with open(os.path.join(part, 'release-info.txt'), 'w', encoding='ascii') as target:
             target.write('\n'.join(lines) + '\n')
 
@@ -1201,10 +1143,9 @@ def assemble(options, root=ROOT):
     for name in ['release.json', 'release-info.txt'] + notices:
         say('  %-17s %11d  %s  %s' % ('-', os.path.getsize(os.path.join(out, name)),
                                     releaselib.file_hash(os.path.join(out, name))[0], name))
-    bundles = [bundle] + ([emmc_bundle] if emmc else [])
-    if any(made['usb_shell'] or made['debug_ramdisk'] for made in bundles):
+    if bundle['usb_shell'] or bundle['debug_ramdisk']:
         say('NOTE: development boot parameters%s: a phone started from this release is open to anyone with a USB '
-            'cable.' % (' and a debug ramdisk' if any(made['debug_ramdisk'] for made in bundles) else ''))
+            'cable.' % (' and a debug ramdisk' if bundle['debug_ramdisk'] else ''))
     if kernel['builtin_differs']:
         say('NOTE: the kernel was built with another built-in /init than kernel/msm8960/initramfs/test/init is now '
             '(accepted on the command line).')
@@ -1215,12 +1156,9 @@ def assemble(options, root=ROOT):
     else:
         for note in record_notes(checked_record, ''):
             say(note)
-    if emmc and not checked_emmc_record:
-        say('NOTE: no build record of the eMMC images: which flavour, switches and keys built vendor-emmc.img was not '
-            'checked.')
-    elif emmc:
-        for note in record_notes(checked_emmc_record, 'eMMC '):
-            say(note)
+    if emmc:
+        say('NOTE: release for the internal storage: boot.bundle is the eMMC bundle and vendor.img the eMMC vendor '
+            'image.')
     if 'a225p5_pm4.fw' in kernel['firmware'].split():
         say('NOTE: the kernel holds a225p5_pm4.fw, for which no licence to redistribute is known; the kernels of '
             'this series do not build it in (kernel/msm8960/README.md, "GPU microcode"). Do not publish this folder.')
@@ -1240,11 +1178,17 @@ def main(arguments=None):
     parser.add_argument('--version', required=True, help='release id, e.g. 0.1.0 or 0.0.0-dev1')
     parser.add_argument('--out', required=True, help='the folder to make; must not exist')
     parser.add_argument('--kernel', required=True, help='kernel build output folder (zImage, build-info.txt, kernel.config)')
-    parser.add_argument('--ramdisk', required=True, help='ramdisk.img of the Android build')
+    parser.add_argument('--storage', choices=('sd', 'emmc'), default='sd',
+                        help='where Android is installed: sd (the microSD card, default) or emmc (the internal '
+                             'storage; the release then carries emmc-map and its boot.bundle is the eMMC one)')
+    parser.add_argument('--ramdisk', required=True,
+                        help='ramdisk.img of the Android build for that storage (Q20_STORAGE=emmc for emmc)')
     parser.add_argument('--system', required=True, help='system.img of the Android build (raw ext4)')
-    parser.add_argument('--vendor', required=True, help='vendor.img of the Android build (raw ext4)')
+    parser.add_argument('--vendor', required=True,
+                        help='vendor.img of the Android build for that storage (raw ext4)')
     parser.add_argument('--build-record', help='bb2droid-build.json of the Android build (required for standard)')
-    parser.add_argument('--boot-config', help='boot configuration JSON (default by flavour)')
+    parser.add_argument('--boot-config', help='boot configuration JSON (default by flavour; with --storage emmc '
+                                             'the flavour\'s -emmc configuration)')
     parser.add_argument('--input', action='append', default=[], metavar='ROLE=PATH')
     parser.add_argument('--without-autostart-hook', action='store_true')
     parser.add_argument('--platform-cert', help='platform certificate, PEM or DER')
@@ -1254,11 +1198,6 @@ def main(arguments=None):
     parser.add_argument('--device-tree', choices=sorted(DEVICE_TREES), default=DEFAULT_TREE,
                         help='the Android device tree the images were built from (default android, Android 12L; '
                              'android-11 is the fork\'s Android 11 tree)')
-    parser.add_argument('--emmc-ramdisk', help='ramdisk.img of the Android build made with Q20_STORAGE=emmc')
-    parser.add_argument('--emmc-vendor', help='vendor.img of the Android build made with Q20_STORAGE=emmc (raw ext4)')
-    parser.add_argument('--emmc-build-record', help='bb2droid-build.json of the Q20_STORAGE=emmc build (required for '
-                                                    'standard with --emmc-ramdisk)')
-    parser.add_argument('--emmc-boot-config', help='boot configuration JSON of the eMMC bundle (default by flavour)')
     options = parser.parse_args(arguments)
     try:
         assemble(options)

@@ -17,10 +17,10 @@ for both flavours. The files are stand-ins:
   - the images are a few MiB of fixed pseudo-random bytes (not file systems; the card writer then
     sends them whole), the vendor images xz-packed;
   - the dev flavour has its own bundle and images;
-  - with --emmc, the files of the internal storage too: emmc-map is a stand-in program (EMMC_MAP) that
-    makes and maps files the way bb10/emmc-map does, with made-up sectors; boot-emmc.bundle is a boot
-    bundle with a valid header and segments whose ramdisk ends in the empty map slot; vendor-emmc.img
-    is a few MiB like the other images.
+  - with --emmc, a release for the internal storage: emmc-map is a stand-in program (EMMC_MAP) that
+    makes and maps files the way bb10/emmc-map does, with made-up sectors; boot.bundle is a boot
+    bundle with a valid header and segments whose ramdisk ends in the empty map slot; vendor.img is
+    a few MiB like the other images. The role names are the same as for the card.
 The same arguments always give the same bytes. --generation changes the boot bundle and the
 vendor image (for update tests) and nothing else.
 """
@@ -84,7 +84,7 @@ exit 0
 # position, as if the file system had moved the files), emmc-verify-fails (verify finds a difference).
 EMMC_MAP = r'''#!@PYTHON@
 import os, sys, zlib
-USER0, SIZE, PIECE = 2883584, 27652096, 253952
+USER0, SIZE, PIECE = 2883584, 27893760, 253952
 ORDER = ('system.img', 'vendor.img', 'userdata.img', 'firmware.img')
 fake = os.path.join(os.environ.get('B2D_FAKE_ROOT', '/nonexistent'), '.fake')
 def knob(name):
@@ -222,17 +222,16 @@ def make(out, sha256_file, release='0.1.0-test', generation=1, flavours=('standa
     add('boot-chooser.bar', 'boot-chooser.bar', both, bar(), dname=DNAME, package_id=PACKAGE_ID)
     add('libslog2.so.1', 'autostart-hook', both, noise('hook', 5000))
     for flavour in both:
-        add('boot-%s.bundle' % flavour, 'boot.bundle', [flavour], noise('bundle %s %d' % (flavour, generation), 4096))
+        # A release is for one storage: with emmc, boot.bundle and vendor.img are the eMMC ones (the same
+        # role names as for the card), and emmc-map marks it.
+        add('boot-%s.bundle' % flavour, 'boot.bundle', [flavour],
+            emmc_bundle('%s %d' % (flavour, generation)) if emmc
+            else noise('bundle %s %d' % (flavour, generation), 4096))
         add('system-%s.img' % flavour, 'system.img', [flavour], noise('system ' + flavour, 4 * MIB))
-        vendor = noise('vendor %s %d' % (flavour, generation), 4 * MIB)
+        vendor = noise(('vendor emmc %s %d' if emmc else 'vendor %s %d') % (flavour, generation),
+                       3 * MIB if emmc else 4 * MIB)
         add('vendor-%s.img.xz' % flavour, 'vendor.img', [flavour], lzma.compress(vendor, preset=0), packed='xz',
             unpacked_size=len(vendor), unpacked_sha256=hashlib.sha256(vendor).hexdigest())
-        if emmc:
-            add('boot-emmc-%s.bundle' % flavour, 'boot-emmc.bundle', [flavour],
-                emmc_bundle('%s %d' % (flavour, generation)))
-            vendor = noise('vendor emmc %s %d' % (flavour, generation), 3 * MIB)
-            add('vendor-emmc-%s.img.xz' % flavour, 'vendor-emmc.img', [flavour], lzma.compress(vendor, preset=0),
-                packed='xz', unpacked_size=len(vendor), unpacked_sha256=hashlib.sha256(vendor).hexdigest())
     if emmc:
         add('emmc-map', 'emmc-map', both, EMMC_MAP.replace('@PYTHON@', sys.executable).encode())
     description = {'schema': 1, 'release': release, 'device': 'classic',

@@ -108,8 +108,8 @@ The phone-side scripts for the boot chooser and the autostart hook are with thos
 ## The internal storage (fork)
 
 `--storage emmc` puts Android on the phone's internal storage instead of the card
-([docs/emmc-install.md](../docs/emmc-install.md)). The release must have the three files for it
-(`emmc-map`, `boot-emmc.bundle`, `vendor-emmc.img`; `lib/release.py`). Nothing of BB10 is changed:
+([docs/emmc-install.md](../docs/emmc-install.md)). The release must carry `emmc-map`; its
+`boot.bundle` and `vendor.img` are then the eMMC ones (`lib/release.py`, `has_emmc()`). Nothing of BB10 is changed:
 Android's images are four files in BB10's own data partition, `/var/bb2droid/emmc/system.img`,
 `vendor.img`, `userdata.img` (`--userdata-gib`, 1 to 12, default 4; fixed once made) and
 `firmware.img` (the 3 MiB firmware area). The steps, after `tools` (which then brings `emmc-map`

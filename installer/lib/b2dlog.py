@@ -53,7 +53,7 @@ _WHY = _words(
     'release', 'autoroot', 'firmware', 'legacy', 'unmanaged', 'flow', 'battery', 'space', 'small-card',
     'not-confirmed', 'transport', 'phone-script', 'usb', 'key', 'cert', 'flavour', 'no-hook-asset',
     'not-bb2droid-card', 'nothing-installed', 'phone-locked',
-    'no-emmc-asset', 'emmc-space', 'emmc-size', 'emmc-map', 'emmc-files')
+    'no-emmc-asset', 'emmc-release', 'emmc-space', 'emmc-size', 'emmc-map', 'emmc-files')
 
 GRAMMAR = {
     'result': _words('ok', 'fail', 'skip', 'done', 'would-act', 'refused', 'failed'),

@@ -11,9 +11,10 @@ program runs as `/init` of the ramdisk, before Android's own init (`/init.androi
 
 1. It mounts a tmpfs on `/dev`, proc and sysfs for itself and makes `/dev/kmsg`, `/dev/mmcblk0`
    and `/dev/mapper/control`.
-2. It waits for `mmcblk0` and checks that it is the eMMC: type MMC, 30535680 sectors.
+2. It waits for `mmcblk0`, checks that it is the eMMC (type MMC) and reads its size.
 3. It reads `/emmc.map`, the map `bb10/emmc-map verify` printed on BB10, and checks it: the format
-   and its CRC-32, user0 at 2883584+27652096, the three files and optionally `firmware` (exactly
+   and its CRC-32, user0's offset and size as the phone reported them (they must lie inside the
+   size read), the three files and optionally `firmware` (exactly
    3 MiB), each covered by its extents from the first sector to the last, every extent inside user0,
    no two extents overlapping. A map slot that the installer never filled (below) is named as such.
 4. It checks that `system` and `vendor` start with an ext4 superblock.

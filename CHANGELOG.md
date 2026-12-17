@@ -286,6 +286,17 @@ are in UTC.
 
 ### Changed
 
+- One release is for one storage. `assemble.py --storage sd|emmc` replaces the four `--emmc-*`
+  options, and the roles are the same for both: `boot.bundle`, `vendor.img` and the shared
+  `system.img`. An eMMC release carries `emmc-map` as its only extra role
+  (`installer/lib/release.py`), and the installer refuses a release of the other storage.
+- Hardware values come from the phone instead of a compiled-in board variant: `emmc-map` uses
+  the partition entry of the driver (`--offset` is only a default for a driver that reports
+  none), `q20-emmc-init` checks the map against the device size it reads, the kernel's write
+  fence is bounded by the card capacity, and the installer records the Wi-Fi calibration file
+  that BB10 itself links in `/var/wlan` (its hash goes into the firmware area). The known
+  values stay as defaults for a phone that reports nothing. A Classic of another hardware
+  variant needs no new constants.
 - The BB10-side programs are linked with the project's own start-up code
   (`bb10/common/start.S`, `start-libc.c`) instead of start-up objects of the BlackBerry SDK.
   Every build checks its link map and fails when SDK code is linked in.
