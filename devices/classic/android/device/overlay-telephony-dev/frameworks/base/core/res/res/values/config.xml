@@ -21,9 +21,4 @@
          and drops it, and the RIL then acknowledges it to the network. -->
     <bool name="config_sms_capable">true</bool>
 
-    <!-- IMS. The Q20 IMS service (devices/classic/android/ims-service, module Q20ImsService) is
-         the ImsService telephony binds to; without this string the framework has no IMS app and
-         every call is circuit-switched. AOSP's Telephony config leaves it empty. -->
-    <string name="config_ims_mmtel_package" translatable="false">org.bb2droid.ims</string>
-
 </resources>
