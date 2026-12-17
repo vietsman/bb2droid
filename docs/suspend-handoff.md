@@ -272,3 +272,32 @@ decoder `rpmlog_parse_message` (string xref at `0x4de7a`); format `0x1f`
 3. Do not reboot or overwrite the installed bundle without saying so.
 4. The default kernel policy is `q20_suspend=never`; deep suspend only with
    a test bundle (`android-rpmtest22.json`).
+
+## 13. WCNSS port state (2026-12-17)
+
+Decision: bring the connectivity subsystem under Android power
+management.  G24 showed the RPM never enters VDD-min in Android even at
+RPM level 9, and WCNSS is the only master with a core up that has a real
+stack behind it.
+
+Source-tree facts (volume `bb2droid-kernel-src`):
+- `drivers/net/wireless/wcnss/{wcnss_wlan.c,wcnss_riva.c,wcnss_prealloc.c}`,
+  `arch/arm/mach-msm/pil-pronto.c` and `arch/arm/mach-msm/wcnss-ssr-8960.c`
+  exist in the tree.
+- `q20_android_defconfig` has `CONFIG_WCNSS_CORE`, `MSM_PIL_PRONTO`,
+  `MSM_PIL_RIVA` and `PRIMA_WLAN` unset; `BCMDHD=y` is the Wi-Fi driver
+  (Broadcom; firmware `/mnt/vendor/q20-firmware/bcmdhd_sta.bin`).
+- `board-q20.c` has no WCNSS platform data (only a comment).
+- The reference `board-8960.c` sets up WCNSS: MMIO 0x03000000 +
+  0x280000, IRQs `RIVA_APPS_WLAN_RX_DATA_AVAIL` and
+  `RIVA_APPS_WLAN_DATA_XFER_DONE`, GPIOs 84-88 (5-wire), `has_48mhz_xo`,
+  and regulator supplies iris_vddxo/vddpa/vddrfa/vddio/vdddig and
+  riva_vddmx/vddcx/vddpx.  `pil-pronto` takes its firmware name from
+  the device tree (`qcom,firmware-name`).
+- No WCNSS firmware (mdt/segments/NV) is present on the phone:
+  `/system/etc/firmware` and `/firmware/image` have none.
+
+Open: the Q20's WCNSS wiring (regulators, reset, GPIOs), the firmware
+images, and proof that WCNSS is what holds the crystal vote.  SPSS is
+deliberately left alone first: it is an always-on processor with zero
+shutdowns and its role is still unidentified.

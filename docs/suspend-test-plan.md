@@ -383,3 +383,28 @@ did not latch pin 1 either (GPIO 46 driven low was rejected like pin 5),
 while BB10's RPM log names MPM interrupts as APSS wake sources and Linux
 never sees one.  The RPM firmware dump now allows the pin 1 arming and
 RPM-side MPM handling to be checked statically.
+
+## G24: RPM level 9 still does not enter VDD min (2026-12-17)
+
+The runtime RPM level cap (`q20_rpm_levels_now`, patch 0214) was raised
+from the bundle's 7 to 9 - the full RPM sleep path, never tested before -
+and one guarded 10 s timer suspend was run with `vbus=0` and the RPM ring
+dumped on resume (the recipe from `ring4-body.sh`).
+
+* MPM counter 0x00200024: 0x23bce8b9 -> 0x23c1fdad = 0x514F4 ticks =
+  10.16 s of real sleep.
+* RPM ring: APSS Sleep Set entry at 0x23bcf179, exit at 0x23c1f0d9
+  (9.995 s later), transition deadline 0x23c1f139, exit 2.9 ms before
+  it.  No `rpm_vdd_min_enter`, no `rpm_xo_shutdown_enter` and no
+  `rpm_mpm_wakeup_ints` record anywhere in the ring.
+* The level was restored to 0 afterwards; the suspend counted as a
+  success (`suspend_stats: success 1`).
+
+Conclusion: the RPM sleep level is not the gate for VDD-min entry.
+
+Related measurement: polling the RPM ulog every 0.5 s keeps the RPM from
+entering any sleep state at all - over about six minutes with the poller
+running, `xo shutdown` and `vdd min` counts did not move (10015 /
+482 s, 6124 / 6476 s) while `uptime` grew exactly with wall time, and
+158 dumps held no Sleep Set entry and no MPM wake line.  A wake test
+cannot be captured by polling; the capture must be event-driven.

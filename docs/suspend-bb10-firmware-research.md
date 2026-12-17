@@ -1021,3 +1021,68 @@ internal banks `0x1093d8`/`0x1097d8`/`0x109dd8` are RPM-side addresses
 in the firmware's map; the AP scan of `0x00100000-0x0010bfff` saw only
 the message RAM at `0x00108000`, so their AP visibility is not
 established.
+
+## RPM sleep-mode architecture (REA, 2026-12-17)
+
+The MPM wake log exists only inside the RPM's own sleep modes:
+
+* All 61 ulog call sites in `classic-rpm.bin` were mapped to their format
+  ids.  Format `0x1f` (MPM wake) is emitted at exactly one place,
+  `0x3552a` in `FUN_00035510`.
+* `FUN_00035510` is called from exactly two places: `0x3771a` in the
+  VDD-min exit path and `0x37cd8` in the XO-shutdown exit path.  A
+  capture can contain `rpm_mpm_wakeup_ints` only if the RPM itself
+  entered VDD min or XO shutdown.
+* The sleep modes are 0x3c-byte objects with a name string at +4 and a
+  four-function vtable at +0x18 (query, deadline, enter, exit):
+
+| mode | object | query | deadline | enter | exit |
+|---|---|---|---|---|---|
+| `xo_shutdown` | 0x3a0f4 | 0x37d64 (returns 2) | 0x37d12 | 0x37b7c | 0x37cb4 |
+| `vdd_min` | 0x3a130 | 0x377a6 (returns 3) | 0x37754 | 0x37568 | 0x376dc |
+| `rpm_halt` | 0x3a16c | 0x35ae2 (returns 1) | 0x35a96 | 0x35988 | 0x35a7c |
+
+* `FUN_00036924` registers the RPM sleep service (`/sleep/uber`) and
+  four power nodes: `/xo/cxo`, `/xo/pxo`, `/vreg/vddcx`, `/vreg/vddmx`.
+  The service loop at `0x36354` reads each node's next-event time,
+  clamps it between per-node limits and stores the result
+  (0x38ddc, 0x38de0, 0x38e34, 0x38e38).  The `vdd_min` enter routine
+  uses the VDDCX/VDDMX values; `xo_shutdown` uses the CXO/PXO values.
+* The MPM register table at 0x37e98 holds six 0x2c-byte bank
+  descriptors, not four as recorded earlier: 8 register addresses, a
+  word count (4, 5, 2, 0, 1, 6), an IRQ number (14, 15, 16, 28, 22, 33)
+  and a Thumb handler (0x35f90, 0x35fd0, 0x35fe0, 0x35fe0, 0x35fa0,
+  0x35fc0; they acknowledge bits in a block at 0x63040).  Bank 1 is the
+  main MPM set (enable 0x1089d8, pending 0x108df8); banks 2-6 are
+  RPM-private sets from 0x1093d8 to 0x10bbd8.  `FUN_000377ac` zeroes
+  all six banks at init; `FUN_00037adc` reads two pending words, masks
+  them with enable, ORs them into each bank's summary register and
+  calls a bank handler when `enable & summary` is nonzero.
+* The MPM name table the ulog decoder uses is one pointer array at
+  file offset 0x5da2c of `libamss_asic_8960.so`: [0] timetick,
+  [1] touchscreen pen irq (gpio 46), [2] spare, [3] rpm grouped
+  interrupt, [4] PM8921 secure irq (gpio 103), [5] PM8921 user irq
+  (gpio 104), ... - the same order as the live `mpm/irqs` file.
+
+## RPM master stats layout (2026-12-17)
+
+Decoded from BB10's formatter `FUN_0004d2a4` in
+`libamss_asic_8960.so`: the AP-visible block at 0x10bb00 holds five
+masters at 0x20 bytes each; for master i, word 8i is the shutdown count
+and word 8i+1 the active-core bitmap (converted by a helper at
+`FUN_0004cf18`).  Order: apss, mpss, lpass, wcnss, spss.
+
+Live reads (screen on, USB):
+
+| master | Android (2026-12-17) | BB10 (2026-12-16) |
+|---|---|---|
+| apss | 1 shutdown, 3 cores | 0, 3 |
+| mpss | 834, 0 | 339, 0 |
+| lpass | 18, 0 | 11, 0 |
+| wcnss | 0, 1 | 0, 1 |
+| spss | 0, 1 | 0, 1 |
+
+WCNSS and SPSS each keep one core up in both systems; the modem and
+audio DSP are down.  The BB10 read was taken with the screen on, not in
+standby, so whether WCNSS releases its crystal vote in BB10 standby is
+not yet observed.
