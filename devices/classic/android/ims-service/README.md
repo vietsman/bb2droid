@@ -45,10 +45,11 @@ Output: `out/Q20ImsService.apk`, unsigned (the image build signs it with the pla
 2. Point telephony at it: done - `config_ims_mmtel_package` = `org.bb2droid.ims` in the dev
    flavour's telephony overlay (`device/overlay-telephony-dev/.../config.xml`, beside
    `config_voice_capable`).
-3. Run `imsd` as a service (an init `.rc` with a `socket imsd stream 660 radio radio` line and
-   the daemon's `-s imsd`), with the IMS data call up first (the `qmi-query data -I` path of
-   `tools/ims-probe`), or point `vendor.q20.ims.socket` at its `-u` socket. SELinux rules for
-   the two ends are for when SELinux enforces.
+3. Run `imsd` as a service: the definition is `device/rootdir/etc/init.ims.rc` (socket
+   `/dev/socket/imsd`, the daemon on `/dev/smdcntl2`, `rmnet1`, its settings file in
+   `/data/misc/radio`), disabled until `/vendor/bin/imsd` (NDK build, `tools/ims-probe`)
+   and that settings file are in the image. SELinux rules for the two ends are for when
+   SELinux enforces.
 4. The audio bridge: `PcmBridge.java` is the Android end, `imsd`'s PCM socket the other
     (`pcm_socket`); neither end has run on a phone. `imsd` still opens the sound card itself unless
     its settings say otherwise.
