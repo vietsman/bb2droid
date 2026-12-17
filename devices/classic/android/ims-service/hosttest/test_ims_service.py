@@ -82,7 +82,7 @@ class Module(unittest.TestCase):
 class Sources(unittest.TestCase):
     def test_sources(self):
         sources = java_sources()
-        self.assertEqual(sorted(sources), ['ImsdClient.java', 'ImsdSocket.java', 'Q20CallSession.java',
+        self.assertEqual(sorted(sources), ['ImsdClient.java', 'ImsdSocket.java', 'PcmBridge.java', 'Q20CallSession.java',
                                            'Q20ImsService.java', 'Q20MmTelFeature.java'])
         for name, source in sources.items():
             body = code(source)

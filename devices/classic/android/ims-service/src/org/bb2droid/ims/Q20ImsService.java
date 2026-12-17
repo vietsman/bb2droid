@@ -43,6 +43,7 @@ public final class Q20ImsService extends ImsService {
     private String reportedRegistration;      // the registration last told to the framework (poll thread)
     private Registration registration;
     private Q20MmTelFeature mmtel;
+    private final PcmBridge pcm = new PcmBridge();
     private Q20CallSession call;              // the one call, as imsd numbers it
 
     @Override
@@ -74,6 +75,15 @@ public final class Q20ImsService extends ImsService {
 
     /** The registration state reported to telephony (its binder). */
     private static final class Registration extends ImsRegistrationImplBase {
+    }
+
+    // The audio bridge of a call: the PCM socket to imsd and Android's audio devices.
+    void pcmStart() {
+        pcm.start();
+    }
+
+    void pcmStop() {
+        pcm.stop();
     }
 
     boolean isRegistered() {

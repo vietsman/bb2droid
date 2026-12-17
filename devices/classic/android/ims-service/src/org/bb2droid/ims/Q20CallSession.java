@@ -140,11 +140,8 @@ public final class Q20CallSession extends ImsCallSessionImplBase {
 
     private void command(String line) {
         String answer = service.command(line);
-        if (!answer.startsWith("ok ")) {
-            callState = State.TERMINATED;
-            if (listener != null)
-                listener.callSessionTerminated(reason(answer));
-        }
+        if (!answer.startsWith("ok "))
+            endedByDaemon(reason(answer));
     }
 
     private static ImsReasonInfo reason(String answer) {
@@ -161,14 +158,18 @@ public final class Q20CallSession extends ImsCallSessionImplBase {
                 listener.callSessionProgressing(mediaProfile());
             }
         } else if (imsdState.equals("active")) {
-            if (changed && listener != null) {
+            if (changed) {
                 callState = State.ESTABLISHED;
-                listener.callSessionInitiated(profile);
+                service.pcmStart();          // the sound goes over the PCM socket from now on
+                if (listener != null)
+                    listener.callSessionInitiated(profile);
             }
         } else if (imsdState.equals("held")) {
-            if (changed && listener != null) {
+            if (changed) {
                 callState = State.ESTABLISHED;
-                listener.callSessionHeld(profile);
+                service.pcmStop();
+                if (listener != null)
+                    listener.callSessionHeld(profile);
             }
         } else if (imsdState.equals("ended")) {
             endedByDaemon(new ImsReasonInfo(ImsReasonInfo.CODE_USER_TERMINATED, 0));
@@ -183,6 +184,7 @@ public final class Q20CallSession extends ImsCallSessionImplBase {
                 return;
             callState = State.TERMINATED;
         }
+        service.pcmStop();
         if (listener != null)
             listener.callSessionTerminated(reason);
     }
