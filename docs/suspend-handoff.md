@@ -19,11 +19,23 @@ Android, matching BB10, including **Power-key wake**; then notify
 - **Deep suspend/resume works with a timer wake.** Repeated many times;
   the AP sleeps the requested MPM wall time and CPU1 comes back online.
   The RPM's own log confirms the APSS Sleep Set entry and exit.
-- **Power-key wake does not work.** The MPM never latches the PMIC pin in
-  Linux. Proven from the RPM log over multiple cycles, with the AP-side
-  MPM words identical to BB10's.
-- **The remaining cause is outside the AP**: the MPM input path or the
-  RPM firmware's handling. The RPM firmware image could not be obtained.
+- **Power-key wake does not work.**  The MPM has never recorded the PMIC
+  pin (pin 5) in a Linux capture: every capture's `msm_mpm_exit_sleep`
+  pending word is 0 (read before the AP clear) and the RPM log has no
+  `rpm_mpm_wakeup_ints` entry.  The clean press samples are G21 and the
+  second ring capture; the four-cycle run is not four independent
+  one-press samples (the host cues were ~32 s apart while the cycles
+  were ~18 s).  The AP-side MPM request page and lifecycle match BB10's.
+- **The remaining cause is outside the Linux AP request page**: the MPM
+  input path or the RPM's own MPM configuration/handling.  The Classic's
+  RPM firmware is now available: it was dumped from AP-visible SRAM
+  `0x20000..0x41500` as `classic-rpm.bin` (136,448 B, sha256
+  `fc4a3921…`) and has been partially analyzed in REA (MPM init
+  `FUN_000377ac`, wake handler `FUN_00037adc`, internal banks
+  `0x1093d8`/`0x1097d8`/`0x109dd8`).  What remains unobservable is the
+  RPM's runtime configuration and the MPM hardware input routing, not
+  the code.  (An earlier version of this handoff wrongly said the image
+  could not be obtained.)
 - **Biggest unresolved possibility**: we have never observed a clean BB10
   Power-key wake. Both captured BB10 wakes were the touchscreen pin. It
   is possible that BB10's Power key does not wake through MPM pin 5 at
@@ -45,10 +57,16 @@ Android, matching BB10, including **Power-key wake**; then notify
 - Classic libraries are byte-identical to the copies in
   `/Users/alex/Parallels/research/ifs_root` (so that analysis applies to the Classic).
 - BB10's RPM does wake APSS on MPM interrupts and names the pin in its
-  log (`rpm_mpm_wakeup_ints (interrupts: "...")`).
+  log (`rpm_mpm_wakeup_ints (interrupts: "...")`).  Twice the captured
+  BB10 wake named pin 1 (touchscreen, GPIO 46), not pin 5, although the
+  AP-side BB10 `mpm/irqs` table does not list pin 1 as enabled.  The
+  RPM's MPM wake sources are therefore not the AP request page alone.
 - Linux APSS Sleep Set entry/exit confirmed in the RPM ring.
 - In Linux, MPM pending is 0 at every exit, for every configuration
-  tried (see section 4), including a real key press during sleep.
+  tried (see section 4), including a real key press during sleep.  The
+  read is before the AP's clear (`msm_mpm_exit_sleep`), so it is
+  meaningful, but the independent and decisive evidence is the RPM
+  log's missing `rpm_mpm_wakeup_ints` entry.
 
 ## 4. Ruled out (all tested on the phone)
 
@@ -60,14 +78,20 @@ Android, matching BB10, including **Power-key wake**; then notify
 - RPM sleep levels 4, 5, 6, 7 (PXO on and off).
 - Android policy settings, `q20_suspend=deep` vs the dev config,
   `maskpm` (RPM wake IRQ 54 left as a wake source).
-- AP-side MPM programming differences: none remain.
+- AP-side MPM request-page differences: none remain (BB10's exact words
+  were written and the RPM ack page mirrored them).  The RPM's internal
+  MPM configuration is not AP-side and is not covered by this.
 
 ## 5. Open questions / uncertainties
 
 1. Does a BB10 Power-key wake actually go through MPM pin 5? (Never
    captured cleanly; the touchscreen woke BB10 first twice.)
 2. Why does the MPM not latch a pad/PMIC input in Linux even with BB10's
-   exact words? Hardware input mapping or RPM-side behaviour.
+   exact words?  The RPM firmware is now dumped: check how its MPM
+   init/wake code (`FUN_000377ac`, `FUN_00037adc`) configures the
+   internal banks `0x1093d8`/`0x1097d8`/`0x109dd8`, whether it applies
+   the AP request page to the MPM hardware, and whether its MPM handler
+   clears pending before the AP reads it.
 3. `mpm_warmup.slow_warmup` / `HAL_mpm_SetXOWarmup`: BB10 runs it next to
    `pxo.shutdown`; the implementation is absent from every library we
    have (only imported stubs). Not implemented in Linux.
@@ -89,7 +113,9 @@ The USB helper is one line: `exec ssh -o ConnectTimeout=6 -o ServerAliveInterval
 
 ## 7. Repo state
 
-- Repo `/Users/alex/Parallels/bb2droid`, branch `suspend`, HEAD `430e164`.
+- Repo `/Users/alex/Parallels/bb2droid`, branch `suspend`.  The handoff
+  was added in `a6d0925`; the corrections in this file are in the commit
+  on top of it (see `git log --oneline -3`).
 - Remote to push to: `fork` = `https://github.com/vietsman/bb2droid`. Never
   push to `origin` (meowingwhitey/bb2droid).
 - 214 patches, `series.tree` = `71b6c5128a031d31b6a2a412fb94744a7785f7c7`.
@@ -191,7 +217,12 @@ decoder `rpmlog_parse_message` (string xref at `0x4de7a`); format `0x1f`
   `bb2droid-kernel-src` volume and is unreadable without it. The patches
   are readable on the host; `kernel/msm8960/series_files.py` extracts
   series-created files.
-- A single key press is one sample; always prefer several cycles.
+- **A single key press is one sample; always prefer several cycles,
+  and align each press cue with the actual sleep cycle.**  A detached
+  phone script can run faster than fixed host cues: the four-cycle run
+  had ~32 s cue spacing against ~18 s cycles.  Use one cycle per cue or
+  a phone-side marker; otherwise the run is not several one-press
+  samples.
 
 ## 11. Suggested next steps
 
@@ -200,11 +231,17 @@ decoder `rpmlog_parse_message` (string xref at `0x4de7a`); format `0x1f`
    the RPM ulog and look for `rpm_mpm_wakeup_ints`. If it names pin 5, the
    MPM path is right and the problem is Linux-specific; if it never names
    pin 5, reconsider the whole MPM approach.
-2. If continuing statically: analyze the RPM's MPM hardware-init code in
-   `classic-rpm.bin` (what writes the internal banks `0x1093d8` etc.) for
-   any pin configuration outside the AP request page.
+2. **Analyze the dumped RPM firmware statically** (`classic-rpm.bin`):
+   MPM init `FUN_000377ac` and wake handler `FUN_00037adc`, what writes
+   the internal banks `0x1093d8`/`0x1097d8`/`0x109dd8`, whether the RPM
+   applies the AP request page to the MPM hardware, and whether the MPM
+   handler clears pending before the AP reads it.  Look for any pin
+   configuration outside the AP request page.
 3. Compare the Classic's RPM firmware with the d2att one (`rpm.mbn`) for
-   board-specific MPM differences.
+   board-specific MPM differences.  If a debug path exposes them, read
+   the RPM's internal MPM banks on BB10 and Android and compare; their
+   AP visibility is not established (the AP scan of
+   `0x00100000-0x0010bfff` saw only the message RAM at `0x00108000`).
 4. Otherwise: implement the shallow screen-off idle (GIC stays powered,
    Power key IRQ works) as the usable fallback, or keep the default
    `q20_suspend=never`.

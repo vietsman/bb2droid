@@ -326,7 +326,10 @@ CPU1 online, the backlight registered and no wakelocks held.
   MPM detect/polarity words, the MPM enable mask, and Android's autosuspend.
   The remaining difference is inside the RPM's MPM/wake handling or the
   board's MPM input mapping, neither of which the AP-side request page
-  reaches.
+  reaches.  The Classic's RPM firmware has since been dumped from
+  AP-visible SRAM `0x20000..0x41500` as `classic-rpm.bin` and is
+  analyzable; see `docs/suspend-handoff.md` and
+  `docs/suspend-bb10-firmware-research.md`.
 
 ## B0 procedure (physical input) — historical
 
@@ -376,4 +379,5 @@ the pin back to its original level.
 
 This points at the RPM-side MPM wake enable rather than a pin mapping:
 BB10's RPM log names MPM interrupts as APSS wake sources, while Linux
-never sees one.
+never sees one.  The RPM firmware dump now allows this to be checked
+statically.

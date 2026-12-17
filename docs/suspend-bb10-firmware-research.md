@@ -359,15 +359,18 @@ are still testable on the host:
   LPR (`cpu_vdd1.power_collapse_rpmhs`) has already put CPU1 into SPM/RPM
   power collapse while CPU0 is online (SAW1's PMIC data was updated).  In
   our test CPU1 is instead parked in the loader's WFE stub (`q20_smp=off`)
-  and has never run its SPM sequence or notified RPM.  The RPM firmware is
-  not available on the host, so whether RPM will grant/arm CPU0's sleep
-  while CPU1 is in that stub cannot be proved host-side; it remains the
-  first runtime difference to eliminate.  A live pull of BB10
+  and has never run its SPM sequence or notified RPM.  The RPM firmware
+  was not available on the host when this was written (it was later
+  dumped; see "The Classic's RPM firmware image" below), so whether RPM
+  will grant/arm CPU0's sleep while CPU1 is in that stub could not be
+  proved host-side; it remains the first runtime difference to
+  eliminate.  A live pull of BB10
   `/dev/pdbg/powerman/ulog/Sleep_Statistics` shows CPU1's idle mode has 279
   entries while CPU0's suspend-mode counters are 0 on a fresh BB10 boot,
-  confirming CPU1 normally lives collapsed; the RPM firmware itself is not
-  present on the host, so the host cannot settle whether the parked-WFE
-  state is accepted.
+  confirming CPU1 normally lives collapsed; the RPM firmware was not
+  present on the host then, so the host could not settle whether the
+  parked-WFE state is accepted.  (The later dump makes this check
+  possible.)
 * **MPM (host check done):** QNX calls `mpmint_init()` once from
   `sleep_init()` at boot, and the captured CPU0 mode contains no `mpm_*`
   LPR (`mpm_lpr_init` is an empty `bx lr`).  Linux level 5 has
@@ -737,9 +740,10 @@ Things that are not the cause:
 The remaining difference is outside the AP's request page: the RPM
 firmware's MPM/wake handling or the board's MPM input mapping.  BB10's
 long-suspend mode also has `mpm_warmup.slow_warmup`, which Linux does not
-implement.  Verifying either needs the RPM firmware itself (not in this
-repository) or a BB10-side experiment that identifies the real MPM input
-of the PMIC IRQ.
+implement.  Verifying either needs the RPM firmware itself (later dumped
+to `.q20work/rpm/classic-rpm.bin`; see "The Classic's RPM firmware image"
+below) or a BB10-side experiment that identifies the real MPM input of
+the PMIC IRQ.
 
 ## REA study of the MPM HAL (2026-12-15, Classic's own libraries)
 
@@ -790,11 +794,13 @@ Findings (Ghidra through REA, provider `ghidra`):
   implementation is not in the OS image (only imported stubs are), like the
   rest of the `HAL_mpm_*` family.
 
-Not available: the RPM firmware image itself.  The OS image has only the
-AP-side QNX libraries; the RPM code runs from the boot chain (eMMC boot
-areas `boot0`/`boot1` or a hidden region of `uda0`), which would have to be
-extracted from a phone and analyzed before the RPM's MPM wake decision can
-be read.
+**Correction (2026-12-16): the RPM firmware image was obtained.**  It is
+AP-readable at SRAM `0x20000..0x41500` and was dumped as
+`classic-rpm.bin` (136,448 B, sha256
+`fc4a3921e471e6786672c6a7ba8496d3f7846cf2c19dddbba4292ef3b289cb2a`);
+see "The Classic's RPM firmware image" at the end of this file.  The
+earlier assumption that the code had to come from the QNX package,
+`boot0`/`boot1` or a hidden `uda0` region was wrong.
 
 ## Hunting the RPM firmware image (2026-12-15)
 
@@ -834,13 +840,16 @@ by the QNX startup header and the compressed QNX image filesystem.
   the `.ifs` (v_threadx, RX WAKEUP, ...) turned out to be literal fragments
   of ordinary QNX binaries inside the compressed stream, not a firmware
   blob; the decompressed filesystem has none of the RPM strings.
-* AP-visible SRAM: 0x00100000-0x0010bfff reads zero except the RPM message
-  RAM at 0x00108000, so the RPM's code is not readable from the AP.
+* AP-visible SRAM `0x00100000-0x0010bfff` reads zero except the RPM
+  message RAM at `0x00108000`.  That scan did not cover the RPM code
+  region at `0x00020000`, which was found later (see "The Classic's RPM
+  firmware image" below).
 
-So the RPM image is loaded from flash in a way that is not exposed as a
-named partition or file in the images we have; its MPM code cannot be
-analyzed from them.  The AP-side MPM programming itself is fully matched
-(previous section).
+**Correction (2026-12-16).**  The RPM code is AP-readable at
+`0x00020000..0x00041500` and was subsequently dumped as
+`classic-rpm.bin` (see "The Classic's RPM firmware image" below).  The
+AP-side request page is fully matched; the RPM's own MPM configuration
+was the part still to analyze.
 
 ## BB10's live RPM and MPM state through pdbg (2026-12-15)
 
@@ -971,13 +980,42 @@ picture.  The transition was scheduled this time
 (`rpm_transition_queued (master: APSS) (scheduled: "yes") (deadline:
 0x041a63bb)`, about 20 s after entry), the PMIC pin was asserted during
 the sleep, and there is still no `rpm_mpm_wakeup_ints` entry before the
-`leaving: Sleep Set` transition and bringup: the MPM never latched the
-pin, so the RPM woke on the deadline.  The AP-side MPM words are
-identical to BB10's, so the remaining difference is in the MPM input or
-the RPM's handling of it.
+`leaving: Sleep Set` transition and bringup: the RPM recorded no MPM
+wake and woke on the deadline (the AP's pending word was 0).  The
+AP-side MPM request words are identical to BB10's, so the remaining
+difference is in the MPM input or the RPM's handling of it.
 
-Four further cycles (15 s fallback, one press each, ring dumped after
-every resume) repeated this: four APSS Sleep Set entries and exits, no
+Four further cycles (15 s fallback, ring dumped after every resume)
+repeated this: four APSS Sleep Set entries and exits, no
 `rpm_mpm_wakeup_ints` entry in any of them.  One cycle woke after 13.3 s
-instead of 15.3 s (a shorter remaining deadline), still without an MPM
-wake record.  Across all runs the MPM has never latched the PMIC pin.
+instead of 15.3 s, consistent with a shorter remaining deadline (the
+cycles were ~18 s: 15.3 s asleep plus 2.68 s awake); it was still
+without an MPM wake record.  **Caveat:** the host cues were 31-32 s
+apart while the cycles were ~18 s, so this run is not four independent
+one-press samples; the clean press samples remain G21 and the second
+ring capture.  Across all runs the MPM has never been observed to latch
+the PMIC pin.
+
+## The Classic's RPM firmware image (2026-12-16)
+
+The RPM code is AP-readable at physical `0x00020000..0x00041500`
+(136,448 bytes); it was dumped through the AP as `classic-rpm.bin`
+(sha256 `fc4a3921e471e6786672c6a7ba8496d3f7846cf2c19dddbba4292ef3b289cb2a`;
+raw dump text `classic-rpm-dump.txt`).  Open as raw ARM, entry `0x20000`.
+
+REA coordinates (`ghidra`):
+
+* MPM version strings `0x2592c`/`0x25d98`.
+* MPM register table `0x37e98`: enable `0x1089d8`, ack `0x108dd8`,
+  detect `0x1089e0`, polarity `0x1089e8`, clear `0x1089f0`, pending
+  `0x108df8`, internal banks `0x1093d8`/`0x1097d8`/`0x109dd8`.
+* MPM init `FUN_000377ac`; MPM wake handler `FUN_00037adc` wakes when
+  `enable & pending`; pending read `FUN_00025ce8`.
+
+The dump was made after the G23/key-wake runs above.  The AP-side
+request/ack words are matched; whether the RPM applies them to the
+internal MPM banks and the MPM input routing is the open question.  The
+internal banks `0x1093d8`/`0x1097d8`/`0x109dd8` are RPM-side addresses
+in the firmware's map; the AP scan of `0x00100000-0x0010bfff` saw only
+the message RAM at `0x00108000`, so their AP visibility is not
+established.
