@@ -56,6 +56,9 @@
 #      The camera test app likewise: the same four entries of tools/camera-test-app ->
 #      <root>/device/blackberry/classic/camera-test-app/, compiled as the module Q20CamTest
 #      (never its out/ or hosttest/).
+#      The IMS service (device tree, not tools/): Android.bp, AndroidManifest.xml and src/ of
+#      devices/classic/android/ims-service -> <root>/device/blackberry/classic/ims-service/,
+#      compiled as the module Q20ImsService (never its out/ or hosttest/).
 #
 # The patches (patches/apply-patches.sh) are applied separately so that they are easy to undo.
 #
@@ -106,6 +109,10 @@ HWTEST_PREBUILT="$ROOT/vendor/blackberry/q20/hwtest"
 CAMTEST_SRC="$REPO/tools/camera-test-app"
 CAMTEST_FILES="$HWTEST_FILES"
 CAMTEST_DIR=camera-test-app
+# The IMS service: Android.bp, AndroidManifest.xml and src of devices/classic/android/ims-service.
+IMS_SRC="$REPO/devices/classic/android/ims-service"
+IMS_FILES="Android.bp AndroidManifest.xml src"
+IMS_DIR=ims-service
 FIRMWARE_IN_IMAGE=${Q20_FIRMWARE_IN_IMAGE:-false}
 
 if [ ! -d "$ROOT/.repo" ]; then
@@ -164,6 +171,11 @@ if [ "$MODE" = "--check" ]; then
     done
     extra=$(cd "$DEST/$CAMTEST_DIR" 2>/dev/null && ls -A | grep -v -x -F "$(echo $CAMTEST_FILES | tr ' ' '\n')" || true)
     [ -z "$extra" ] || { echo "only in the volume: $CAMTEST_DIR/$extra"; rc=1; }
+    for f in $IMS_FILES; do
+        if ! diff -r -q "$IMS_SRC/$f" "$DEST/$IMS_DIR/$f"; then rc=1; fi
+    done
+    extra=$(cd "$DEST/$IMS_DIR" 2>/dev/null && ls -A | grep -v -x -F "$(echo $IMS_FILES | tr ' ' '\n')" || true)
+    [ -z "$extra" ] || { echo "only in the volume: $IMS_DIR/$extra"; rc=1; }
     [ ! -e "$HWTEST_PREBUILT" ] || { echo "present: vendor/blackberry/q20/hwtest (a second module Q20HwTest)"; rc=1; }
     cmp -s "$(manifest_src)" "$ROOT/.repo/local_manifests/q20.xml" || { echo "differs: .repo/local_manifests/q20.xml"; rc=1; }
     cmp -s "$MANIFESTS/q20-trim.xml" "$ROOT/.repo/local_manifests/q20-trim.xml" || { echo "differs: .repo/local_manifests/q20-trim.xml"; rc=1; }
@@ -260,6 +272,13 @@ for f in $CAMTEST_FILES; do
     cp -R "$CAMTEST_SRC/$f" "$DEST/$CAMTEST_DIR/"
 done
 echo "camera test app: $DEST/$CAMTEST_DIR (module Q20CamTest, built from source)"
+
+# IMS service, the same way (module Q20ImsService). Never out/ or hosttest/.
+mkdir -p "$DEST/$IMS_DIR"
+for f in $IMS_FILES; do
+    cp -R "$IMS_SRC/$f" "$DEST/$IMS_DIR/"
+done
+echo "IMS service: $DEST/$IMS_DIR (module Q20ImsService, built from source)"
 
 # Guard makefile for the msm8960 CAF HALs. The official and the LineageOS-UL manifests
 # create this link only for msm8974 and later.
