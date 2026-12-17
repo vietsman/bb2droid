@@ -13,6 +13,12 @@ are in UTC.
 
 ### Added
 
+- Q20 IMS service (`org.bb2droid.ims`, `devices/classic/android/ims-service`): the Android
+  ImsService that reads imsd's registration over its control socket, offers voice over LTE
+  while registered and places its calls through imsd; with it, the RIL's second data call
+  (the IMS PDN: a second WDS client and rmnet interface, `-j`) and its IMS registration
+  state from the same socket. No image carries the app yet (its README has the wiring);
+  host-tested only, not run on a phone.
 - Q20 camera through the VFE SMMU (`q20_camera_iommu`, test kernel): capture buffers become
   scattered pages mapped at I/O virtual addresses instead of contiguous CMA blocks, so
   full-resolution rear stills are no longer limited by the CMA area. On by default where the
