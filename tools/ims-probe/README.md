@@ -364,15 +364,15 @@ identity, an address or a key; `-v` follows the rules above.
 | 23 | `answered_no_rtp` | Answered, but not one RTP packet of the agreed payload type arrived |
 | 24 | `call_failed` | The INVITE could not be sent, or the 200 had no usable SDP answer (ACK and BYE are still sent) |
 
-Deliberately left out, compared with what a stock phone sends: preconditions on outgoing calls
-(RFC 3312; no `precondition` in Supported, no `a=curr`/`a=des`, no SDP capability negotiation
-lines; the incoming side handles them), REFER and
-MESSAGE in Allow, early media (RTP that arrives before the 200 is counted as `before_answer`
-and dropped), call waiting, hold, DTMF sending, SRVCC, echo cancellation. Not tried on the phone yet: whether the
-network accepts an INVITE without preconditions (BB10's VoLTE addon notes that a network
-answering with `Require: precondition` needs them, else the outgoing call never alerts and
-ends with a ringback timeout), whether RTP flows without the program doing
-anything about the dedicated bearer, and the move to new SAs after a 401 inside the SAs.
+Outgoing calls offer the IR.92 preconditions of RFC 3312 (`a=curr`/`a=des`/`a=conf` lines,
+`precondition` in Supported) and, when the answer carries the other side's, confirm the local
+resources with an UPDATE after the PRACK - BB10's VoLTE addon notes that a network answering
+with `Require: precondition` otherwise never alerts the callee. Deliberately left out,
+compared with what a stock phone sends: REFER and MESSAGE in Allow, early media (RTP that
+arrives before the 200 is counted as `before_answer` and dropped), call waiting, hold, DTMF
+sending, SRVCC, echo cancellation, SDP capability negotiation lines. Not tried on the phone
+yet: whether RTP flows without the program doing anything about the dedicated bearer, and the
+move to new SAs after a 401 inside the SAs.
 
 ## Live sound (`-a`)
 

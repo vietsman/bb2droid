@@ -147,6 +147,16 @@ static int end_by, end_code;
 // the Privacy value of the INVITE (0: no such header field), an INVITE inside the call offers
 // the agreed codec only, an offer's AMR-WB goes before its AMR, the To tag of answers.
 static int hold_local, remote_dir, tx_mute, reinvite_agreed, sdp_prefer_wb;
+static int precond_update; // the UPDATE in flight is the one that says our resources are there
+
+// Preconditions (RFC 3312), the IR.92 way: in the first offer both sides' resources are asked
+// for, and an UPDATE says ours are there (the sound bearer is the modem's, set up by the
+// network, so this program's side is ready at once).
+#define MO_QOS_OFFER "a=curr:qos local none\r\na=curr:qos remote none\r\n" \
+                     "a=des:qos mandatory local sendrecv\r\na=des:qos mandatory remote sendrecv\r\n" \
+                     "a=conf:qos remote sendrecv\r\n"
+#define MO_QOS_READY "a=curr:qos local sendrecv\r\na=des:qos mandatory local sendrecv\r\n" \
+                     "a=des:qos mandatory remote sendrecv\r\n"
 static const char *inv_privacy = "none", *sdp_more, *resp_tag;
 
 static int we_send(void) { return remote_dir == 0 || remote_dir == 2; }
@@ -1533,7 +1543,11 @@ static void invite_send(int re)
 {
     struct tb b;
     struct ctx *t = tx_new(K_INVITE, ++call.lcseq);
+    const char *more = sdp_more;
+    if (!re)
+        sdp_more = MO_QOS_OFFER;
     size_t sl = sdp_build(sdp, sizeof(sdp), re && reinvite_agreed);
+    sdp_more = more;
     tb_init(&b, t->msg, sizeof(t->msg));
     req_begin(&b, "INVITE", re ? call.target : ruri, t->branch, &call, t->cseq, !re, re);
     tb_contact(&b);
@@ -1546,7 +1560,10 @@ static void invite_send(int re)
         tb_s(&b, inv_privacy);
         tb_s(&b, "\r\n");
     }
-    tb_s(&b, "Supported: timer, 100rel\r\n" SE ": ");
+    tb_s(&b, "Supported: timer, 100rel");
+    if (!re)
+        tb_s(&b, ", precondition");
+    tb_s(&b, "\r\n" SE ": ");
     tb_u(&b, re && se_s ? se_s : 1800);
     tb_s(&b, re ? ";refresher=uac" : "");
     tb_s(&b, "\r\nMin-SE: 90\r\nAllow: INVITE,ACK,CANCEL,BYE,NOTIFY,UPDATE,OPTIONS,PRACK,INFO\r\n"
@@ -1607,8 +1624,8 @@ static void ack_send(int for_2xx, const struct sipm *m)
         out_raw(ack_msg, ack_len);
 }
 
-// A request inside the call's dialog without a body: PRACK, UPDATE, BYE.
-static int in_dialog_send(int kind, const char *extra)
+// A request inside the call's dialog: PRACK, UPDATE, BYE; an SDP body or none.
+static int in_dialog_send_body(int kind, const char *extra, const char *body)
 {
     struct tb b;
     struct ctx *t = tx_new(kind, ++call.lcseq);
@@ -1616,7 +1633,12 @@ static int in_dialog_send(int kind, const char *extra)
     req_begin(&b, KIND_METHOD[kind], call.target, t->branch, &call, t->cseq, 0, 1);
     if (extra)
         tb_s(&b, extra);
-    return tx_go(kind, req_end(&b, 1, 0));
+    return tx_go(kind, req_end(&b, 1, body));
+}
+
+static int in_dialog_send(int kind, const char *extra)
+{
+    return in_dialog_send_body(kind, extra, 0);
 }
 
 static void cancel_send(void)
@@ -1713,6 +1735,15 @@ static void timer_read(const struct sipm *m)
         arm(&tm_se, now_ms() + s * 500u);
 }
 
+// Does an SDP carry precondition lines (RFC 3312)? The remote's current state is enough.
+static int has_qos(const char *body, size_t blen)
+{
+    for (size_t i = 0; i + 11 <= blen; i++)
+        if (!memcmp(body + i, "a=curr:qos ", 11))
+            return 1;
+    return 0;
+}
+
 static void invite_provisional(int code, const struct sipm *m, const char *body, size_t blen)
 {
     const struct hdr *rs = hdr_get(m, "RSeq", 0, 0);
@@ -1751,6 +1782,25 @@ static void invite_provisional(int code, const struct sipm *m, const char *body,
         o_begin("prack");
         o_kv_s("sent", r ? "no" : "yes");
         o_end();
+    }
+    if (!again && !reinvite && !precond_update && !tx[K_UPDATE].used && body && blen && has_qos(body, blen)) {
+        // The other side wants preconditions: our local resources are there, so an UPDATE says
+        // so right after the PRACK; the callee alerts once it sees that.
+        struct tb b;
+        static char extra[700];
+        tb_init(&b, extra, sizeof(extra));
+        tb_contact(&b);
+        const char *more = sdp_more;
+        sdp_more = MO_QOS_READY;
+        size_t sl = sdp_build(sdp, sizeof(sdp), 1);
+        sdp_more = more;
+        int sent = sl && in_dialog_send_body(K_UPDATE, extra, sdp) == 0;
+        o_begin("preconditions");
+        o_kv_s("update", sent ? "sent" : "failed");
+        o_kv_u("bytes", (u32)sl);
+        o_end();
+        if (sent)
+            precond_update = 1;
     }
 }
 
@@ -2035,9 +2085,10 @@ static void tx_done(int kind, int code, const struct sipm *m, const char *raw, c
         return invite_final(code, m, body, blen);
     if (kind == K_REGISTER)
         return refresh_answer(code, m, raw);
+    int precond = kind == K_UPDATE && precond_update;
     o_begin(kind == K_SUBSCRIBE ? "subscribe" : kind == K_CANCEL ? "cancel" : kind == K_PRACK ? "prack"
-            : kind == K_UPDATE ? "timer" : "bye");
-    if (kind == K_UPDATE)
+            : kind == K_UPDATE ? (precond ? "preconditions" : "timer") : "bye");
+    if (kind == K_UPDATE && !precond)
         o_kv_s("refresh", "update");
     if (code) {
         o_kv_u("status", (u32)code);
@@ -2052,7 +2103,12 @@ static void tx_done(int kind, int code, const struct sipm *m, const char *raw, c
         if (tm_invite.on) // the INVITE need not wait any longer
             arm(&tm_invite, now_ms());
     } else if (kind == K_UPDATE) {
-        if (code >= 200 && code < 300)
+        if (precond_update) {
+            precond_update = 0;
+            o_begin("preconditions");
+            o_kv_s("update", code >= 200 && code < 300 ? "ok" : "failed");
+            o_end();
+        } else if (code >= 200 && code < 300)
             timer_read(m);
         else if ((code == 0 || code == 408 || code == 481) && cs == CS_ACTIVE)
             bye_send();

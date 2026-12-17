@@ -733,6 +733,15 @@ class CallTest(unittest.TestCase):
         self.assertGreater(self.numbers(out, 'audio capture=pcm frames')['frames'], 0)
         self.assertFalse(os.path.exists(self.ctl_log))          # the card was never opened
 
+    def test_outgoing_preconditions(self):
+        # The network asks for preconditions in its reliable 183: after the PRACK the caller sends
+        # an UPDATE saying its local resources are there; the callee then alerts and answers.
+        out = self.call('-l', '5', call='precond')
+        self.assertRegex(out, r'IMSC preconditions update=sent bytes=\d+\n')
+        self.lines_in(out, 'IMSC preconditions status=200 word=ok', 'IMSC preconditions update=ok',
+                      'IMSC RESULT rc=0 ok')
+        self.assertEqual(self.pcscf.updates, 1)          # the precondition one only: no timer refresh
+
     def test_pcm_socket_instead_of_the_card(self):
         self.pcm_socket(16000, 'wb')
 

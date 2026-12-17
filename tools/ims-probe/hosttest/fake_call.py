@@ -108,6 +108,13 @@ def unpack(payload, wb, octet):
     return cmr, frames
 
 
+QOS_OFFER = ['a=curr:qos local none', 'a=curr:qos remote none', 'a=des:qos mandatory local sendrecv',
+             'a=des:qos mandatory remote sendrecv', 'a=conf:qos remote sendrecv']
+QOS_ANSWER = b'a=curr:qos local none\r\na=curr:qos remote none\r\na=des:qos mandatory local sendrecv\r\n' \
+             b'a=des:qos mandatory remote sendrecv\r\n'
+QOS_READY = b'a=curr:qos remote sendrecv\r\n'
+
+
 def offer_lines(nb_only=False):
     """The media lines ims-call's offer must have, in order (after its c= and t= lines)."""
     wb = ['a=rtpmap:115 AMR-WB/16000', 'a=fmtp:115 octet-align=0; mode-change-capability=2; mode-set=0,1,2',
@@ -116,9 +123,9 @@ def offer_lines(nb_only=False):
           'a=rtpmap:118 AMR/8000', 'a=fmtp:118 octet-align=1; mode-change-capability=2; mode-set=0,2,4,7']
     common = ['b=AS:49', 'b=RS:0', 'b=RR:0', 'a=sendrecv', 'a=ptime:20', 'a=maxptime:240']
     if nb_only:
-        return ['RTP/AVP 117 118 120'] + common + nb + ['a=rtpmap:120 telephone-event/8000']
+        return ['RTP/AVP 117 118 120'] + common + nb + ['a=rtpmap:120 telephone-event/8000'] + QOS_OFFER
     return (['RTP/AVP 115 116 117 118 119 120'] + common + wb + nb +
-            ['a=rtpmap:119 telephone-event/16000', 'a=rtpmap:120 telephone-event/8000'])
+            ['a=rtpmap:119 telephone-event/16000', 'a=rtpmap:120 telephone-event/8000'] + QOS_OFFER)
 
 
 class CallNet(fake_ims.Pcscf):
@@ -373,7 +380,7 @@ class CallNet(fake_ims.Pcscf):
                                 % (c['port-s'], tcp, re.escape(ICSI)), req.one('contact')) is not None, 'INVITE: Contact')
         want = {'accept-contact': '*;' + ICSI, 'p-preferred-identity': '<%s>' % self.impu,
                 'p-preferred-service': 'urn:urn-7:3gpp-service.ims.icsi.mmtel', 'p-early-media': 'supported',
-                'supported': 'timer, 100rel', SE.lower(): '1800', 'min-se': '90',
+                'supported': 'timer, 100rel, precondition', SE.lower(): '1800', 'min-se': '90',
                 'allow': 'INVITE,ACK,CANCEL,BYE,NOTIFY,UPDATE,OPTIONS,PRACK,INFO',
                 'accept': 'application/sdp,application/3gpp-ims+xml', 'content-type': 'application/sdp'}
         for name, value in want.items():
@@ -414,6 +421,12 @@ class CallNet(fake_ims.Pcscf):
             reliable = self.dialog_lines() + ['Require: 100rel', 'RSeq: 7', 'Content-Type: application/sdp']
             self.after(0.1, lambda: self.inv_reply(183, 'In Progress', reliable, self.sdp_answer()))
             self.after(0.2, lambda: self.inv_reply(183, 'In Progress', reliable, self.sdp_answer()))
+        if self.call == 'precond':      # 183 with preconditions; 180 and 200 only after the UPDATE
+            reliable = self.dialog_lines() + ['Require: 100rel, precondition', 'RSeq: 7',
+                                              'Content-Type: application/sdp']
+            self.after(0.1, lambda: self.inv_reply(183, 'In Progress', reliable,
+                                                  self.sdp_answer() + QOS_ANSWER))
+            return
         self.after(0.3, lambda: self.inv_reply(180, 'Ringing', self.dialog_lines()))
         if self.close == 'ringing':
             self.after(0.5, lambda: self.close_tcp(self.inv_conn))
@@ -466,8 +479,14 @@ class CallNet(fake_ims.Pcscf):
     def on_update(self, req, send):
         self.updates += 1
         self.in_dialog(req, 'UPDATE')
-        self.check(req.one(SE.lower()) == '%d;refresher=uac' % self.timer and req.one('supported') == 'timer' and
-                   not req.body, 'UPDATE: the timer')
+        if req.body:                    # the caller's preconditions: its local resources are there
+            self.check(b'a=curr:qos local sendrecv' in req.body, 'UPDATE: the local precondition')
+            send(self.reply(req, 200, 'OK', ['Content-Type: application/sdp'], self.sdp_answer() + QOS_READY))
+            self.after(0.1, lambda: self.inv_reply(180, 'Ringing', self.dialog_lines()))
+            self.after(0.2, self.answer)
+            return
+        self.check(req.one(SE.lower()) == '%d;refresher=uac' % self.timer and req.one('supported') == 'timer',
+                   'UPDATE: the timer')
         self.check(req.one('contact').startswith('<' + self.ue_contact + '>'), 'UPDATE: Contact')
         send(self.reply(req, 200, 'OK', ['%s: %d;refresher=uac' % (SE, self.timer), 'Require: timer',
                                          'Contact: <%s>' % CALLEE]))
