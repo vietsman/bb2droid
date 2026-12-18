@@ -38,5 +38,10 @@ Ported and host-tested: the mode model, enter/exit/power/backoff
 evaluation with the per-core level cache, the registry's cheapest-mode
 policy, the enter/exit sequencer (`CLprm_enter`/`CLprm_exit`, including
 the refcount edges and the shrinking sleep duration) and the legacy
-solver (`sleep_legacy_solver_fcn`).  Not yet ported: the extracted mode
-tables, the RPM/MPM platform layer, and the Android service around it.
+solver (`sleep_legacy_solver_fcn`).
+
+Extracted from the binary into `src/bb10_modes.c`: all 13 LPRs readable
+in the image, their 21 hardware modes with latency, power and backoff
+providers, action addresses and flags, and the 16 composite sleep-set
+recipes.  Not yet ported: the action functions behind those addresses,
+the RPM/MPM platform layer, and the Android service around it.

@@ -119,8 +119,31 @@ platform layers hold everything OS-specific.
 1. Engine model and registry policy, host-tested.  **Done**.
 2. Enter/exit sequencing and the legacy solver, host-tested.  **Done**.
 3. Mode tables: every LPR/mode with its latency, power and action.
+   **Extracted**: 13 LPRs, 21 hardware modes, 16 recipes
+   (`src/bb10_modes.c`); the action functions are not ported yet.
 4. Android platform layer: MMIO, interrupts, idle callout.
 5. Kernel glue and on-phone validation against BB10 measurements.
+
+## Mode table extraction
+
+`CLprRegistry_registerLpr` (0x26e8c) walks each LPR's mode array with a
+100-byte stride, so an LPR descriptor is `{name, mode_count, modes,
+core_mask}` and a mode record holds `name` at +0x00, power at
++0x0c/+0x10/+0x14, enter at +0x18/+0x1c/+0x20, exit at
++0x24/+0x28/+0x2c, the enter and exit actions at +0x30/+0x34, backoff at
++0x38/+0x3c/+0x40, flags at +0x44, the lock id at +0x48, the enable and
+disable bytes at +0x50/+0x51 and the parent LPR at +0x60.
+
+The composite recipes are `{recipe string, component count}` entries of
+the synth LPRs; the components are resolved from the dotted names in the
+string itself by `CLprm_addIfComponentMode` (0x289ac).
+
+The LPR list is complete for the readable image except that
+0x4fa00-0x50b00 could not be read through the provider.  The LPRs
+referenced by recipes but missing from the table (`pxo`, `vdd_dig_svs`,
+`cpu_vdd0/1`) are exactly those expected there or not defined on this
+build; `tests/modes_test.c` pins that set so a future read of the gap
+shows up as a test change, not a silent one.
 
 ## Honesty note
 
