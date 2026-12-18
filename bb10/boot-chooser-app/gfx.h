@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright The bb2droid Authors */
-/* Boot Chooser app — software drawing on a 32-bit framebuffer. Pixels are 0xXXRRGGBB in a uint32_t, which
+/* Android Switcher app — software drawing on a 32-bit framebuffer. Pixels are 0xXXRRGGBB in a uint32_t, which
  * is SCREEN_FORMAT_RGBX8888 in memory on the (little-endian) device and what the host test writes to PPM. */
 #ifndef GFX_H
 #define GFX_H

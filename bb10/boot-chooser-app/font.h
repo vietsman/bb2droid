@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright The bb2droid Authors */
-/* Boot Chooser app — bitmap font tables. This header only declares the table layout and is project code.
+/* Android Switcher app — bitmap font tables. This header only declares the table layout and is project code.
  * The glyph data it declares (font_data.c, generated at build time by make-font.py and not kept in the repository)
  * is derived from the DejaVu Sans and DejaVu Sans Bold fonts of the DejaVu Fonts project
  * (https://dejavu-fonts.github.io/). That data is not under the Apache licence above: it is covered by the

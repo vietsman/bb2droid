@@ -526,7 +526,7 @@ least recently used evicted but never the one on screen, all dropped when the la
 user closes); RGB1 reads the IOVA.  On by default (`q20_display_iommu=off` keeps the carveout
 path), but on the phone the system stays at the boot picture with it on (hwcomposer exits with
 status 1 until SurfaceFlinger is killed), so it must be kept off until that is fixed.  Patch
-0158 maps with proper access attributes and logs the flip failures for the next trace.
+0159 maps with proper access attributes and logs the flip failures for the next trace.
 
 ### Slower polls while the screen is blanked (test configuration, not run on a phone yet)
 

@@ -48,7 +48,7 @@ if [ -f "$B" ]; then
 	MF=$(unzip -p "$B" META-INF/MANIFEST.MF)
 	for l in "Package-Name: org.bb2droid.bootchooser" "Package-Id: testDev_bootchooser0e27d4af" "Application-Development-Mode: true" \
 		"Entry-Point: app/native/boot-chooser-app" "Entry-Point-Icon: native/icon.png" "Entry-Point-System-Actions: run_native" \
-		"Package-Version: 1.2.0.3" "Application-Name: Boot Chooser" \
+		"Package-Version: 1.2.0.3" "Application-Name: Android Switcher" \
 		"Application-Description: Switch from BB10 to Android, follow every step, and choose what starts at boot."; do
 		echo "$MF" | grep -qx "$l" && ok "$l" || bad "not in the manifest: $l"
 	done

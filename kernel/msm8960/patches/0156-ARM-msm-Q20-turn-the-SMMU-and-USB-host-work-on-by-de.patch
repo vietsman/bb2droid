@@ -43,15 +43,14 @@ index a62cb3f..7e278a0 100644
  
  /*
 - * q20_display_iommu=on: board-q20-display.c gives the MDP SMMUs to its
-+ * q20_display_iommu: board-q20-display.c gives the MDP SMMUs to its
++ * q20_display_iommu=on: board-q20-display.c gives the MDP SMMUs to its
   * display buffers (identity-mapped) instead of leaving them unused.  The
   * switch lives here with the other SMMU plumbing; the display file only
 - * asks q20_display_iommu_wanted().
-+ * asks q20_display_iommu_wanted().  On by default; =off keeps the carveout
-+ * path.
++ * asks q20_display_iommu_wanted().  Off by default: with it on no 4 MiB
++ * scan-out carveouts are made, and gralloc.q20ion asks for their ION heaps.
   */
--static bool q20_display_iommu;
-+static bool q20_display_iommu = true;
+ static bool q20_display_iommu;
  
  int q20_display_iommu_wanted(void)
  {
