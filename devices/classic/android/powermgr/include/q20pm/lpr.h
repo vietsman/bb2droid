@@ -13,18 +13,19 @@
  *
  * An LPR ("low power resource", for example "rpm") owns modes, each an
  * LPRM ("low power resource mode", for example "rpm.handshake").  The
- * registry keeps them, tracks which are enabled per core, and caches the
- * cheapest mode of a core by enter+exit latency.  A mode is either a leaf
- * with its own latency and power, or a container whose values are the sum
- * over its components.
+ * registry keeps them, tracks which are enabled per core, caches the
+ * cheapest mode of a core by enter+exit latency, and the solver picks
+ * the modes to enter for a sleep.
  *
  * Field roles were read from these functions:
- *   CLpr_createSynth                       0x266b4  LPR = {name, mode_count, modes, ...}
- *   CLpr_getEnterLatency / getExitLatency   0x27ac0 / 0x27be8
- *   CLpr_getPower                          0x27e48
- *   CLpr_enter                             0x27f68  enter action at mode+0x30
+ *   CLpr_createSynth                        0x266b4  LPR = {name, mode_count, modes, ...}
+ *   CLprm_getEnterLatency / getExitLatency   0x27ac0 / 0x27be8
+ *   CLprm_getPower                          0x27e48
+ *   CLprm_getBackOffTime                    0x27d10
+ *   CLprm_enter / CLprm_exit                0x27f68 / 0x280dc
  *   CLprRegistry_updateMinLatencyEnabledMode 0x27264
- *   CLprRegistry_getMinEnabledModeLatency   0x273ac
+ *   CLprRegistry_getMinEnabledModeLatency    0x273ac
+ *   sleep_legacy_solver_fcn                 0x292f0
  *
  * This is a behavioural model, not a byte-for-byte image of the QNX
  * structures: the port must produce the same decisions, not the same
@@ -49,24 +50,35 @@ struct q20pm_provider {
 /*
  * Per-core memo of a provider's result for one level, as kept at +0x5c in
  * the binary.  CLprm_getEnterLatency indexes it as level[core],
- * latency[core+2]; exit and power use the same block at higher slots.
+ * latency[core+2]; exit, backoff and power use the same block at higher
+ * slots.
  */
 struct q20pm_latency_cache {
 	uint32_t level[Q20PM_CORES];
 	q20pm_tick_t enter[Q20PM_CORES];
 	q20pm_tick_t exit[Q20PM_CORES];
+	q20pm_tick_t backoff[Q20PM_CORES];
 	uint32_t power[Q20PM_CORES];
 };
+
+struct q20pm_lpr;
+
+/* Mode flags at +0x44 (word 0x11). */
+#define Q20PM_MODE_ALWAYS   0x1u /* act on every enter/exit, ignore refcount */
+#define Q20PM_MODE_NO_LOCK  0x2u /* do not take lock_id around the action */
 
 struct q20pm_mode {
 	const char *name;
 
-	/* Enter and exit latency providers. */
+	/* Enter, exit, power and backoff providers. */
 	struct q20pm_provider enter_latency;
 	struct q20pm_provider exit_latency;
-
-	/* Power provider. */
 	struct q20pm_provider power;
+	struct q20pm_provider backoff;
+
+	/* +0x38: 0 uses the exit provider as the backoff time, otherwise
+	 * the backoff provider.  See CLprm_getBackOffTime. */
+	uint32_t backoff_selector;
 
 	/* Container support: a mode with components sums over them. */
 	const struct q20pm_mode *const *components;
@@ -76,9 +88,39 @@ struct q20pm_mode {
 	 * this mode; NULL when the mode does not cache. */
 	struct q20pm_latency_cache *cache;
 
-	/* Enter action, called with the remaining sleep duration. */
+	/* Enter action, called with the remaining sleep duration (+0x30). */
 	void (*enter)(q20pm_tick_t duration);
+
+	/* Exit action (+0x34). */
+	void (*exit)(void);
+
+	/* Enter/exit bookkeeping, from CLprm_enter/CLprm_exit. */
+	uint32_t flags;              /* +0x44 */
+	uint32_t lock_id;            /* +0x48 */
+	int32_t refcount;            /* +0x4c */
+	q20pm_tick_t last_enter;     /* +0x54 */
+	uint32_t enter_count;        /* +0x58 */
+	struct q20pm_lpr *parent;    /* LPR this mode belongs to */
+
+	/* Entered-component stack (CLprm +0x10, count +0x3c) and the
+	 * remaining duration (+0x14). */
+	struct q20pm_mode **entered;
+	size_t entered_count;
+	q20pm_tick_t duration;
 };
+
+/*
+ * Platform hooks.  The Android layer overrides them; the host default
+ * uses a settable tick counter and no-op locks.
+ */
+q20pm_tick_t q20pm_timetick(void);
+void q20pm_set_timetick(q20pm_tick_t (*fn)(void));
+void q20pm_lock(uint32_t lock_id);
+void q20pm_unlock(uint32_t lock_id);
+void q20pm_set_lock_hooks(void (*lock)(uint32_t), void (*unlock)(uint32_t));
+
+/* Logging hook, one line per event; the level is the BB10 verbosity. */
+void q20pm_set_log_hook(void (*fn)(int level, const char *message));
 
 /*
  * The core the calling thread runs on.  The binary uses
@@ -95,12 +137,28 @@ q20pm_tick_t q20pm_mode_enter_latency(struct q20pm_mode *mode, uint32_t x,
 				     uint32_t level);
 q20pm_tick_t q20pm_mode_exit_latency(struct q20pm_mode *mode, uint32_t x,
 				    uint32_t level);
+q20pm_tick_t q20pm_mode_backoff(struct q20pm_mode *mode, uint32_t x,
+			       uint32_t level);
 int32_t q20pm_mode_power(struct q20pm_mode *mode, uint32_t x, uint32_t level);
+
+/*
+ * Enter (CLprm_enter 0x27f68) or exit (CLprm_exit 0x280dc) every component
+ * of mode, in order or reverse order.  Each component's action runs when
+ * its refcount crosses zero on enter or one on exit, unless the mode has
+ * Q20PM_MODE_ALWAYS.  The duration passed to enter actions shrinks by the
+ * time spent so far.
+ */
+void q20pm_mode_enter(struct q20pm_mode *mode, q20pm_tick_t duration);
+void q20pm_mode_exit(struct q20pm_mode *mode);
 
 struct q20pm_registry;
 
 struct q20pm_lpr {
 	const char *name;
+
+	/* LPR +0x0c: counter read by CLprm_enter/CLprm_exit to decide
+	 * whether a mode's timestamp is updated. */
+	uint32_t counter;
 
 	/* Cores on which this LPR is enabled (LPR +0x40 in the binary). */
 	uint32_t core_mask;

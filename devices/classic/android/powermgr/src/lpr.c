@@ -17,6 +17,63 @@ void q20pm_set_current_core(unsigned int core)
 	current_core = core;
 }
 
+static q20pm_tick_t (*timetick_fn)(void);
+static void (*lock_fn)(uint32_t lock_id);
+static void (*unlock_fn)(uint32_t lock_id);
+static void (*log_fn)(int level, const char *message);
+
+static q20pm_tick_t default_timetick(void)
+{
+	static q20pm_tick_t tick;
+
+	return tick++;
+}
+
+q20pm_tick_t q20pm_timetick(void)
+{
+	return timetick_fn != NULL ? timetick_fn() : default_timetick();
+}
+
+void q20pm_set_timetick(q20pm_tick_t (*fn)(void))
+{
+	timetick_fn = fn;
+}
+
+void q20pm_lock(uint32_t lock_id)
+{
+	if (lock_fn != NULL)
+		lock_fn(lock_id);
+}
+
+void q20pm_unlock(uint32_t lock_id)
+{
+	if (unlock_fn != NULL)
+		unlock_fn(lock_id);
+}
+
+void q20pm_set_lock_hooks(void (*lock)(uint32_t), void (*unlock)(uint32_t))
+{
+	lock_fn = lock;
+	unlock_fn = unlock;
+}
+
+void q20pm_set_log_hook(void (*fn)(int level, const char *message))
+{
+	log_fn = fn;
+}
+
+static void log_mode(int level, const char *event,
+		     const struct q20pm_mode *mode)
+{
+	char message[160];
+
+	if (log_fn == NULL)
+		return;
+	snprintf(message, sizeof(message), "%s (lprm: \"%s\")", event,
+		 mode->name != NULL ? mode->name : "?");
+	log_fn(level, message);
+}
+
 static void fail(const char *what)
 {
 	fprintf(stderr, "q20pm: %s\n", what);
@@ -37,7 +94,7 @@ static q20pm_tick_t provider_value(const struct q20pm_provider *provider,
 	return provider->fn(provider->coeffs, x);
 }
 
-enum cache_slot { SLOT_ENTER, SLOT_EXIT, SLOT_POWER };
+enum cache_slot { SLOT_ENTER, SLOT_EXIT, SLOT_BACKOFF, SLOT_POWER };
 
 /*
  * One component's contribution to a container's total.  Mirrors the
@@ -61,6 +118,8 @@ static q20pm_tick_t component_value(struct q20pm_mode *component,
 			return cache->enter[core];
 		case SLOT_EXIT:
 			return cache->exit[core];
+		case SLOT_BACKOFF:
+			return cache->backoff[core];
 		case SLOT_POWER:
 			return cache->power[core];
 		}
@@ -74,6 +133,9 @@ static q20pm_tick_t component_value(struct q20pm_mode *component,
 			break;
 		case SLOT_EXIT:
 			cache->exit[core] = value;
+			break;
+		case SLOT_BACKOFF:
+			cache->backoff[core] = value;
 			break;
 		case SLOT_POWER:
 			cache->power[core] = value;
@@ -128,6 +190,35 @@ q20pm_tick_t q20pm_mode_exit_latency(struct q20pm_mode *mode, uint32_t x,
 	return sum;
 }
 
+/*
+ * CLprm_getBackOffTime 0x27d10: the time the AP will need after the wake
+ * interrupt before it can run again.  Per component, backoff_selector
+ * chooses between the exit provider and the backoff provider.
+ */
+q20pm_tick_t q20pm_mode_backoff(struct q20pm_mode *mode, uint32_t x,
+			       uint32_t level)
+{
+	q20pm_tick_t sum = 0;
+	size_t i;
+
+	if (mode == NULL)
+		fail("backoff of a null mode");
+	if (q20pm_current_core() >= Q20PM_CORES)
+		fail("backoff on an unknown core");
+	if (q20pm_mode_has_constant_latencies(mode))
+		return provider_value(&mode->backoff, x);
+	for (i = 0; i < mode->component_count; i++) {
+		struct q20pm_mode *component = (struct q20pm_mode *)mode->components[i];
+		const struct q20pm_provider *provider;
+
+		provider = component->backoff_selector == 0
+				   ? &component->exit_latency
+				   : &component->backoff;
+		sum += component_value(component, provider, x, level, SLOT_BACKOFF);
+	}
+	return sum;
+}
+
 int32_t q20pm_mode_power(struct q20pm_mode *mode, uint32_t x, uint32_t level)
 {
 	int32_t sum = 0;
@@ -137,6 +228,14 @@ int32_t q20pm_mode_power(struct q20pm_mode *mode, uint32_t x, uint32_t level)
 		fail("power of a null mode");
 	if (q20pm_current_core() >= Q20PM_CORES)
 		fail("power on an unknown core");
+	/*
+	 * CLprm_getPower 0x27e48 sums the power of the component list.  A
+	 * leaf has no components, and a mode that always scored zero could
+	 * never be chosen by the solver, so a leaf's power is its own
+	 * provider value - the same shape as the latency getters.
+	 */
+	if (mode->component_count == 0)
+		return (int32_t)provider_value(&mode->power, x);
 	for (i = 0; i < mode->component_count; i++) {
 		struct q20pm_mode *component = (struct q20pm_mode *)mode->components[i];
 
@@ -238,4 +337,108 @@ uint32_t q20pm_registry_min_enabled_latency(struct q20pm_registry *registry,
 	}
 	(void)found;
 	return min;
+}
+
+/*
+ * CLprm_enter 0x27f68.  Walk the components in order, record each on the
+ * entered stack, and run its enter action when it is the outermost entry
+ * (refcount reaches zero) or when the mode is flagged Q20PM_MODE_ALWAYS.
+ * The duration handed to each action is the sleep duration reduced by
+ * the time the previous actions took.
+ */
+void q20pm_mode_enter(struct q20pm_mode *mode, q20pm_tick_t duration)
+{
+	q20pm_tick_t start = q20pm_timetick();
+	size_t i;
+
+	if (mode == NULL)
+		fail("enter of a null mode");
+	if (mode->entered == NULL && mode->component_count > 0)
+		fail("enter without a bookkeeping stack");
+	mode->duration = duration;
+	for (i = 0; i < mode->component_count; i++) {
+		struct q20pm_mode *component = (struct q20pm_mode *)mode->components[i];
+		uint32_t flags = component->flags;
+		uint32_t parent_counter = component->parent != NULL
+						  ? component->parent->counter
+						  : 0;
+		bool always = (flags & Q20PM_MODE_ALWAYS) != 0;
+		bool no_lock = (flags & Q20PM_MODE_NO_LOCK) != 0;
+
+		mode->entered[i] = component;
+		mode->entered_count = i + 1;
+		if (always || --component->refcount == 0) {
+			if (!no_lock)
+				q20pm_lock(component->lock_id);
+			if (!always || ((parent_counter - 1) & parent_counter) == 0) {
+				component->enter_count++;
+				component->last_enter = q20pm_timetick();
+			}
+			{
+				q20pm_tick_t elapsed =
+					q20pm_timetick() - start;
+				uint32_t remaining = mode->duration;
+
+				if (remaining < elapsed) {
+					log_mode(2, "Adjust duration skipped",
+						 component);
+				} else {
+					uint32_t next = remaining - elapsed;
+
+					mode->duration = next;
+					if (remaining < next)
+						fail("duration overflow");
+				}
+			}
+			start = q20pm_timetick();
+			log_mode(3, "Mode entering", component);
+			if (component->enter != NULL)
+				component->enter(mode->duration);
+			if (!no_lock)
+				q20pm_unlock(component->lock_id);
+		}
+	}
+}
+
+/*
+ * CLprm_exit 0x280dc.  Walk the entered stack in reverse, run each exit
+ * action when the refcount returns to one (or always), and clear the
+ * stack entries.  The count itself is the mode count and is not reset,
+ * exactly as in the binary; cleared entries are skipped.
+ */
+void q20pm_mode_exit(struct q20pm_mode *mode)
+{
+	int i;
+
+	if (mode == NULL)
+		fail("exit of a null mode");
+	for (i = (int)mode->entered_count - 1; i >= 0; i--) {
+		struct q20pm_mode *component = mode->entered[i];
+		uint32_t flags;
+		uint32_t parent_counter;
+		bool always;
+		bool no_lock;
+
+		if (component == NULL)
+			continue;
+		flags = component->flags;
+		parent_counter = component->parent != NULL
+					  ? component->parent->counter
+					  : 0;
+		always = (flags & Q20PM_MODE_ALWAYS) != 0;
+		no_lock = (flags & Q20PM_MODE_NO_LOCK) != 0;
+		log_mode(4, "Mode exiting", component);
+		if (always || ++component->refcount == 1) {
+			if (!no_lock)
+				q20pm_lock(component->lock_id);
+			if (component->exit != NULL)
+				component->exit();
+			if (((parent_counter - 1) & parent_counter) == 0 || !always)
+				component->last_enter =
+					q20pm_timetick() - component->last_enter;
+			if (!no_lock)
+				q20pm_unlock(component->lock_id);
+		}
+		mode->entered[i] = NULL;
+	}
 }

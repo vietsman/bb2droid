@@ -116,10 +116,8 @@ platform layers hold everything OS-specific.
 
 ## Milestones
 
-1. Engine model and registry policy, host-tested.  **Done** (first
-   slice in `devices/classic/android/powermgr`).
-2. Mode solver and enter/exit sequencing, transcribed from
-   `CLprm_enter`/`CLprm_exit` and the sleep solver.
+1. Engine model and registry policy, host-tested.  **Done**.
+2. Enter/exit sequencing and the legacy solver, host-tested.  **Done**.
 3. Mode tables: every LPR/mode with its latency, power and action.
 4. Android platform layer: MMIO, interrupts, idle callout.
 5. Kernel glue and on-phone validation against BB10 measurements.

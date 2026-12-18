@@ -4,14 +4,21 @@ CC ?= cc
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O2 -Iinclude
 BUILD := build
 
-all: $(BUILD)/lpr_test
+TESTS := $(BUILD)/lpr_test $(BUILD)/engine_test
+
+all: $(TESTS)
 
 $(BUILD)/lpr_test: src/lpr.c tests/lpr_test.c include/q20pm/lpr.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ src/lpr.c tests/lpr_test.c
 
-test: $(BUILD)/lpr_test
+$(BUILD)/engine_test: src/lpr.c src/solver.c tests/engine_test.c include/q20pm/lpr.h include/q20pm/solver.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -o $@ src/lpr.c src/solver.c tests/engine_test.c
+
+test: $(TESTS)
 	./$(BUILD)/lpr_test
+	./$(BUILD)/engine_test
 
 clean:
 	rm -rf $(BUILD)

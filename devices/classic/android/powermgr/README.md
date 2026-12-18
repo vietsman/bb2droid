@@ -34,7 +34,9 @@ layer replaces.
 
 ## Status
 
-Ported and host-tested: the mode model, enter/exit/power evaluation
-with the per-core level cache, and the registry's cheapest-mode policy.
-Not yet ported: the mode solver, the enter/exit sequencing, the RPM and
-MPM platform layer, and the Android service around it.
+Ported and host-tested: the mode model, enter/exit/power/backoff
+evaluation with the per-core level cache, the registry's cheapest-mode
+policy, the enter/exit sequencer (`CLprm_enter`/`CLprm_exit`, including
+the refcount edges and the shrinking sleep duration) and the legacy
+solver (`sleep_legacy_solver_fcn`).  Not yet ported: the extracted mode
+tables, the RPM/MPM platform layer, and the Android service around it.
