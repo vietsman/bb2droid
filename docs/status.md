@@ -120,7 +120,7 @@ telephony and the test kernel. No other row needs a SIM.
 
 | Feature | State | Observed | Notes |
 |---|---|---|---|
-| Battery level, voltage, temperature, presence | working | device | Read-out matched BB10's |
+| Battery level, voltage, temperature, presence | working | device | Read-out matched BB10's.  The development boot configurations also hand charging to the kernel's BB10-equivalent control (`q20_chg=stock`, test kernel: stock temperature bands, end of charge, safety limits); not yet tried with a charger |
 | Charging | partly | device | The battery charges: the charger keeps running on the limits BB10 left in the PMIC |
 | Charging control | not working | | Linux does not program the charger and applies no temperature bands. Not shown to be safe for long, unattended charging. The intended limits are tabulated in `devices/classic/hardware/charge-limits.tsv` |
 | Low-voltage and over-temperature shutdown | untested | not verified | Implemented in the battery and thermal board code; never triggered |
