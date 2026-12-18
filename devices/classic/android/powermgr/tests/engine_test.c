@@ -76,14 +76,14 @@ static struct q20pm_mode m1 = {
 	.name = "m1",
 	.enter_latency = { .tag = 1, .constant = 10 },
 	.exit_latency = { .tag = 1, .constant = 5 },
-	.power = { .tag = 1, .constant = 100 },
+	.power = { .tag = 0, .constant = 100 },
 	.latency_flags = Q20PM_LAT_ALL_CONSTANT,
 };
 static struct q20pm_mode m2 = {
 	.name = "m2",
 	.enter_latency = { .coeffs = &last_x, .tag = 2, .fn = record_x },
 	.exit_latency = { .tag = 1, .constant = 10 },
-	.power = { .tag = 1, .constant = 300 },
+	.power = { .tag = 0, .constant = 300 },
 	.latency_flags = Q20PM_LAT_EXIT_CONSTANT | Q20PM_LAT_BACKOFF_CONSTANT,
 	.backoff_selector = 1,
 	.backoff = { .tag = 1, .constant = 77 },
@@ -92,7 +92,7 @@ static struct q20pm_mode m3 = {
 	.name = "m3",
 	.enter_latency = { .tag = 1, .constant = 5 },
 	.exit_latency = { .tag = 1, .constant = 5 },
-	.power = { .tag = 1, .constant = 50 },
+	.power = { .tag = 0, .constant = 50 },
 	.latency_flags = Q20PM_LAT_ALL_CONSTANT,
 };
 

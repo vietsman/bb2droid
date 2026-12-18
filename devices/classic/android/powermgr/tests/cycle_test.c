@@ -54,15 +54,15 @@ static void exit_c(void) { trace_add('c'); }
 
 static struct q20pm_mode ca = {
 	.name = "a", .enter = enter_a, .exit = exit_a, .refcount = 1,
-	.power = { .tag = 1, .constant = 200 },
+	.power = { .tag = 0, .constant = 200 },
 };
 static struct q20pm_mode cb = {
 	.name = "b", .enter = enter_b, .exit = exit_b, .refcount = 1,
-	.power = { .tag = 1, .constant = 100 },
+	.power = { .tag = 0, .constant = 100 },
 };
 static struct q20pm_mode cc = {
 	.name = "c", .enter = enter_c, .exit = exit_c, .refcount = 1,
-	.power = { .tag = 1, .constant = 50 },
+	.power = { .tag = 0, .constant = 50 },
 };
 
 static const struct q20pm_mode *deep_components[] = { &ca, &cb };

@@ -62,7 +62,7 @@ static struct q20pm_mode leaf_c = {
 /* leaf_c has no enter action, so its power is the constant in coeffs. */
 static struct q20pm_mode power_constant = {
 	.name = "power_constant",
-	.power = { .coeffs = (const void *)42u },
+	.power = { .tag = 0, .constant = 42 },
 };
 
 static const struct q20pm_mode *power_components[] = { &power_constant };

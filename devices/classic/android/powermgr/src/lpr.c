@@ -101,6 +101,20 @@ static q20pm_tick_t provider_value(const struct q20pm_provider *provider,
 	}
 }
 
+/*
+ * Power values use another encoding than latencies (CLprm_getPower
+ * 0x27e48): tag 0 carries the constant in the function slot, anything
+ * else calls fn(coeffs, x).
+ */
+static int32_t power_value(const struct q20pm_provider *provider, uint32_t x)
+{
+	if (provider->tag == 0)
+		return (int32_t)provider->constant;
+	if (provider->fn == NULL)
+		fail("power provider without function");
+	return (int32_t)provider->fn(provider->coeffs, x);
+}
+
 enum cache_slot { SLOT_ENTER, SLOT_EXIT, SLOT_BACKOFF, SLOT_POWER };
 
 /*
@@ -131,7 +145,8 @@ static q20pm_tick_t component_value(struct q20pm_mode *component,
 			return cache->power[core];
 		}
 	}
-	value = provider_value(provider, x);
+	value = slot == SLOT_POWER ? (q20pm_tick_t)power_value(provider, x)
+				   : provider_value(provider, x);
 	if (cache != NULL && level != 0) {
 		cache->level[core] = level;
 		switch (slot) {
@@ -243,20 +258,12 @@ int32_t q20pm_mode_power(struct q20pm_mode *mode, uint32_t x, uint32_t level)
 	 * provider value - the same shape as the latency getters.
 	 */
 	if (mode->component_count == 0)
-		return (int32_t)provider_value(&mode->power, x);
+		return power_value(&mode->power, x);
 	for (i = 0; i < mode->component_count; i++) {
 		struct q20pm_mode *component = (struct q20pm_mode *)mode->components[i];
 
-		/*
-		 * CLprm_getPower guards the power provider on the enter
-		 * action at mode+0x30: without one, the provider carries a
-		 * constant power in coeffs, otherwise it is evaluated.
-		 */
-		if (component->enter == NULL)
-			sum += (int32_t)(uintptr_t)component->power.coeffs;
-		else
-			sum += (int32_t)component_value(component, &component->power,
-						       x, level, SLOT_POWER);
+		sum += (int32_t)component_value(component, &component->power, x,
+					       level, SLOT_POWER);
 	}
 	return sum;
 }
