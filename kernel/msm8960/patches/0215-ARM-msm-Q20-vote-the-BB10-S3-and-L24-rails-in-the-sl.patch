@@ -1,0 +1,49 @@
+From ca9b676cfdae3ad5b5af78bb7d2d7995f415bb50 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 21:10:50 +0000
+Subject: [PATCH] ARM: msm: Q20: vote the BB10 S3 and L24 rails in the sleep
+ set
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/mach-msm/board-q20-suspend.c | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-suspend.c b/arch/arm/mach-msm/board-q20-suspend.c
+index bf8361b..4ce5a39 100644
+--- a/arch/arm/mach-msm/board-q20-suspend.c
++++ b/arch/arm/mach-msm/board-q20-suspend.c
+@@ -652,7 +652,7 @@ int q20_suspend_sleep_extra_count(void)
+ 	int extra = q20_rpminv ? 3 : 0;
+ 
+ 	if (q20_bb10_set)
+-		extra += 2 + 12 + 29 + 4;	/* S1 pair, ARB arrays, clocks */
++		extra += 2 + 12 + 29 + 4 + 4;	/* S1 pair, ARB arrays, clocks, S3+L24 pairs */
+ 	else if (q20_fabsleep)
+ 		extra += 3;
+ 	return extra;
+@@ -674,12 +674,20 @@ int q20_suspend_sleep_extra(struct msm_rpm_iv_pair *req, int max)
+ 		req[n++].value = 0xffffffff;
+ 	}
+ 	if (q20_bb10_set) {
+-		if (max < n + 2 + 12 + 29 + 4)
++		if (max < n + 2 + 12 + 29 + 4 + 4)
+ 			return -EINVAL;
+ 		req[n].id = MSM_RPM_ID_PM8921_S1_0;
+ 		req[n++].value = 0x0092b128;
+ 		req[n].id = MSM_RPM_ID_PM8921_S1_0 + 1;
+ 		req[n++].value = 0x069323e8;
++		req[n].id = MSM_RPM_ID_PM8921_S3_0;
++		req[n++].value = 0x0088339c;
++		req[n].id = MSM_RPM_ID_PM8921_S3_0 + 1;
++		req[n++].value = 0x04800401;
++		req[n].id = MSM_RPM_ID_PM8921_L24_0;
++		req[n++].value = 0x008b71b0;
++		req[n].id = MSM_RPM_ID_PM8921_L24_0 + 1;
++		req[n++].value = 0x00000401;
+ 		for (i = 0; i < ARRAY_SIZE(q20_bb10_apps_arb); i++) {
+ 			req[n].id = MSM_RPM_ID_APPS_FABRIC_ARB_0 + i;
+ 			req[n++].value = q20_bb10_apps_arb[i];
+-- 
+2.7.4
+
