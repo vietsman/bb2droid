@@ -85,9 +85,9 @@ changing the component.
     assumptions. Operating a device as it is (the charger within BB10's own limits, the
     clocks needed to run Android) is not a change of its behaviour.
 14. **Port BB10's drivers before changing Android's.** When the hardware needs a behaviour
-    Android does not have, the first choice is to bring BB10's own driver behaviour over
-    (its sequences, its register values, its state machine), not to reshape an Android
-    driver into a replica of it by guesswork.
+    Android does not have, or has only an inadequate equivalent of, the first choice is to
+    bring BB10's own driver behaviour over (its sequences, its register values, its state
+    machine), not to reshape an Android driver into a replica of it by guesswork.
 
 ## Build
 
