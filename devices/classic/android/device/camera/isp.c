@@ -226,6 +226,7 @@ struct q20_rowsrc {
     int sw, sh;        /* source grid size */
     int ow, oh;        /* output size */
     int next;          /* next output line */
+    int yuv;           /* 1: the source is YUYV (the VFE's ISP path): no Bayer stage */
 
     /* Unpacked raw lines (with one mirrored pixel on each side), tagged by raw line number. */
     uint16_t *lines[LINE_CACHE];
@@ -429,6 +430,18 @@ int q20_rowsrc_new(struct q20_rowsrc **out, const struct q20_raw *raw, const str
     s->raw = *raw;
     s->crop = c;
     s->tone = tone;
+    if (raw->packing == Q20_YUV422) {   /* the VFE's ISP path: YUYV in, RGB out, no demosaic or tone */
+        s->yuv = 1;
+        s->ow = out_w;
+        s->oh = out_h;
+        s->out = malloc((size_t)out_w * 3);
+        if (s->out == NULL) {
+            free(s);
+            return -ENOMEM;
+        }
+        *out = s;
+        return 0;
+    }
     /* Preview (quality 0): always the quad demosaic, upscaled when the output is larger than the cell grid (on
      * the rear's binned mode a 960x720 preview comes from 617x463 cells: 4 times less work than the bilinear
      * demosaic, softer). Stills (quality 1): bilinear unless the output is at most half the crop. */
@@ -489,6 +502,22 @@ const uint8_t *q20_rowsrc_next(struct q20_rowsrc *s)
 
     if (s->next >= s->oh)
         return NULL;
+    if (s->yuv) {
+        const uint8_t *row = s->raw.data +
+            (size_t)(s->crop.y + s->next * s->crop.h / s->oh) * s->raw.stride;
+        for (x = 0; x < s->ow; x++) {
+            int sx = s->crop.x + x * s->crop.w / s->ow;
+            const uint8_t *p = row + (sx & ~1) * 2;
+            int yy = p[sx & 1] - 16, u = p[1] - 128, v = p[3] - 128;
+            int r = (298 * yy + 409 * v + 128) >> 8, g = (298 * yy - 100 * u - 208 * v + 128) >> 8,
+                b = (298 * yy + 516 * u + 128) >> 8;   /* BT.601, limited range, as the VFE writes it */
+            d[3 * x] = (uint8_t)clamp_int(r, 0, 255);
+            d[3 * x + 1] = (uint8_t)clamp_int(g, 0, 255);
+            d[3 * x + 2] = (uint8_t)clamp_int(b, 0, 255);
+        }
+        s->next++;
+        return d;
+    }
     pos = (s->next + 0.5) * s->sh / s->oh - 0.5;
     if (pos < 0.0)
         pos = 0.0;
@@ -667,6 +696,30 @@ void q20_isp_stats(const struct q20_raw *raw, int black, int white, const struct
     memset(st, 0, sizeof(*st));
     if (raw->data == NULL || qw < 1 || qh < 1)
         return;
+    if (raw->packing == Q20_YUV422) {   /* the VFE's ISP path: statistics from Y */
+        int step = raw->width / 64 > 0 ? raw->width / 64 : 1, n = 0, clip = 0, prev = -1, edge = 0;
+        double sum = 0.0;
+        for (j = 0; j < raw->height; j += step)
+            for (i = 0; i < raw->width; i += step) {
+                int yv = raw->data[(size_t)j * raw->stride + (size_t)i * 2];
+                sum += yv;
+                n++;
+                if (yv >= 250)
+                    clip++;
+                st->hist[yv * Q20_HIST_BINS / 256]++;
+                if (prev >= 0)
+                    edge += yv > prev ? yv - prev : prev - yv;
+                prev = yv;
+            }
+        if (n) {
+            st->mean[0] = st->mean[1] = st->mean[2] = sum / n * 4.0;   /* on the 10-bit scale */
+            st->luma = sum / n;
+            st->clipped = (double)clip / n;
+            st->contrast = (double)edge / n;
+            st->samples = (uint32_t)n;
+        }
+        return;
+    }
     for (j = stepy / 2; j < qh; j += stepy) {
         for (i = stepx / 2; i < qw; i += stepx) {
             int v[3] = {0, 0, 0}, any_clip = 0;

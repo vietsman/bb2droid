@@ -1250,6 +1250,37 @@ static void case_engine_crop_zoom(void)
     q20_engine_free(eng);
 }
 
+/* The VFE's ISP path: the node gives YUYV, not raw Bayer; the picture and the statistics come from it. */
+static void case_yuv_path(void)
+{
+    /* Two pixels red (BT.601 limited: Y 81, U 90, V 240), two grey (Y 126, U 128, V 128), four lines. */
+    static const uint8_t pair[8] = {81, 90, 81, 240, 126, 128, 126, 128};
+    uint8_t frame[4][16];
+    struct q20_tone t;
+    struct q20_stats st;
+    struct q20_rect crop = {0, 0, 8, 4};
+    struct q20_raw r = {0};
+    uint8_t out[8 * 4 * 3];
+    struct q20_image img = {Q20_IMG_RGB888, 8, 4, out, 24, NULL, NULL, NULL, 0, 0, 0};
+    int i;
+
+    for (i = 0; i < 4; i++)
+        memcpy(frame[i], pair, sizeof(pair));
+    r.data = &frame[0][0];
+    r.width = 8;
+    r.height = 4;
+    r.stride = 16;
+    r.order = Q20_BAYER_RGGB;   /* unused for YUYV */
+    r.packing = Q20_YUV422;
+    neutral_tone(&t, 64);
+    CHECK(q20_isp_render(&r, &crop, &t, &img, 0) == 0, "render YUYV");
+    CHECK(out[0] > 200 && out[1] < 80 && out[2] < 80, "red from YUV: %d %d %d", out[0], out[1], out[2]);
+    CHECK(out[6] > 100 && out[6] < 160 && abs(out[6] - out[7]) < 3 && abs(out[7] - out[8]) < 3,
+          "grey from YUV: %d %d %d", out[6], out[7], out[8]);
+    q20_isp_stats(&r, 0, 1023, NULL, &st);
+    CHECK(st.samples > 0 && st.luma > 0, "YUV statistics: %u samples, luma %.1f", st.samples, st.luma);
+}
+
 /* ------------------------------------------------------------------ runner */
 
 static const struct {
@@ -1278,6 +1309,7 @@ static const struct {
     {"engine_flush", case_engine_flush},
     {"engine_front", case_engine_front},
     {"engine_crop_zoom", case_engine_crop_zoom},
+    {"yuv_path", case_yuv_path},
 };
 
 static int run_case(int i)

@@ -96,6 +96,7 @@ static const struct {
     {V4L2_PIX_FMT_SGRBG10P, Q20_BAYER_GRBG, Q20_RAW10_MIPI},
     {V4L2_PIX_FMT_SGBRG10P, Q20_BAYER_GBRG, Q20_RAW10_MIPI},
     {V4L2_PIX_FMT_SBGGR10P, Q20_BAYER_BGGR, Q20_RAW10_MIPI},
+    {V4L2_PIX_FMT_YUYV, Q20_BAYER_RGGB, Q20_YUV422},
     {V4L2_PIX_FMT_SRGGB10, Q20_BAYER_RGGB, Q20_RAW10_16},
     {V4L2_PIX_FMT_SGRBG10, Q20_BAYER_GRBG, Q20_RAW10_16},
     {V4L2_PIX_FMT_SGBRG10, Q20_BAYER_GBRG, Q20_RAW10_16},
@@ -186,8 +187,12 @@ int q20_v4l2_probe(const struct q20_sys *sys, const char *path, struct q20_node_
         memset(&fs, 0, sizeof(fs));
         fs.index = i;
         fs.pixel_format = info->fourcc;
-        if (xioctl(sys, fd, VIDIOC_ENUM_FRAMESIZES, &fs) < 0)
+        if (xioctl(sys, fd, VIDIOC_ENUM_FRAMESIZES, &fs) < 0) {
+            if (i == 0)
+                ALOGE("%s (%s): ENUM_FRAMESIZES 0 for fourcc 0x%x: %s", path, info->card, info->fourcc,
+                      strerror(errno));
             break;
+        }
         if (fs.type != V4L2_FRMSIZE_TYPE_DISCRETE)
             break;
         m = &info->modes[info->n_modes];
@@ -205,6 +210,9 @@ int q20_v4l2_probe(const struct q20_sys *sys, const char *path, struct q20_node_
         if (m->width >= 2 && m->height >= 2)
             info->n_modes++;
     }
+    ALOGI("%s (%s): fourcc 0x%x, %d mode(s)", path, info->card, info->fourcc, info->n_modes);
+    for (int j = 0; j < info->n_modes; j++)
+        ALOGI("  mode %d: %dx%d", j, info->modes[j].width, info->modes[j].height);
     if (info->n_modes == 0) {
         ALOGE("%s (%s): no frame size offered", path, info->card);
         goto out;
