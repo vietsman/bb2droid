@@ -41,7 +41,9 @@ are in UTC.
   off); not yet run on a phone.
 - Q20 display IOMMU (`q20_display_iommu`): the MDP SMMUs are registered, the four 4 MiB
   scan-out carveouts are dropped (gralloc uses the system heap) and flipped buffers are mapped
-  into the MDP domain. On by default (`=off` keeps the carveouts); not yet run on a phone.
+  into the MDP domain. On by default (`=off` keeps the carveouts), but on the phone the system
+  stays at the boot picture with it on (hwcomposer exits with status 1), so keep it off until
+  fixed; patch 0158 maps with proper access attributes and logs the flip failures.
 - Q20 GPU frequency scaling (`q20_gpu_scale=on`): the Adreno 225 runs BB10's 200, 266.667 and
   400 MHz PLL2 levels (266.667/200 at VDD_DIG nominal, plus 400 at high), starting at 266 MHz,
   with a kgsl busy/idle policy and a 27 MHz PXO sleep rate; the boot configurations carry the

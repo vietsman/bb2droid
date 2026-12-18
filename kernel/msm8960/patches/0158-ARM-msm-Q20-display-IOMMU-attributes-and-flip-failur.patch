@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 02:15:57 +0000
+Subject: [PATCH] ARM: msm: Q20: display IOMMU: attributes and flip failure
+ logs
+
+q20_fb_iommu_map() passed no access attributes to iommu_map(), so
+msm_iommu.c warned ("No attributes in iommu mapping; assuming RW") and
+assumed them; pass IOMMU_READ | IOMMU_WRITE.
+
+With q20_display_iommu=on the phone stays at the boot picture:
+hwcomposer (HWC2OnFbAdapter over the gralloc fb0 device) exits with
+status 1 until SurfaceFlinger is killed, and the log that survives does
+not say why.  Log the dma-buf attach and attachment map errors and a
+refused flip buffer to the kernel log too, so the RAM console of the next
+boot carries the reason.
+
+Not run on a phone.
+---
+ arch/arm/mach-msm/board-q20-display.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-display.c b/arch/arm/mach-msm/board-q20-display.c
+index 6f260d1..6184860 100644
+--- a/arch/arm/mach-msm/board-q20-display.c
++++ b/arch/arm/mach-msm/board-q20-display.c
+@@ -1176,7 +1176,8 @@ static int q20_fb_iommu_map(struct iommu_domain *dom, const char *what,
+ 	int rc;
+ 
+ 	for (off = 0; off < size; off += SZ_4K) {
+-		rc = iommu_map(dom, phys + off, phys + off, SZ_4K, 0);
++		/* read and write: 0 would make msm_iommu.c warn and assume the same */
++		rc = iommu_map(dom, phys + off, phys + off, SZ_4K, IOMMU_READ | IOMMU_WRITE);
+ 		if (rc) {
+ 			pr_err("iommu: %s: 0x%08lx: %d after %u page(s)\n",
+ 			       what, phys + off, rc, (unsigned int)(off / SZ_4K));
+@@ -2838,12 +2839,14 @@ static struct q20_fb_map *q20_fb_map_get(int fd, u32 stride)
+ 	att = dma_buf_attach(dmabuf, &q->pdev->dev);
+ 	if (IS_ERR(att)) {
+ 		rc = PTR_ERR(att);
++		pr_err("iommu: buffer %d: attach: %d\n", fd, rc);
+ 		dma_buf_put(dmabuf);
+ 		return ERR_PTR(rc);
+ 	}
+ 	sgt = dma_buf_map_attachment(att, DMA_FROM_DEVICE);
+ 	if (IS_ERR(sgt)) {
+ 		rc = PTR_ERR(sgt);
++		pr_err("iommu: buffer %d: map attachment: %d\n", fd, rc);
+ 		dma_buf_detach(dmabuf, att);
+ 		dma_buf_put(dmabuf);
+ 		return ERR_PTR(rc);
+@@ -2940,6 +2943,7 @@ static int q20_fb_flip_ioctl(unsigned long arg)
+ 				rc = PTR_ERR(m);
+ 				q->n_flip_bad++;
+ 				q->n_map_fail++;
++				pr_err("flip: buffer %d (stride %u) refused: %d\n", f.fd, f.stride, rc);
+ 				mutex_unlock(&q->lock);
+ 				return rc;
+ 			}

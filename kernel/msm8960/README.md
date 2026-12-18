@@ -524,7 +524,9 @@ buffers are allocated, so gralloc uses the system heap, and a flipped ION buffer
 the q20-fb device and mapped into the MDP domain on first use (fixed IOVA per slot, cached,
 least recently used evicted but never the one on screen, all dropped when the last /dev/fb0
 user closes); RGB1 reads the IOVA.  On by default (`q20_display_iommu=off` keeps the carveout
-path) and not run on a phone.
+path), but on the phone the system stays at the boot picture with it on (hwcomposer exits with
+status 1 until SurfaceFlinger is killed), so it must be kept off until that is fixed.  Patch
+0158 maps with proper access attributes and logs the flip failures for the next trace.
 
 ### Slower polls while the screen is blanked (test configuration, not run on a phone yet)
 
