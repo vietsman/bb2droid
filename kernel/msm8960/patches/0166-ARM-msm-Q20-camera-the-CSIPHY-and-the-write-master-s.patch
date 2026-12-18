@@ -1,0 +1,46 @@
+From 727b2fc5d94aaa560eaebd09c6f8abbf14014f90 Mon Sep 17 00:00:00 2001
+From: Alex Nguyen <alexviean@gmail.com>
+Date: Fri, 18 Dec 2026 22:03:33 +0000
+Subject: [PATCH] ARM: msm: Q20: camera: the CSIPHY and the write master's
+ mapping in the dump
+
+With the SMMU registers, the CSIPHY window of the camera in use and,
+for the write master's ping and pong addresses, what the SMMU maps
+them to (iommu_iova_to_phys): a 0 there says the VFE writes to an
+address no page table entry covers, whatever the fault registers say.
+---
+ arch/arm/mach-msm/board-q20-camera-capture.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-camera-capture.c b/arch/arm/mach-msm/board-q20-camera-capture.c
+index 3248a20..43e9901 100644
+--- a/arch/arm/mach-msm/board-q20-camera-capture.c
++++ b/arch/arm/mach-msm/board-q20-camera-capture.c
+@@ -3610,6 +3610,15 @@ static void q20_cap_dump(const char *when)
+ 	if (q20_cap_ready(Q20_BLK_VFE, 0, why, sizeof(why))) {
+ 		for (i = 0; i < ARRAY_SIZE(vfe_win); i++)
+ 			q20_cap_dump_range("vfe", q20_cap.vfe, vfe_win[i][0], vfe_win[i][1], &n);
++		if (q20_cap.iommu_dom) {
++			u32 ping = readl_relaxed(q20_cap.vfe + VFE_WM0_PING);
++			u32 pong = readl_relaxed(q20_cap.vfe + VFE_WM0_PONG);
++
++			n += scnprintf(q20_cap_info + n, sizeof(q20_cap_info) - n,
++				       "  wm0 iova ping 0x%08x -> phys 0x%08x, pong 0x%08x -> phys 0x%08x\n",
++				       ping, (u32)iommu_iova_to_phys(q20_cap.iommu_dom, (dma_addr_t)ping),
++				       pong, (u32)iommu_iova_to_phys(q20_cap.iommu_dom, (dma_addr_t)pong));
++		}
+ 	} else {
+ 		n += scnprintf(q20_cap_info + n, sizeof(q20_cap_info) - n, "  %s\n", why);
+ 	}
+@@ -3622,6 +3631,8 @@ static void q20_cap_dump(const char *when)
+ 		q20_cap_dump_range(c ? "csid1" : "csid0", q20_cap.csid[c], 0x000, 0x0A0, &n);
+ 	else
+ 		n += scnprintf(q20_cap_info + n, sizeof(q20_cap_info) - n, "  %s\n", why);
++	if (q20_cap.phy[q20_cap_found.csi])
++		q20_cap_dump_range("csiphy", q20_cap.phy[q20_cap_found.csi], 0x000, 0x1A0, &n);
+ 	if (q20_cap_ready(Q20_BLK_SMMU, 0, why, sizeof(why))) {
+ 		for (cb = 0; cb < 2; cb++)
+ 			n += scnprintf(q20_cap_info + n, sizeof(q20_cap_info) - n,
+-- 
+2.7.4
+
