@@ -35,7 +35,9 @@ KEYF=${BB2DROID_MARKER_KEY:-}
 STG=/var/addons/bb2droid/stage
 BUNDLE=${1:-}
 
-TOOLS="handoff-loader pmem-object tzwdt-state physmem-read"
+# emmc-map: the map of the image files on the internal storage (storage=emmc); the chooser uses it
+# only then, and the release installer installs it the same way.
+TOOLS="handoff-loader pmem-object tzwdt-state physmem-read emmc-map"
 # host path of a tool's build
 src_of() {
 	case $1 in
@@ -43,6 +45,7 @@ src_of() {
 	pmem-object) echo "$ROOT/bb10/preserved-memory/out/pmem-object" ;;
 	tzwdt-state) echo "$ROOT/bb10/tz-watchdog-state/out/tzwdt-state" ;;
 	physmem-read) echo "$ROOT/bb10/physmem-read/out/physmem-read" ;;
+	emmc-map) echo "$ROOT/bb10/emmc-map/out/emmc-map" ;;
 	esac
 }
 
