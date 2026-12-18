@@ -1020,16 +1020,15 @@ class RilTest(unittest.TestCase):
             self.assertEqual(sess.calls(), [])
             self.assertIn('cause=16 vendor=qmi end reason 240', sess.cmd('last_fail'))
             self.assertIn(' e=41 ', sess.cmd('hangup_foreground'))                         # INVALID_STATE: none
-            # An emergency number: refused here, nothing sent to the modem.
+            # An emergency number: dialled like any other call (the modem places it as emergency).
             dials = [m for s, _, m in modem.requests if s == 9].count(0x20)
-            self.assertIn(' e=2 ', sess.cmd('dial 112'))
-            self.assertIn(' e=2 ', sess.cmd('dial 911'))
-            self.assertEqual([m for s, _, m in modem.requests if s == 9].count(0x20), dials)
-            self.assertIn('vendor=emergency number refused', sess.cmd('last_fail'))
+            self.assertIn(' e=0 ', sess.cmd('dial 112'))
+            self.assertIn(' e=0 ', sess.cmd('dial 911'))
+            self.assertEqual([m for s, _, m in modem.requests if s == 9].count(0x20), dials + 2)
             self.assertEqual(sess.seen(r'^UNSOL 1018 ', 0, 0), [])                         # no ring for MO calls
         finally:
             log = self.finish(sess)
-        self.assertEqual(log.count('an emergency number, refused'), 2, log)
+        self.assertEqual(log.count('dial: an emergency number'), 2, log)
         self.assertNotIn(5, sess.modem.asked)
 
     def test_call_incoming(self):

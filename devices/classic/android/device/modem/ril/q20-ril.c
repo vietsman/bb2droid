@@ -32,7 +32,7 @@
 //     REQUEST_NOT_SUPPORTED and asking for no WMS or VOICE client, unless ro.vendor.q20.ril.sms or
 //     ro.vendor.q20.ril.voice is "on"; the kernel refuses both services unless booted with
 //     q20_modem_allow=wms, voice or wms,voice. BB10's MT message settings (delivery, storage) are
-//     never changed and no message is deleted; emergency numbers are refused (see dial()).
+//     never changed and no message is deleted; emergency numbers are dialled (see dial()).
 //   - Its log never carries an identifier: no IMEI, IMSI, ICCID, phone number, SMSC, cell or area
 //     code, no address or part of one (IPv4 only as "set" and the prefix length), no SMS text or
 //     PDU, no number dialled or calling, no DTMF digit.
@@ -1791,9 +1791,9 @@ static void voice_indication(const struct qmi_msg *m)
         RIL_onUnsolicitedResponse(RIL_UNSOL_CALL_RING, NULL, 0);
 }
 
-// Emergency numbers: refused, nothing sent to the modem (the modem would place any of these as an
-// emergency call whatever the request says). Calling them from Android is a decision the maintainer
-// has not taken yet: until then Android's emergency dial fails here, with a log line. The common GSM ones and Korea's.
+// Emergency numbers: dialled like any other call. The modem places any of these as an emergency
+// call whatever the request says (its dial request carries only the number), so nothing special
+// is sent; refusing them would leave Android's emergency dial failing. The common GSM ones and Korea's.
 static int emergency_number(const char *a)
 {
     static const char *const list[] = { "112", "911", "999", "000", "08", "110", "118", "119",
@@ -1816,16 +1816,8 @@ static void dial(const RIL_Dial *d, size_t len, RIL_Token t)
         RIL_onRequestComplete(t, RIL_E_INVALID_ARGUMENTS, NULL, 0);
         return;
     }
-    if (emergency_number(d->address)) {
-        QLOG("dial: an emergency number, refused: emergency calls from Android await the maintainer's decision; "
-             "nothing sent to the modem");
-        pthread_mutex_lock(&s_voice_mu);
-        s_last_end = -2;
-        s_last_was_up = 0;
-        pthread_mutex_unlock(&s_voice_mu);
-        RIL_onRequestComplete(t, RIL_E_GENERIC_FAILURE, NULL, 0);
-        return;
-    }
+    if (emergency_number(d->address))
+        QLOG("dial: an emergency number (%zu digits); the modem places it as an emergency call", n);
     qmi_put_tlv(req, sizeof(req), &k, 0x01, d->address, (uint16_t)n);
     if (d->clir == 1 || d->clir == 2) {                // RIL: 1 invocation, 2 suppression; QMI: 2, 1
         clir = d->clir == 1 ? 2 : 1;
@@ -1920,10 +1912,7 @@ static void last_call_fail_cause(RIL_Token t)
     // QMI end reasons 0x19 (released normally) and 0x1D (ended by the client) are normal; a call that
     // had reached conversation and ended otherwise too (the network's clearing cause is not mapped).
     r.cause_code = e == 0x19 || e == 0x1D || (e >= 0 && up) ? CALL_FAIL_NORMAL : CALL_FAIL_ERROR_UNSPECIFIED;
-    if (e == -2)
-        snprintf(vendor, sizeof(vendor), "emergency number refused");
-    else
-        snprintf(vendor, sizeof(vendor), "qmi end reason %d", e);
+    snprintf(vendor, sizeof(vendor), "qmi end reason %d", e);
     r.vendor_cause = vendor;
     RIL_onRequestComplete(t, RIL_E_SUCCESS, &r, sizeof(r));
 }
