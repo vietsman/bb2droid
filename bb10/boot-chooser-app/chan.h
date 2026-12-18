@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright The bb2droid Authors */
-/* Boot Chooser app — channel to the boot chooser (see chan.c) */
+/* Android Switcher app — channel to the boot chooser (see chan.c) */
 #ifndef CHAN_H
 #define CHAN_H
 /* bytes read (buf NUL-terminated) or -1 */

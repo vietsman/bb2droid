@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright The bb2droid Authors */
-/* Boot Chooser app — software drawing (see gfx.h). No allocation, no floating point in the hot paths. */
+/* Android Switcher app — software drawing (see gfx.h). No allocation, no floating point in the hot paths. */
 #include <string.h>
 #include "gfx.h"
 

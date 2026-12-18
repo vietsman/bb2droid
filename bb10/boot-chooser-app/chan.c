@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright The bb2droid Authors */
-/* Boot Chooser app — the channel to the boot chooser. Plain POSIX, so the host test builds it too.
+/* Android Switcher app — the channel to the boot chooser. Plain POSIX, so the host test builds it too.
  *
  *   <dir>/status   root:<app gid> 0640  read: the whole object (PPS text, "attr::value" lines)
  *   <dir>/request  root:<app gid> 0620  write: "req::<verb>\nn::<nonce>\narg::<arg>\n" in one write

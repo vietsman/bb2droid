@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright The bb2droid Authors */
-/* Boot Chooser app — screens, layout and input. Platform independent: main.c (QNX) and hosttest/uitest.c (host)
+/* Android Switcher app — screens, layout and input. Platform independent: main.c (QNX) and hosttest/uitest.c (host)
  * feed it the text of the boot chooser's status object, the time and input, and take its requests. */
 #ifndef UI_H
 #define UI_H

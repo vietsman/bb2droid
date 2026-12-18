@@ -3,7 +3,7 @@
 <!-- Copyright The bb2droid Authors -->
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
   <id>org.bb2droid.bootchooser</id>
-  <name>Boot Chooser</name>
+  <name>Android Switcher</name>
   <description>Switch from BB10 to Android, follow every step, and choose what starts at boot.</description>
   <versionNumber>1.2.0</versionNumber>
   <buildId>3</buildId>
