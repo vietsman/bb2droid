@@ -78,12 +78,12 @@ changing the component.
     types) unless the task is to rename them everywhere at once.
 11. A new dependency needs an entry in `THIRD-PARTY-NOTICES.md` in the same change.
 12. Do not weaken, skip or delete a test or a static check to make something pass.
-13. **Do not change the hardware's behaviour. Make Android change its behaviour to
-    expect and work with the hardware.** The port controls Android, not the hardware:
-    what BB10 left programmed (the modem's state, the charger, clocks, rails, SMMUs) is
-    kept as it is, and the Android side - the kernel drivers that read and use it, the
-    HALs, the framework - is adapted instead. A feature that would only work by
-    reprogramming the hardware to what Android expects is not the port's way.
+13. **Do not change the hardware's behaviour. Change Android's assumptions to match
+    the hardware.** The port controls Android, not the hardware: when Android expects
+    something the hardware does not do, the Android side is adapted - the kernel drivers,
+    the HALs, the framework - instead of reshaping the hardware to fit Android's
+    assumptions. Operating a device as it is (the charger within BB10's own limits, the
+    clocks needed to run Android) is not a change of its behaviour.
 
 ## Build
 
