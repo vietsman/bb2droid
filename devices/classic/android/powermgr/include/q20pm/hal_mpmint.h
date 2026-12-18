@@ -1,0 +1,54 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright The bb2droid Authors */
+#ifndef Q20PM_HAL_MPMINT_H
+#define Q20PM_HAL_MPMINT_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/*
+ * MPM interrupt controller, ported from powermgr_asic_8960.so.
+ *
+ * The register layout comes from HAL_mpmint_InitializeRegisterLayout
+ * 0x2ca00, which points the controller at the RPM message page words
+ * the MPM consumes:
+ *   enable/mask  0x9d8   detect      0x9e0   polarity    0x9e8
+ *   clear        0x9f0   wakeup      0xdf8
+ * There are two 32-bit mask words (HAL_mpmint_GetNumberMasks 0x2c4ac).
+ * Each change is followed by a doorbell write (vmpm_send_interrupt
+ * 0x2c9e4: value 2 at block + 8); the platform supplies it.
+ */
+
+#define Q20PM_MPMINT_MASKS 2
+
+struct q20pm_mpmint {
+	volatile uint32_t *enable;   /* +0x9d8 */
+	volatile uint32_t *detect;   /* +0x9e0 */
+	volatile uint32_t *polarity; /* +0x9e8 */
+	volatile uint32_t *clear;    /* +0x9f0 */
+	volatile uint32_t *wakeup;   /* +0xdf8 */
+	void (*doorbell)(void);
+};
+
+void q20pm_mpmint_init(struct q20pm_mpmint *mpm, volatile uint32_t *base,
+		      void (*doorbell)(void));
+
+void q20pm_mpmint_enable(struct q20pm_mpmint *mpm, uint32_t irq);
+void q20pm_mpmint_disable(struct q20pm_mpmint *mpm, uint32_t irq);
+void q20pm_mpmint_clear(struct q20pm_mpmint *mpm, uint32_t irq);
+
+/* HAL_mpmint_GetPending 0x2c68c: enabled AND wakeup status, by word. */
+uint32_t q20pm_mpmint_get_pending(struct q20pm_mpmint *mpm, uint32_t index);
+
+void q20pm_mpmint_mask_enable(struct q20pm_mpmint *mpm, uint32_t index,
+			      uint32_t bits);
+void q20pm_mpmint_mask_disable(struct q20pm_mpmint *mpm, uint32_t index,
+			       uint32_t bits);
+void q20pm_mpmint_mask_clear(struct q20pm_mpmint *mpm, uint32_t index,
+			     uint32_t bits);
+
+void q20pm_mpmint_all_enable(struct q20pm_mpmint *mpm);
+void q20pm_mpmint_all_disable(struct q20pm_mpmint *mpm);
+void q20pm_mpmint_all_clear(struct q20pm_mpmint *mpm);
+
+#endif /* Q20PM_HAL_MPMINT_H */

@@ -1,0 +1,115 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright The bb2droid Authors */
+#include <q20pm/hal_mpmint.h>
+
+#include <stddef.h>
+
+void q20pm_mpmint_init(struct q20pm_mpmint *mpm, volatile uint32_t *base,
+		      void (*doorbell)(void))
+{
+	mpm->enable = base + 0x9d8 / 4;
+	mpm->detect = base + 0x9e0 / 4;
+	mpm->polarity = base + 0x9e8 / 4;
+	mpm->clear = base + 0x9f0 / 4;
+	mpm->wakeup = base + 0xdf8 / 4;
+	mpm->doorbell = doorbell;
+}
+
+static void set_bit(volatile uint32_t *word, uint32_t irq, bool on)
+{
+	uint32_t bit = 1u << (irq & 0x1f);
+
+	if (on)
+		word[irq >> 5] |= bit;
+	else
+		word[irq >> 5] &= ~bit;
+}
+
+void q20pm_mpmint_enable(struct q20pm_mpmint *mpm, uint32_t irq)
+{
+	set_bit(mpm->enable, irq, true);
+	if (mpm->doorbell != NULL)
+		mpm->doorbell();
+}
+
+void q20pm_mpmint_disable(struct q20pm_mpmint *mpm, uint32_t irq)
+{
+	set_bit(mpm->enable, irq, false);
+	if (mpm->doorbell != NULL)
+		mpm->doorbell();
+}
+
+void q20pm_mpmint_clear(struct q20pm_mpmint *mpm, uint32_t irq)
+{
+	mpm->clear[irq >> 5] |= 1u << (irq & 0x1f);
+	if (mpm->doorbell != NULL)
+		mpm->doorbell();
+}
+
+uint32_t q20pm_mpmint_get_pending(struct q20pm_mpmint *mpm, uint32_t index)
+{
+	/* The binary bounds the index by the number of masks with <=. */
+	if (index > Q20PM_MPMINT_MASKS)
+		return 0;
+	return mpm->enable[index] & mpm->wakeup[index];
+}
+
+void q20pm_mpmint_mask_enable(struct q20pm_mpmint *mpm, uint32_t index,
+			      uint32_t bits)
+{
+	if (index > Q20PM_MPMINT_MASKS)
+		return;
+	mpm->enable[index] |= bits;
+	if (mpm->doorbell != NULL)
+		mpm->doorbell();
+}
+
+void q20pm_mpmint_mask_disable(struct q20pm_mpmint *mpm, uint32_t index,
+			       uint32_t bits)
+{
+	if (index > Q20PM_MPMINT_MASKS)
+		return;
+	mpm->enable[index] &= ~bits;
+	if (mpm->doorbell != NULL)
+		mpm->doorbell();
+}
+
+void q20pm_mpmint_mask_clear(struct q20pm_mpmint *mpm, uint32_t index,
+			     uint32_t bits)
+{
+	if (index > Q20PM_MPMINT_MASKS)
+		return;
+	mpm->clear[index] = bits;
+	if (mpm->doorbell != NULL)
+		mpm->doorbell();
+}
+
+void q20pm_mpmint_all_enable(struct q20pm_mpmint *mpm)
+{
+	uint32_t i;
+
+	for (i = 0; i < Q20PM_MPMINT_MASKS; i++)
+		mpm->enable[i] = 0xffffffffu;
+	if (mpm->doorbell != NULL)
+		mpm->doorbell();
+}
+
+void q20pm_mpmint_all_disable(struct q20pm_mpmint *mpm)
+{
+	uint32_t i;
+
+	for (i = 0; i < Q20PM_MPMINT_MASKS; i++)
+		mpm->enable[i] = 0;
+	if (mpm->doorbell != NULL)
+		mpm->doorbell();
+}
+
+void q20pm_mpmint_all_clear(struct q20pm_mpmint *mpm)
+{
+	uint32_t i;
+
+	for (i = 0; i < Q20PM_MPMINT_MASKS; i++)
+		mpm->clear[i] = 0xffffffffu;
+	if (mpm->doorbell != NULL)
+		mpm->doorbell();
+}

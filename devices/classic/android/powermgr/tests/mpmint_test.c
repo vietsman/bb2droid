@@ -1,0 +1,90 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright The bb2droid Authors */
+#include <q20pm/hal_mpmint.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int failures;
+
+#define CHECK(cond)                                                          \
+	do {                                                                  \
+		if (!(cond)) {                                                  \
+			fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__,   \
+				__LINE__, #cond);                                 \
+			failures++;                                             \
+		}                                                             \
+	} while (0)
+
+static uint32_t regs[0xe00 / 4];
+static unsigned int rings;
+
+static void doorbell(void)
+{
+	rings++;
+}
+
+int main(void)
+{
+	struct q20pm_mpmint mpm;
+
+	memset(regs, 0, sizeof(regs));
+	rings = 0;
+	q20pm_mpmint_init(&mpm, regs, doorbell);
+
+	/* The layout points at the documented words. */
+	CHECK(mpm.enable == &regs[0x9d8 / 4]);
+	CHECK(mpm.detect == &regs[0x9e0 / 4]);
+	CHECK(mpm.polarity == &regs[0x9e8 / 4]);
+	CHECK(mpm.clear == &regs[0x9f0 / 4]);
+	CHECK(mpm.wakeup == &regs[0xdf8 / 4]);
+
+	/* Enable and disable are bit operations on two words, each followed
+	 * by one doorbell. */
+	q20pm_mpmint_enable(&mpm, 5);
+	CHECK(regs[0x9d8 / 4] == (1u << 5));
+	CHECK(rings == 1);
+	q20pm_mpmint_enable(&mpm, 33);
+	CHECK(regs[0x9d8 / 4] == (1u << 5));
+	CHECK(regs[0x9d8 / 4 + 1] == (1u << 1));
+	q20pm_mpmint_disable(&mpm, 5);
+	CHECK(regs[0x9d8 / 4] == 0);
+	CHECK(rings == 3);
+
+	/* Clear writes into the clear word. */
+	q20pm_mpmint_clear(&mpm, 33);
+	CHECK(regs[0x9f0 / 4 + 1] == 2);
+	CHECK(rings == 4);
+
+	/* Pending is enable AND wakeup status. */
+	regs[0x9d8 / 4] = 0xff;
+	regs[0xdf8 / 4] = 0x0f;
+	CHECK(q20pm_mpmint_get_pending(&mpm, 0) == 0x0f);
+	CHECK(q20pm_mpmint_get_pending(&mpm, 1) == 0);
+	CHECK(q20pm_mpmint_get_pending(&mpm, 3) == 0);
+
+	/* Mask operations work on the selected word. */
+	regs[0x9d8 / 4 + 1] = 0;
+	q20pm_mpmint_mask_enable(&mpm, 1, 0x10);
+	CHECK(regs[0x9d8 / 4 + 1] == 0x10);
+	q20pm_mpmint_mask_disable(&mpm, 1, 0x10);
+	CHECK(regs[0x9d8 / 4 + 1] == 0);
+	q20pm_mpmint_mask_clear(&mpm, 0, 0x80000000);
+	CHECK(regs[0x9f0 / 4] == 0x80000000);
+
+	/* All operations touch both words. */
+	q20pm_mpmint_all_enable(&mpm);
+	CHECK(regs[0x9d8 / 4] == 0xffffffff && regs[0x9d8 / 4 + 1] == 0xffffffff);
+	q20pm_mpmint_all_disable(&mpm);
+	CHECK(regs[0x9d8 / 4] == 0 && regs[0x9d8 / 4 + 1] == 0);
+	q20pm_mpmint_all_clear(&mpm);
+	CHECK(regs[0x9f0 / 4] == 0xffffffff && regs[0x9f0 / 4 + 1] == 0xffffffff);
+
+	if (failures) {
+		fprintf(stderr, "%d check(s) failed\n", failures);
+		return EXIT_FAILURE;
+	}
+	printf("mpmint_test: all checks passed\n");
+	return EXIT_SUCCESS;
+}
