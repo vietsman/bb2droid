@@ -1,0 +1,34 @@
+From b29e570760d3e5dfe64196b5b033235bdde628a3 Mon Sep 17 00:00:00 2001
+From: Alex Nguyen <alexviean@gmail.com>
+Date: Fri, 18 Dec 2026 06:30:01 +0000
+Subject: [PATCH] ARM: msm: Q20: camera: a cleared RPM request word is closed
+ too
+
+The judged check of the camera probe required both RPM words of a rail
+to be BB10's closed word.  On the Classic the request word reads 0 (the
+RPM has taken the last request) while the ack keeps the granted closed
+word, and the PMIC enable bit is clear - the rail is off - so the check
+refused every probe ("RPM L16_0 request 0x00000000 ack 0x00800000: not
+BB10's closed word") and the camera could not be powered at all.  A
+zero request word is accepted now; any other value still refuses, and
+the ack must still be the closed word.
+---
+ arch/arm/mach-msm/board-q20-camera.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-camera.c b/arch/arm/mach-msm/board-q20-camera.c
+index cfb03cb..36bb815 100644
+--- a/arch/arm/mach-msm/board-q20-camera.c
++++ b/arch/arm/mach-msm/board-q20-camera.c
+@@ -674,7 +674,7 @@ static bool q20_cam_judge(const struct q20_cam_snap *s)
+ 	}
+ 	for (i = 0; i < Q20_CAM_NRAILS; i++)
+ 		for (j = 0; j < 2; j++)
+-			if (s->req[i][j] != q20_cam_rails[i].off[j] ||
++			if ((s->req[i][j] && s->req[i][j] != q20_cam_rails[i].off[j]) ||
+ 			    s->ack[i][j] != q20_cam_rails[i].off[j]) {
+ 				snprintf(w, n, "RPM %s_%d request 0x%08x ack 0x%08x: not BB10's closed word 0x%08x",
+ 					 q20_cam_rail_name[i], j, s->req[i][j], s->ack[i][j],
+-- 
+2.7.4
+
