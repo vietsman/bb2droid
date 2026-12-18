@@ -4,7 +4,7 @@ CC ?= cc
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O2 -Iinclude
 BUILD := build
 
-TESTS := $(BUILD)/lpr_test $(BUILD)/engine_test $(BUILD)/cycle_test $(BUILD)/modes_test
+TESTS := $(BUILD)/lpr_test $(BUILD)/engine_test $(BUILD)/cycle_test $(BUILD)/modes_test $(BUILD)/spm_test
 
 all: $(TESTS)
 
@@ -24,11 +24,16 @@ $(BUILD)/modes_test: src/bb10_modes.c tests/modes_test.c include/q20pm/lpr.h inc
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ src/bb10_modes.c tests/modes_test.c
 
+$(BUILD)/spm_test: src/hal_spm.c tests/spm_test.c include/q20pm/hal_spm.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -o $@ src/hal_spm.c tests/spm_test.c
+
 test: $(TESTS)
 	./$(BUILD)/lpr_test
 	./$(BUILD)/engine_test
 	./$(BUILD)/cycle_test
 	./$(BUILD)/modes_test
+	./$(BUILD)/spm_test
 
 clean:
 	rm -rf $(BUILD)

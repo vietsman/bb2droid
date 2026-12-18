@@ -1,0 +1,78 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright The bb2droid Authors */
+#include <q20pm/hal_spm.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+
+static int failures;
+
+#define CHECK(cond)                                                          \
+	do {                                                                  \
+		if (!(cond)) {                                                  \
+			fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__,   \
+				__LINE__, #cond);                                 \
+			failures++;                                             \
+		}                                                             \
+	} while (0)
+
+static uint32_t regs[0x100 / 4];
+static struct q20pm_spm spm = { .regs = regs };
+
+static void reset(uint32_t value)
+{
+	size_t i;
+
+	for (i = 0; i < sizeof(regs) / sizeof(regs[0]); i++)
+		regs[i] = value;
+}
+
+int main(void)
+{
+	/* Enable only touches bit 0. */
+	reset(0xdeadbeef);
+	q20pm_spm_enable(&spm, 0);
+	CHECK(regs[Q20PM_SPM_CTL / 4] == 0xdeadbeee);
+	q20pm_spm_enable(&spm, 1);
+	CHECK(regs[Q20PM_SPM_CTL / 4] == 0xdeadbeef);
+
+	/* Control fields: mode 0x12, a=1, b=1, c=1 -> 0x12b. */
+	reset(0xffffffff);
+	q20pm_spm_config_ctl(&spm, 0x12, 1, 1, 1);
+	CHECK(regs[Q20PM_SPM_CTL / 4] == 0xfffff92b);
+	reset(0);
+	q20pm_spm_config_ctl(&spm, 0x12, 1, 1, 1);
+	CHECK(regs[Q20PM_SPM_CTL / 4] == 0x12b);
+
+	/* Low power mode index lives in bits 4-10. */
+	reset(0xffffffff);
+	q20pm_spm_set_low_power_mode(&spm, 0x55);
+	CHECK(regs[Q20PM_SPM_CTL / 4] == 0xfffffd5f);
+	reset(0xffffffff);
+	q20pm_spm_set_low_power_mode(&spm, 0xff);
+	CHECK(regs[Q20PM_SPM_CTL / 4] == 0xffffffff);
+
+	/* PMIC data words keep 0xff00ff00 and take the rest. */
+	reset(0xffffffff);
+	q20pm_spm_config_pmic_data0(&spm, 0xabcd, 0x1234);
+	CHECK(regs[Q20PM_SPM_PMIC_DATA0 / 4] == 0xffcdff34);
+	reset(0);
+	q20pm_spm_config_pmic_data0(&spm, 0xabcd, 0x1234);
+	CHECK(regs[Q20PM_SPM_PMIC_DATA0 / 4] == 0xabcd1234);
+	reset(0xffffffff);
+	q20pm_spm_config_pmic_data1(&spm, 0x1111, 0x2222);
+	CHECK(regs[Q20PM_SPM_PMIC_DATA1 / 4] == 0xff11ff22);
+
+	/* Nothing else is written. */
+	reset(0xa5a5a5a5);
+	q20pm_spm_config_pmic_data0(&spm, 1, 2);
+	CHECK(regs[0] == 0xa5a5a5a5);
+	CHECK(regs[Q20PM_SPM_CTL / 4] == 0xa5a5a5a5);
+
+	if (failures) {
+		fprintf(stderr, "%d check(s) failed\n", failures);
+		return EXIT_FAILURE;
+	}
+	printf("spm_test: all checks passed\n");
+	return EXIT_SUCCESS;
+}
