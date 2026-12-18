@@ -99,20 +99,6 @@ public final class Q20ImsService extends ImsService {
         }
     }
 
-    boolean isEmergency(String number) {
-        String list;
-        synchronized (lock) {
-            list = state.emergency;
-        }
-        if (number == null || list == null || list.equals("none"))
-            return false;
-        for (String n : list.split(",")) {
-            if (n.equals(number))
-                return true;
-        }
-        return false;
-    }
-
     /** One command to imsd; the answer line ("ok ..." or "error ..."), or a local error. */
     String command(String line) {
         synchronized (lock) {

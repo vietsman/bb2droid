@@ -7,6 +7,7 @@
 package org.bb2droid.ims;
 
 import android.os.Bundle;
+import android.telephony.TelephonyManager;
 import android.telephony.ims.ImsCallProfile;
 import android.telephony.ims.feature.CapabilityChangeRequest;
 import android.telephony.ims.feature.ImsFeature;
@@ -71,10 +72,12 @@ public final class Q20MmTelFeature extends MmTelFeature {
 
     @Override
     public int shouldProcessCall(String[] numbers) {
-        if (numbers != null) {
+        TelephonyManager tm = mContext == null ? null : mContext.getSystemService(TelephonyManager.class);
+        if (numbers != null && tm != null) {
             for (String number : numbers) {
-                if (service.isEmergency(number))
-                    return PROCESS_CALL_CSFB;   // imsd refuses emergency numbers: the modem's voice DSP places them
+                // The platform's emergency number database (the modem's list included).
+                if (number != null && tm.isEmergencyNumber(number))
+                    return PROCESS_CALL_CSFB;   // the modem's circuit-switched voice places emergency calls
             }
         }
         return PROCESS_CALL_IMS;
