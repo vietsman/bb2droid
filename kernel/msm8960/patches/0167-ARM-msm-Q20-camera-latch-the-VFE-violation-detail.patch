@@ -1,0 +1,55 @@
+From 157ca8c41d2427611e98b742fbd768c9c43cc5a1 Mon Sep 17 00:00:00 2001
+From: Alex Nguyen <alexviean@gmail.com>
+Date: Fri, 18 Dec 2026 23:33:21 +0000
+Subject: [PATCH] ARM: msm: Q20: camera: latch the VFE violation detail
+
+BB10's HAL_vfe_read_violation_status reads VFE+0x7B4 & 0x1ffffff to
+say which master violated; our driver only read 0x7B4 at the stop,
+after the interrupt was cleared (it read 0).  The interrupt handler now
+latches it when IRQ_STATUS_1 has the violation bit, before the clear,
+and /proc/q20_cam_cap prints it.  The status bit names come from BB10
+too: bit 1 of IRQ_STATUS_0 is its CAMIF error.
+---
+ arch/arm/mach-msm/board-q20-camera-capture.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-camera-capture.c b/arch/arm/mach-msm/board-q20-camera-capture.c
+index 43e9901..666380f 100644
+--- a/arch/arm/mach-msm/board-q20-camera-capture.c
++++ b/arch/arm/mach-msm/board-q20-camera-capture.c
+@@ -1032,6 +1032,7 @@ static struct {
+ 	u32 delivered, dropped, overflows, ovf_run, errors_bus;
+ 	u32 irqs, irq_window, irq_window_n;
+ 	u32 status0_seen, status1_seen;
++	u32 violation;			/* VFE 0x7B4 at a violation interrupt, latched */
+ 	bool ovf_since;			/* overflow since the last frame */
+ 	bool failed;			/* stall, overflows, storm: stopped by the watchdog */
+ 	char fail_why[96];
+@@ -1872,6 +1873,7 @@ static u32 q20_cap_cid_cfg = 0x13;
+ #define VFE_IRQ_CLEAR_1		0x028
+ #define VFE_IRQ_STATUS_0	0x02C
+ #define VFE_IRQ_STATUS_1	0x030
++#define VFE_VIOLATION_STATUS	0x7B4	/* BB10's HAL_vfe_read_violation_status reads it & 0x1ffffff */
+ #define VFE_IRQ_COMP_MASK	0x034
+ #define VFE_BUS_CMD		0x038
+ #define VFE_BUS_CFG		0x03C
+@@ -3512,6 +3514,8 @@ static irqreturn_t q20_cap_irq(int irq, void *d)
+ 	q20_cap.irq_ring[q20_cap.irq_ring_n & 7u][0] = s0;
+ 	q20_cap.irq_ring[q20_cap.irq_ring_n & 7u][1] = s1;
+ 	q20_cap.irq_ring_n++;
++	if (s1 & VFE_S1_VIOLATION)
++		q20_cap.violation |= vfe_r(VFE_VIOLATION_STATUS) & 0x1ffffffu;
+ 	if (q20_cap.irq_crumb) {
+ 		q20_cap.irq_crumb = false;
+ 		printk(KERN_INFO "q20: cap: first VFE interrupt on cpu%u: STATUS_0 0x%08x STATUS_1 0x%08x\n",
+@@ -5451,6 +5455,7 @@ static int q20_cap_proc_show(struct seq_file *m, void *v)
+ 		   q20_cap.errors_bus, q20_cap.irqs);
+ 	seq_printf(m, "status seen: VFE IRQ_STATUS_0 0x%08x IRQ_STATUS_1 0x%08x (OR of all)\n",
+ 		   q20_cap.status0_seen, q20_cap.status1_seen);
++	seq_printf(m, "violation seen: 0x%x (VFE 0x7B4 & 0x1ffffff at the interrupt)\n", q20_cap.violation);
+ 	seq_printf(m, "counters: starts %lu stops %lu stalls %lu storms %lu i2c writes %lu refused %lu errors %lu\n",
+ 		   q20_cap.starts, q20_cap.stops, q20_cap.stalls, q20_cap.storms, q20_cap.i2c_writes,
+ 		   q20_cap.i2c_refused, q20_cap.i2c_errors);
+-- 
+2.7.4
+
