@@ -1,0 +1,40 @@
+From 830ed60037e6d5a26db1aec358bc870caeb5608a Mon Sep 17 00:00:00 2001
+From: Alex Nguyen <alexviean@gmail.com>
+Date: Fri, 18 Dec 2026 21:10:45 +0000
+Subject: [PATCH] ARM: msm: Q20: camera: dump the VFE at the bus violation
+
+The register dump runs 300 ms after a start, but a failing stream stops
+about 250 ms in (8 overflows in a row), so it never captured the state
+that caused the AXI violation (IRQ_STATUS_1 bit 7).  The failure path
+dumps the VFE windows and the write master before the stream is stopped
+and the VFE reset.
+---
+ arch/arm/mach-msm/board-q20-camera-capture.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-camera-capture.c b/arch/arm/mach-msm/board-q20-camera-capture.c
+index 50b9c0f..f4c3ee1 100644
+--- a/arch/arm/mach-msm/board-q20-camera-capture.c
++++ b/arch/arm/mach-msm/board-q20-camera-capture.c
+@@ -3056,6 +3056,8 @@ static void q20_cap_fe_off(void)
+ /* ---- the receiver ----------------------------------------------------------------- */
+ 
+ static irqreturn_t q20_cap_irq(int irq, void *d);
++static void q20_cap_dump(const char *when);
++static void q20_cap_wmdump(const char *when);
+ 
+ /* BB10's settle count (at 177.78 MHz) for the plan's timer, rounded up: the same time */
+ static u8 q20_cap_settle(const struct q20_cap_sensor *s)
+@@ -3550,6 +3552,9 @@ static irqreturn_t q20_cap_irq(int irq, void *d)
+ 			q20_cap.failed = true;
+ 			snprintf(q20_cap.fail_why, sizeof(q20_cap.fail_why),
+ 				 "%d bus overflows/errors in a row (IRQ_STATUS_1 0x%08x)", Q20_CAP_OVF_MAX, s1);
++			/* The state that caused it, before the stream is stopped and the VFE reset. */
++			q20_cap_dump("at the bus violation");
++			q20_cap_wmdump("at the bus violation");
+ 		}
+ 	}
+ 	if (s0 & (VFE_S0_WM0_DONE | VFE_S0_COMP0_DONE))
+-- 
+2.7.4
+
