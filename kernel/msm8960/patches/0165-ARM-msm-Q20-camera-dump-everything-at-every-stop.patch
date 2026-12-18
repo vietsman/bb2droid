@@ -1,0 +1,65 @@
+From 9160118ea26bb93e9fd78767db08e7107429c7ed Mon Sep 17 00:00:00 2001
+From: Alex Nguyen <alexviean@gmail.com>
+Date: Fri, 18 Dec 2026 21:46:49 +0000
+Subject: [PATCH] ARM: msm: Q20: camera: dump everything at every stop
+
+One instrumented kernel instead of one question per cycle: when the
+stream stops, the VFE windows, the write master, XBAR, ping-pong,
+CAMIF, the status registers, the ISPIF, the CSID and the SMMU context
+registers are dumped before anything is halted or reset, whatever the
+failure was (AXI violation, ISPIF error, no frame).  A ring of the last
+eight VFE interrupt status pairs is kept and printed with it, so the
+order of the error bits is not lost to the OR of the status seen.
+---
+ arch/arm/mach-msm/board-q20-camera-capture.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-camera-capture.c b/arch/arm/mach-msm/board-q20-camera-capture.c
+index f4c3ee1..3248a20 100644
+--- a/arch/arm/mach-msm/board-q20-camera-capture.c
++++ b/arch/arm/mach-msm/board-q20-camera-capture.c
+@@ -1019,6 +1019,8 @@ static struct {
+ 	bool irq_crumb;			/* the first VFE interrupt of a start is logged */
+ 	u32 ovf_irqs;			/* overflow/CAMIF error interrupts since the start */
+ 	bool ovf_masked;		/* their mask bits went off after 16 */
++	u32 irq_ring[8][2];		/* the last VFE interrupt status pairs, for the stop dump */
++	u32 irq_ring_n;
+ 	int plan_force;			/* test node "pll8": -1, or the plan for the next start */
+ 	u64 readout_ns;			/* active lines x line time: frame done -> start of readout */
+ 
+@@ -3410,6 +3412,9 @@ static void q20_cap_rx_stop(void)
+ 
+ 	if (!q20_cap.fe_on)
+ 		return;
++	/* Everything as it is, before the halt and the reset: whatever the failure was. */
++	q20_cap_dump("at the stop");
++	q20_cap_wmdump("at the stop");
+ 	ispif_ok = q20_cap_ready(Q20_BLK_ISPIF, csid, why, sizeof(why));
+ 	if (ispif_ok) {
+ 		q20_cap_crumb("stop: ISPIF %s halt", Q20_IFC->name);
+@@ -3504,6 +3509,9 @@ static irqreturn_t q20_cap_irq(int irq, void *d)
+ 	}
+ 	s0 = vfe_r(VFE_IRQ_STATUS_0);
+ 	s1 = vfe_r(VFE_IRQ_STATUS_1);
++	q20_cap.irq_ring[q20_cap.irq_ring_n & 7u][0] = s0;
++	q20_cap.irq_ring[q20_cap.irq_ring_n & 7u][1] = s1;
++	q20_cap.irq_ring_n++;
+ 	if (q20_cap.irq_crumb) {
+ 		q20_cap.irq_crumb = false;
+ 		printk(KERN_INFO "q20: cap: first VFE interrupt on cpu%u: STATUS_0 0x%08x STATUS_1 0x%08x\n",
+@@ -3625,6 +3633,12 @@ static void q20_cap_dump(const char *when)
+ 	} else {
+ 		n += scnprintf(q20_cap_info + n, sizeof(q20_cap_info) - n, "  %s\n", why);
+ 	}
++	n += scnprintf(q20_cap_info + n, sizeof(q20_cap_info) - n, "  vfe irq ring (%u):",
++		       q20_cap.irq_ring_n);
++	for (i = q20_cap.irq_ring_n > 8 ? (int)q20_cap.irq_ring_n - 8 : 0; i < (int)q20_cap.irq_ring_n; i++)
++		n += scnprintf(q20_cap_info + n, sizeof(q20_cap_info) - n, " %x/%x",
++			       q20_cap.irq_ring[i & 7][0], q20_cap.irq_ring[i & 7][1]);
++	n += scnprintf(q20_cap_info + n, sizeof(q20_cap_info) - n, "\n");
+ }
+ 
+ /* WM0 (0x04C-0x063), PINGPONG, XBAR and the CAMIF registers (0x1E0-0x204); reads only, VFE clocked */
+-- 
+2.7.4
+
