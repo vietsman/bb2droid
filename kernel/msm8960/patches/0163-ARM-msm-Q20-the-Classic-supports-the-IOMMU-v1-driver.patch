@@ -1,0 +1,44 @@
+From fea41196f131a81f9dc94795662f70516eb4641f Mon Sep 17 00:00:00 2001
+From: Alex Nguyen <alexviean@gmail.com>
+Date: Fri, 18 Dec 2026 09:50:09 +0000
+Subject: [PATCH] ARM: msm: Q20: the Classic supports the IOMMU v1 driver
+
+msm_soc_version_supports_iommu_v1() read the SoC version, which SMEM
+reports as 0.0 on the Classic, and so the v1 IOMMU driver never
+registered on the platform bus: the VFE SMMU got no domain ("iommu: no
+domain") and kgsl fell back to GPUMMU.  The Classic has a third-revision
+8960 (BB10 names it MSM8960_V3.2.1.1) with v1 SMMUs, so the board check
+accepts it.
+---
+ arch/arm/mach-msm/include/mach/iommu.h | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/arch/arm/mach-msm/include/mach/iommu.h b/arch/arm/mach-msm/include/mach/iommu.h
+index 3c44fad..b247893 100644
+--- a/arch/arm/mach-msm/include/mach/iommu.h
++++ b/arch/arm/mach-msm/include/mach/iommu.h
+@@ -16,6 +16,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/clk.h>
+ #include <linux/regulator/consumer.h>
++#include <asm/mach-types.h>
+ #include <mach/socinfo.h>
+ 
+ extern pgprot_t     pgprot_kernel;
+@@ -194,6 +195,13 @@ static inline struct device *msm_iommu_get_ctx(const char *ctx_name)
+ 
+ static inline int msm_soc_version_supports_iommu_v1(void)
+ {
++	/*
++	 * The Classic's SMEM carries no SoC version (reported 0.0), though its
++	 * 8960 is a third revision (BB10 names it MSM8960_V3.2.1.1) whose
++	 * SMMUs (VFE, MDP, GFX3D) are the v1 kind this driver handles.
++	 */
++	if (machine_is_bb_classic())
++		return 1;
+ #ifdef CONFIG_OF
+ 	struct device_node *node;
+ 
+-- 
+2.7.4
+

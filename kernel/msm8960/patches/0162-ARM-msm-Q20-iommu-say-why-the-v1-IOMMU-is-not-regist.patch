@@ -1,0 +1,67 @@
+From a1d6f477561d4e932ebaf872d3111ef62e8ad9de Mon Sep 17 00:00:00 2001
+From: Alex Nguyen <alexviean@gmail.com>
+Date: Fri, 18 Dec 2026 08:54:54 +0000
+Subject: [PATCH] ARM: msm: Q20: iommu: say why the v1 IOMMU is not registered;
+ camera: go on without it when nothing translates
+
+iommu_domain_alloc() returned NULL for the VFE SMMU ("iommu: no domain")
+and the camera front end then failed with a message that claimed
+translation was on although both contexts read SCTLR 0.  msm_iommu_init
+logs which check stopped it (or that it registered), and the camera
+driver continues with physical addresses when the domain cannot be made
+and no context translates (with translation on it still refuses).
+---
+ arch/arm/mach-msm/board-q20-camera-capture.c | 7 ++++++-
+ drivers/iommu/msm_iommu.c                    | 9 +++++++--
+ 2 files changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-camera-capture.c b/arch/arm/mach-msm/board-q20-camera-capture.c
+index 93b5f70..50b9c0f 100644
+--- a/arch/arm/mach-msm/board-q20-camera-capture.c
++++ b/arch/arm/mach-msm/board-q20-camera-capture.c
+@@ -2671,8 +2671,13 @@ static int q20_cap_smmu(bool fix, char *out, size_t len)
+ 	if (fix && q20_camera_iommu_wanted()) {
+ 		int rc = q20_cap_iommu_setup();
+ 
+-		if (rc)
++		if (rc && on)
+ 			return rc;
++		if (rc) {	/* no context translates: the VFE writes by physical address */
++			n += scnprintf(out + n, len - n,
++				       "smmu: no domain (%d), and no context translates: the VFE writes by physical address\n", rc);
++			return 0;
++		}
+ 		n += scnprintf(out + n, len - n,
+ 			       "smmu: %d context(s) had translation on; the VFE SMMU is now driven by Linux\n", on);
+ 		return 0;
+diff --git a/drivers/iommu/msm_iommu.c b/drivers/iommu/msm_iommu.c
+index 3fd2503..42e7d66 100644
+--- a/drivers/iommu/msm_iommu.c
++++ b/drivers/iommu/msm_iommu.c
+@@ -1297,16 +1297,21 @@ static int __init msm_iommu_init(void)
+ 	 * needs this bus registration and the same lock words BB10 uses.
+ 	 */
+ 	if (machine_is_bb_classic() && !q20_gpu_iommu_wanted() &&
+-	    !q20_display_iommu_wanted() && !q20_camera_iommu_wanted())
++	    !q20_display_iommu_wanted() && !q20_camera_iommu_wanted()) {
++		pr_info("q20: iommu: no SMMU asked for (q20_gpu_iommu, q20_display_iommu, q20_camera_iommu): not registered\n");
+ 		return -ENODEV;
++	}
+ 
+-	if (!msm_soc_version_supports_iommu_v1())
++	if (!msm_soc_version_supports_iommu_v1()) {
++		pr_info("q20: iommu: this SoC version has no IOMMU v1: not registered\n");
+ 		return -ENODEV;
++	}
+ 
+ 	msm_iommu_lock_initialize();
+ 
+ 	setup_iommu_tex_classes();
+ 	bus_set_iommu(&platform_bus_type, &msm_iommu_ops);
++	pr_info("q20: iommu: registered on the platform bus\n");
+ 	return 0;
+ }
+ 
+-- 
+2.7.4
+
