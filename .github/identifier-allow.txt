@@ -28,6 +28,13 @@ devices/classic/android/device/bluetooth/sepolicy/file_contexts email 1
 android/patches/frameworks_base-0f3ec8472a09-sqlitetokenizer-bracket-check.patch email 1
 # From and Signed-off-by of the author of the Q20 camera ISP patch.
 kernel/msm8960/patches/0157-ARM-msm-Q20-camera-capture-the-VFE-ISP-path.patch email 2
+kernel/msm8960/patches/0160-ARM-msm-Q20-the-boot-picture-in-full-colour.patch email 1
+kernel/msm8960/patches/0161-ARM-msm-Q20-camera-a-cleared-RPM-request-word-is-clo.patch email 1
+kernel/msm8960/patches/0162-ARM-msm-Q20-iommu-say-why-the-v1-IOMMU-is-not-regist.patch email 1
+kernel/msm8960/patches/0163-ARM-msm-Q20-the-Classic-supports-the-IOMMU-v1-driver.patch email 1
+kernel/msm8960/patches/0164-ARM-msm-Q20-camera-dump-the-VFE-at-the-bus-violation.patch email 1
+kernel/msm8960/patches/0165-ARM-msm-Q20-camera-dump-everything-at-every-stop.patch email 1
+kernel/msm8960/patches/0166-ARM-msm-Q20-camera-the-CSIPHY-and-the-write-master-s.patch email 1
 android/patches/frameworks_base-31b4f34647-app-signature-spoofing.patch email 2
 android/patches/frameworks_base-78a960148b74-no-patterned-ripple.patch email 2
 android/patches/frameworks_base-c64137a25d5f-no-stretch-effect.patch email 2
