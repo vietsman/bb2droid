@@ -326,6 +326,12 @@ class Image:
             last_lo[rd] = (i, val)
             if interesting(val):
                 self.pairs.setdefault(val, []).append(loc)
+        elif (v & 0x0fef0000) == 0x01a00000 and not (v & 0x02000000):
+            # mov rd, rm: rd no longer holds the lower half of an earlier movw. Seen in
+            # q20_bd_init, where the failure branch loads a printk format into r0 between the
+            # movw and movt of the success branch; the linear scan paired the format's low
+            # half with the movt and reported a false msm_device_tz_log reference.
+            last_lo.pop(rd, None)
         elif op == 0x03400000:                              # movt rd, #imm16
             lw = last_lo.get(rd)
             if lw and i - lw[0] <= 16:
