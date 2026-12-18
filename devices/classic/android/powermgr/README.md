@@ -43,5 +43,15 @@ solver (`sleep_legacy_solver_fcn`).
 Extracted from the binary into `src/bb10_modes.c`: all 13 LPRs readable
 in the image, their 21 hardware modes with latency, power and backoff
 providers, action addresses and flags, and the 16 composite sleep-set
-recipes.  Not yet ported: the action functions behind those addresses,
-the RPM/MPM platform layer, and the Android service around it.
+recipes.  `src/bb10_build.c` instantiates that inventory as engine
+objects and resolves each recipe's components by name.
+
+Ported from the hardware HAL so far: the SPM register operations
+(`src/hal_spm.c`, control, low-power mode, PMIC data words).  The MPM
+HAL of this build is a set of empty stubs - the RPM programs the MPM
+from the request page - so there is nothing to port there.
+
+Not yet ported: the action functions behind the recorded addresses
+(they are unanalysed code in the image and cannot be decompiled with the
+current tooling), the RPM message-queue platform layer, and the Android
+service around it.
