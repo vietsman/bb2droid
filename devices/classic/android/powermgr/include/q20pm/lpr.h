@@ -37,15 +37,26 @@
 typedef uint32_t q20pm_tick_t;
 
 /*
- * A latency or power value: a constant when tag is 0, otherwise the
- * result of fn(coeffs, x).  Mirrors the (tag, coeffs, fn) triplets that
- * CLprm_getEnterLatency and friends read from a mode.
+ * A latency or power value.  CLprm_getLPRMLatency 0x27a74 defines the
+ * tags: 1 carries the value in the function slot, 2 and 3 call
+ * fn(coeffs, x), anything else is zero.
  */
 struct q20pm_provider {
 	const void *coeffs;
 	uint32_t tag;
-	uint32_t (*fn)(const void *coeffs, uint32_t x);
+	union {
+		uint32_t constant;
+		uint32_t (*fn)(const void *coeffs, uint32_t x);
+	};
 };
+
+/* Aggregate latency flags of a mode, CLprm word 3, maintained by
+ * CLprm_addComponentMode 0x288d8 and tested by
+ * CLprm_hasConstantLatencies 0x282b8. */
+#define Q20PM_LAT_ENTER_CONSTANT   0x1u
+#define Q20PM_LAT_EXIT_CONSTANT    0x100u
+#define Q20PM_LAT_BACKOFF_CONSTANT 0x10000u
+#define Q20PM_LAT_ALL_CONSTANT     (Q20PM_LAT_ENTER_CONSTANT | Q20PM_LAT_EXIT_CONSTANT | Q20PM_LAT_BACKOFF_CONSTANT)
 
 /*
  * Per-core memo of a provider's result for one level, as kept at +0x5c in
@@ -83,6 +94,10 @@ struct q20pm_mode {
 	/* Container support: a mode with components sums over them. */
 	const struct q20pm_mode *const *components;
 	size_t component_count;
+
+	/* Aggregate latency flags (CLprm word 3): which of enter, exit
+	 * and backoff are constant. */
+	uint32_t latency_flags;
 
 	/* Cached provider results, shared by all component lists that use
 	 * this mode; NULL when the mode does not cache. */

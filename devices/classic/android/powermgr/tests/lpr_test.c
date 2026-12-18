@@ -21,19 +21,21 @@ static uint32_t calls;
 static uint32_t polynomial(const void *coeffs, uint32_t x)
 {
 	calls++;
-	return *(const uint32_t *)coeffs * x;
+	return *(const uint32_t *)coeffs * x + 5;
 }
 
 static struct q20pm_mode leaf_a = {
 	.name = "leaf_a",
-	.enter_latency = { .coeffs = (const void *)100u },
-	.exit_latency = { .coeffs = (const void *)50u },
+	.enter_latency = { .tag = 1, .constant = 100 },
+	.exit_latency = { .tag = 1, .constant = 50 },
+	.latency_flags = Q20PM_LAT_ALL_CONSTANT,
 };
 
 static struct q20pm_mode leaf_b = {
 	.name = "leaf_b",
-	.enter_latency = { .coeffs = (const void *)30u },
-	.exit_latency = { .coeffs = (const void *)10u },
+	.enter_latency = { .tag = 1, .constant = 30 },
+	.exit_latency = { .tag = 1, .constant = 10 },
+	.latency_flags = Q20PM_LAT_ALL_CONSTANT,
 };
 
 static const struct q20pm_mode *container_components[] = { &leaf_a, &leaf_b };
@@ -42,6 +44,7 @@ static struct q20pm_mode container = {
 	.name = "container",
 	.components = container_components,
 	.component_count = 2,
+	.latency_flags = Q20PM_LAT_ALL_CONSTANT,
 };
 
 static uint32_t scale = 7;
@@ -49,8 +52,9 @@ static uint32_t scale = 7;
 static struct q20pm_latency_cache leaf_c_cache;
 static struct q20pm_mode leaf_c = {
 	.name = "leaf_c",
-	.enter_latency = { .coeffs = &scale, .tag = 1, .fn = polynomial },
-	.exit_latency = { .coeffs = (const void *)0u },
+	.enter_latency = { .coeffs = &scale, .tag = 2, .fn = polynomial },
+	.exit_latency = { .tag = 1, .constant = 0 },
+	.latency_flags = Q20PM_LAT_EXIT_CONSTANT | Q20PM_LAT_BACKOFF_CONSTANT,
 	.cache = &leaf_c_cache,
 	.enter = (void (*)(q20pm_tick_t))0,
 };
@@ -71,7 +75,7 @@ static struct q20pm_mode power_container = {
 
 static struct q20pm_mode *lpr_a_modes[] = { &leaf_a };
 static struct q20pm_mode *lpr_b_modes[] = { &leaf_b };
-static struct q20pm_mode *lpr_c_modes[] = { &container };
+static struct q20pm_mode *lpr_c_modes[] = { &leaf_c };
 
 static struct q20pm_lpr lpr_a = {
 	.name = "a", .core_mask = 3, .modes = lpr_a_modes, .mode_count = 1,
@@ -111,7 +115,7 @@ int main(void)
 	registry.lpr_count = 3;
 	q20pm_registry_update_min_latency(&registry, &lpr_a);
 	CHECK(registry.min_mode[0] == NULL);
-	CHECK(q20pm_registry_min_enabled_latency(&registry, 0, 0) == 40);
+	CHECK(q20pm_registry_min_enabled_latency(&registry, 0, 0) == 5);
 
 	/* With a level, a provider result is reused per core. */
 	calls = 0;
@@ -123,17 +127,17 @@ int main(void)
 		.components = (const struct q20pm_mode *const *)c_parent_components,
 		.component_count = 1,
 	};
-	CHECK(q20pm_mode_enter_latency(&c_parent, 4, 5) == 28);
+	CHECK(q20pm_mode_enter_latency(&c_parent, 4, 5) == 33);
 	CHECK(calls == 1);
-	CHECK(q20pm_mode_enter_latency(&c_parent, 4, 5) == 28);
+	CHECK(q20pm_mode_enter_latency(&c_parent, 4, 5) == 33);
 	CHECK(calls == 1);
 	q20pm_set_current_core(1);
-	CHECK(q20pm_mode_enter_latency(&c_parent, 4, 5) == 28);
+	CHECK(q20pm_mode_enter_latency(&c_parent, 4, 5) == 33);
 	CHECK(calls == 2);
 	q20pm_set_current_core(0);
-	CHECK(q20pm_mode_enter_latency(&c_parent, 4, 0) == 28);
+	CHECK(q20pm_mode_enter_latency(&c_parent, 4, 0) == 33);
 	CHECK(calls == 3);
-	CHECK(q20pm_mode_enter_latency(&c_parent, 4, 0) == 28);
+	CHECK(q20pm_mode_enter_latency(&c_parent, 4, 0) == 33);
 	CHECK(calls == 4);
 
 	/* Power: a component without an enter action is constant. */

@@ -74,23 +74,26 @@ static uint32_t record_x(const void *coeffs, uint32_t x)
 
 static struct q20pm_mode m1 = {
 	.name = "m1",
-	.enter_latency = { .coeffs = (const void *)10u },
-	.exit_latency = { .coeffs = (const void *)5u },
-	.power = { .coeffs = (const void *)100u },
+	.enter_latency = { .tag = 1, .constant = 10 },
+	.exit_latency = { .tag = 1, .constant = 5 },
+	.power = { .tag = 1, .constant = 100 },
+	.latency_flags = Q20PM_LAT_ALL_CONSTANT,
 };
 static struct q20pm_mode m2 = {
 	.name = "m2",
-	.enter_latency = { .coeffs = &last_x, .tag = 1, .fn = record_x },
-	.exit_latency = { .coeffs = (const void *)10u },
-	.power = { .coeffs = (const void *)300u },
+	.enter_latency = { .coeffs = &last_x, .tag = 2, .fn = record_x },
+	.exit_latency = { .tag = 1, .constant = 10 },
+	.power = { .tag = 1, .constant = 300 },
+	.latency_flags = Q20PM_LAT_EXIT_CONSTANT | Q20PM_LAT_BACKOFF_CONSTANT,
 	.backoff_selector = 1,
-	.backoff = { .coeffs = (const void *)77u },
+	.backoff = { .tag = 1, .constant = 77 },
 };
 static struct q20pm_mode m3 = {
 	.name = "m3",
-	.enter_latency = { .coeffs = (const void *)5u },
-	.exit_latency = { .coeffs = (const void *)5u },
-	.power = { .coeffs = (const void *)50u },
+	.enter_latency = { .tag = 1, .constant = 5 },
+	.exit_latency = { .tag = 1, .constant = 5 },
+	.power = { .tag = 1, .constant = 50 },
+	.latency_flags = Q20PM_LAT_ALL_CONSTANT,
 };
 
 static struct q20pm_mode *lpr1_modes[] = { &m1, &m2 };

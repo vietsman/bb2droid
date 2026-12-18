@@ -81,17 +81,24 @@ static void fail(const char *what)
 }
 
 /*
- * A latency or power value.  A provider with tag 0 carries the value in
- * coeffs, otherwise fn computes it from coeffs and x.
+ * A latency or power value.  A provider with tag 1 carries the value in
+ * the function slot, tags 2 and 3 call fn(coeffs, x), anything else is
+ * zero - the exact rules of CLprm_getLPRMLatency 0x27a74.
  */
 static q20pm_tick_t provider_value(const struct q20pm_provider *provider,
 				   uint32_t x)
 {
-	if (provider->tag == 0)
-		return (q20pm_tick_t)(uintptr_t)provider->coeffs;
-	if (provider->fn == NULL)
-		fail("provider without function");
-	return provider->fn(provider->coeffs, x);
+	switch (provider->tag) {
+	case 1:
+		return provider->constant;
+	case 2:
+	case 3:
+		if (provider->fn == NULL)
+			fail("provider without function");
+		return provider->fn(provider->coeffs, x);
+	default:
+		return 0;
+	}
 }
 
 enum cache_slot { SLOT_ENTER, SLOT_EXIT, SLOT_BACKOFF, SLOT_POWER };
@@ -147,9 +154,10 @@ static q20pm_tick_t component_value(struct q20pm_mode *component,
 
 bool q20pm_mode_has_constant_latencies(const struct q20pm_mode *mode)
 {
-	/* CLprm_hasConstantLatencies 0x282b8: a mode without components has
-	 * constant latencies. */
-	return mode->component_count == 0;
+	/* CLprm_hasConstantLatencies 0x282b8: enter and exit are constant. */
+	return (mode->latency_flags &
+		(Q20PM_LAT_ENTER_CONSTANT | Q20PM_LAT_EXIT_CONSTANT)) ==
+	       (Q20PM_LAT_ENTER_CONSTANT | Q20PM_LAT_EXIT_CONSTANT);
 }
 
 q20pm_tick_t q20pm_mode_enter_latency(struct q20pm_mode *mode, uint32_t x,
@@ -162,7 +170,7 @@ q20pm_tick_t q20pm_mode_enter_latency(struct q20pm_mode *mode, uint32_t x,
 		fail("enter latency of a null mode");
 	if (q20pm_current_core() >= Q20PM_CORES)
 		fail("enter latency on an unknown core");
-	if (q20pm_mode_has_constant_latencies(mode))
+	if (mode->component_count == 0)
 		return provider_value(&mode->enter_latency, x);
 	for (i = 0; i < mode->component_count; i++)
 		sum += component_value((struct q20pm_mode *)mode->components[i],
@@ -181,7 +189,7 @@ q20pm_tick_t q20pm_mode_exit_latency(struct q20pm_mode *mode, uint32_t x,
 		fail("exit latency of a null mode");
 	if (q20pm_current_core() >= Q20PM_CORES)
 		fail("exit latency on an unknown core");
-	if (q20pm_mode_has_constant_latencies(mode))
+	if (mode->component_count == 0)
 		return provider_value(&mode->exit_latency, x);
 	for (i = 0; i < mode->component_count; i++)
 		sum += component_value((struct q20pm_mode *)mode->components[i],
@@ -205,7 +213,7 @@ q20pm_tick_t q20pm_mode_backoff(struct q20pm_mode *mode, uint32_t x,
 		fail("backoff of a null mode");
 	if (q20pm_current_core() >= Q20PM_CORES)
 		fail("backoff on an unknown core");
-	if (q20pm_mode_has_constant_latencies(mode))
+	if (mode->component_count == 0)
 		return provider_value(&mode->backoff, x);
 	for (i = 0; i < mode->component_count; i++) {
 		struct q20pm_mode *component = (struct q20pm_mode *)mode->components[i];
