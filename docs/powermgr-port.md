@@ -259,19 +259,22 @@ Works only on the test configuration or as root:
 - `/dev/mem` MMIO (`q20pm_mmio_open`): `q20_android_defconfig` has
   `CONFIG_DEVMEM` off; only `q20_android_test_defconfig` turns it on.
 
-Needs the kernel glue:
+The kernel side - not "glue":
 
-- The WFI callout (`apps_shutdown`): user space cannot halt the CPU.
-- Ownership of the SPM, MPM and RPM registers: during suspend the
-  kernel's `spm`, `msm_mpm` and `msm_rpm` drivers own them, so a
-  user-space writer to the RPM message page or the SPM block races the
-  kernel.
-- TSENS control.
+- The WFI callout (`apps_shutdown`): user space cannot halt the CPU, so
+  the kernel's idle/suspend path is the implementation.
+- The SPM, MPM and RPM drivers are changed to BB10's behaviour - its
+  sequences, register values and state machine (rules 16 and 17) -
+  rather than wrapped by a shim: the SPM LPM commands and control
+  fields, the MPM layout, pin map and RPM-programmed model, the RPM
+  request/ack page and selector protocol, and the mode actions' rail
+  votes.
+- TSENS control belongs to the kernel thermal driver.
 
 Conclusion: the portable half - decision logic, tables and action
-sequencing - is Android-ready. The hardware-access half cannot be done
-from the daemon on a production kernel and has to live in the kernel
-driver.
+sequencing - is Android-ready. The hardware half is not an adapter but a
+change of the Android kernel drivers to work for the hardware as BB10
+did, through the kernel patch series.
 
 ## Honesty note
 

@@ -90,6 +90,6 @@ Ported and host-tested:
 - **Daemon** (`src/q20pmd.c`): loads the inventory, binds the actions and
   runs the sleep loop; dry run unless `--apply`.
 
-Not yet ported: `HAL_mpmint_update_gpio_wakeup_status` (needs the GPIO
-interrupt-info plumbing), the RPM and WFI platform callouts (they need
-the kernel glue), and on-phone parity validation.
+Not yet ported: the RPM and WFI platform callouts (the kernel drivers
+are being changed to BB10's behaviour, not wrapped), and on-phone parity
+validation.
