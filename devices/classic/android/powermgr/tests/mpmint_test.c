@@ -146,6 +146,28 @@ int main(void)
 		CHECK(!q20pm_mpmint_is_clear_before(57));
 	}
 
+	/* Setup_interrupts programs an entry, updates the pin map and rings
+	 * the doorbell unless deferred. */
+	{
+		const struct q20pm_mpmint_entry entry = { .pin = 57, .trigger = 2, .enable = 1 };
+		unsigned int before = rings;
+
+		CHECK(!q20pm_mpmint_is_clear_before(57));
+		q20pm_mpmint_setup_interrupts(&mpm, &entry, 1, false);
+		CHECK(q20pm_mpm_pins[57].trigger == 2);
+		CHECK(q20pm_mpmint_is_clear_before(57));
+		CHECK(q20pm_mpmint_is_enabled(&mpm, 57));
+		CHECK(rings == before + 1);
+		{
+			const struct q20pm_mpmint_entry off = { .pin = 57, .trigger = 2, .enable = 0 };
+
+			q20pm_mpmint_setup_interrupts(&mpm, &off, 1, true);
+			CHECK(!q20pm_mpmint_is_enabled(&mpm, 57));
+			CHECK(rings == before + 1);
+		}
+		q20pm_mpm_pins[57].trigger = 1;
+	}
+
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return EXIT_FAILURE;

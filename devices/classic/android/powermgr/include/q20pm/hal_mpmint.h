@@ -4,6 +4,7 @@
 #define Q20PM_HAL_MPMINT_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /*
@@ -79,7 +80,27 @@ struct q20pm_mpm_pin {
 	uint32_t gpio;
 };
 
-extern const struct q20pm_mpm_pin q20pm_mpm_pins[64];
+/* Mutable, as in the binary: HAL_mpmint_GetTrigger and
+ * HAL_mpmint_setup_interrupts write triggers back into it. */
+extern struct q20pm_mpm_pin q20pm_mpm_pins[64];
+
+/* One entry of the 12-byte interrupt table that setup_interrupts walks. */
+struct q20pm_mpmint_entry {
+	uint32_t pin;     /* +0 */
+	uint32_t master;  /* +4 */
+	uint8_t trigger;  /* +8 */
+	uint8_t enable;   /* +9 */
+	uint16_t pad;     /* +10 */
+};
+
+/*
+ * HAL_mpmint_setup_interrupts 0x1c8b0: for every entry set the trigger,
+ * store it in the pin map and set the enable bit; ring the doorbell unless
+ * deferred.
+ */
+void q20pm_mpmint_setup_interrupts(struct q20pm_mpmint *mpm,
+				  const struct q20pm_mpmint_entry *entries,
+				  size_t count, bool deferred);
 
 /* HAL_mpmint_Init 0x1c760: apply every pin's trigger, disable and clear. */
 void q20pm_mpmint_init_all(struct q20pm_mpmint *mpm);

@@ -190,7 +190,7 @@ void q20pm_mpmint_reset(struct q20pm_mpmint *mpm)
 }
 
 /* The pin map at off_414A4 (vaddr 0x42820): trigger and GPIO per pin. */
-const struct q20pm_mpm_pin q20pm_mpm_pins[64] = {
+struct q20pm_mpm_pin q20pm_mpm_pins[64] = {
 	{ 3, 65535 }, { 3, 5166 }, { 3, 65430 }, { 3, 65535 }, { 3, 10599 },
 	{ 3, 10856 }, { 3, 11113 }, { 3, 11370 }, { 3, 11627 }, { 3, 1031 },
 	{ 3, 1291 }, { 3, 2063 }, { 3, 2323 }, { 3, 2583 }, { 3, 3099 },
@@ -266,4 +266,26 @@ bool q20pm_mpmint_is_clear_before(uint32_t pin)
 	if (pin >= 64)
 		return false;
 	return (q20pm_mpm_pins[pin].trigger - 2) <= 1;
+}
+
+/* HAL_mpmint_setup_interrupts 0x1c8b0. */
+void q20pm_mpmint_setup_interrupts(struct q20pm_mpmint *mpm,
+				  const struct q20pm_mpmint_entry *entries,
+				  size_t count, bool deferred)
+{
+	size_t i;
+
+	for (i = 0; i < count; i++) {
+		uint32_t pin = entries[i].pin;
+
+		q20pm_mpmint_set_trigger(mpm, pin, entries[i].trigger);
+		if (pin < 64)
+			q20pm_mpm_pins[pin].trigger = entries[i].trigger;
+		if (entries[i].enable == 1)
+			mpm->enable[pin >> 5] |= 1u << (pin & 0x1f);
+		else
+			mpm->enable[pin >> 5] &= ~(1u << (pin & 0x1f));
+	}
+	if (!deferred && mpm->doorbell != NULL)
+		mpm->doorbell();
 }
