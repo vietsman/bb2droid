@@ -102,6 +102,35 @@ int main(void)
 	CHECK(regs[0x9e0 / 4 + 1] == 0);
 	CHECK(regs[0x9e8 / 4 + 1] == 0);
 
+	/* Init applies the pin map: pins 0-56 trigger 3, 57-63 trigger 1,
+	 * then disables and clears. */
+	q20pm_mpmint_init_all(&mpm);
+	CHECK(regs[0x9e0 / 4] == 0xffffffff);
+	CHECK(regs[0x9e0 / 4 + 1] == 0x01ffffff);
+	CHECK(regs[0x9e8 / 4] == 0xffffffff);
+	CHECK(regs[0x9e8 / 4 + 1] == 0xffffffff);
+	CHECK(regs[0x9d8 / 4] == 0 && regs[0x9d8 / 4 + 1] == 0);
+	CHECK(regs[0x9f0 / 4] == 0xffffffff);
+
+	/* Enabled and pending read the bit. */
+	regs[0x9d8 / 4] = 0x10;
+	regs[0xdf8 / 4] = 0x10;
+	CHECK(q20pm_mpmint_is_enabled(&mpm, 4));
+	CHECK(!q20pm_mpmint_is_enabled(&mpm, 5));
+	CHECK(q20pm_mpmint_is_pending(&mpm, 4));
+	regs[0xdf8 / 4] = 0;
+	CHECK(!q20pm_mpmint_is_pending(&mpm, 4));
+
+	/* GetTrigger inverts SetTrigger for all four encodings. */
+	{
+		uint32_t t;
+
+		for (t = 0; t < 4; t++) {
+			q20pm_mpmint_set_trigger(&mpm, 7, t);
+			CHECK(q20pm_mpmint_get_trigger(&mpm, 7) == t);
+		}
+	}
+
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return EXIT_FAILURE;

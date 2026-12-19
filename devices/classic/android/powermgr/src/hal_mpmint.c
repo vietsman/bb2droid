@@ -148,3 +148,71 @@ void q20pm_mpmint_set_trigger(struct q20pm_mpmint *mpm, uint32_t irq,
 	else
 		mpm->polarity[index] &= ~bit;
 }
+
+/*
+ * HAL_mpmint_GetTrigger 0x1c6e8: 3 when detect and polarity are set, 2 for
+ * detect only, 1 for polarity only, 0 for neither.  The binary also writes
+ * the result back into the pin map; the port keeps the extracted map
+ * constant.
+ */
+uint32_t q20pm_mpmint_get_trigger(struct q20pm_mpmint *mpm, uint32_t irq)
+{
+	uint32_t bit = 1u << (irq & 0x1f);
+	uint32_t index = irq >> 5;
+	bool detect = (mpm->detect[index] & bit) != 0;
+	bool polarity = (mpm->polarity[index] & bit) != 0;
+
+	if (detect)
+		return polarity ? 3 : 2;
+	return polarity ? 1 : 0;
+}
+
+/* HAL_mpmint_IsEnabled 0x1c864. */
+bool q20pm_mpmint_is_enabled(struct q20pm_mpmint *mpm, uint32_t irq)
+{
+	return (mpm->enable[irq >> 5] & (1u << (irq & 0x1f))) != 0;
+}
+
+/* HAL_mpmint_IsPending 0x1c830: enabled and wakeup status. */
+bool q20pm_mpmint_is_pending(struct q20pm_mpmint *mpm, uint32_t irq)
+{
+	uint32_t bit = 1u << (irq & 0x1f);
+	uint32_t index = irq >> 5;
+
+	return (mpm->enable[index] & mpm->wakeup[index] & bit) != 0;
+}
+
+/* HAL_mpmint_Reset 0x1c54c. */
+void q20pm_mpmint_reset(struct q20pm_mpmint *mpm)
+{
+	q20pm_mpmint_all_disable(mpm);
+	q20pm_mpmint_all_clear(mpm);
+}
+
+/* The pin map at off_414A4 (vaddr 0x42820): trigger and GPIO per pin. */
+const struct q20pm_mpm_pin q20pm_mpm_pins[64] = {
+	{ 3, 65535 }, { 3, 5166 }, { 3, 65430 }, { 3, 65535 }, { 3, 10599 },
+	{ 3, 10856 }, { 3, 11113 }, { 3, 11370 }, { 3, 11627 }, { 3, 1031 },
+	{ 3, 1291 }, { 3, 2063 }, { 3, 2323 }, { 3, 2583 }, { 3, 3099 },
+	{ 3, 3359 }, { 3, 3619 }, { 3, 255 }, { 3, 511 }, { 3, 9562 },
+	{ 3, 9820 }, { 3, 767 }, { 3, 1023 }, { 3, 9045 }, { 3, 9299 },
+	{ 3, 65535 }, { 3, 65535 }, { 3, 65535 }, { 3, 8447 }, { 3, 1290 },
+	{ 3, 10342 }, { 3, 8785 }, { 3, 8526 }, { 3, 10078 }, { 3, 7752 },
+	{ 3, 4135 }, { 3, 4907 }, { 3, 6205 }, { 3, 5682 }, { 3, 4650 },
+	{ 3, 65535 }, { 3, 6462 }, { 3, 12364 }, { 3, 8011 }, { 3, 7494 },
+	{ 3, 7237 }, { 3, 6979 }, { 3, 6721 }, { 3, 5946 }, { 3, 12086 },
+	{ 3, 11828 }, { 3, 5425 }, { 3, 4392 }, { 3, 3877 }, { 3, 2840 },
+	{ 3, 1806 }, { 3, 65535 }, { 1, 65535 }, { 1, 65535 }, { 1, 65535 },
+	{ 1, 65535 }, { 1, 65535 }, { 1, 65535 }, { 1, 65535 },
+};
+
+/* HAL_mpmint_Init 0x1c760: every pin's trigger, then disable and clear. */
+void q20pm_mpmint_init_all(struct q20pm_mpmint *mpm)
+{
+	uint32_t i;
+
+	for (i = 0; i < 64; i++)
+		q20pm_mpmint_set_trigger(mpm, i, q20pm_mpm_pins[i].trigger);
+	q20pm_mpmint_all_disable(mpm);
+	q20pm_mpmint_all_clear(mpm);
+}

@@ -63,4 +63,25 @@ uint32_t q20pm_mpm_get_sclk_count(struct q20pm_mpmint *mpm);
 void q20pm_mpmint_set_trigger(struct q20pm_mpmint *mpm, uint32_t irq,
 			     uint32_t trigger);
 
+/* HAL_mpmint_GetTrigger 0x1c6e8. */
+uint32_t q20pm_mpmint_get_trigger(struct q20pm_mpmint *mpm, uint32_t irq);
+
+/* HAL_mpmint_IsEnabled 0x1c864 / HAL_mpmint_IsPending 0x1c830. */
+bool q20pm_mpmint_is_enabled(struct q20pm_mpmint *mpm, uint32_t irq);
+bool q20pm_mpmint_is_pending(struct q20pm_mpmint *mpm, uint32_t irq);
+
+/* HAL_mpmint_Reset 0x1c54c. */
+void q20pm_mpmint_reset(struct q20pm_mpmint *mpm);
+
+/* Pin map entry at off_414A4: trigger configuration and GPIO number. */
+struct q20pm_mpm_pin {
+	uint32_t trigger;
+	uint32_t gpio;
+};
+
+extern const struct q20pm_mpm_pin q20pm_mpm_pins[64];
+
+/* HAL_mpmint_Init 0x1c760: apply every pin's trigger, disable and clear. */
+void q20pm_mpmint_init_all(struct q20pm_mpmint *mpm);
+
 #endif /* Q20PM_HAL_MPMINT_H */
