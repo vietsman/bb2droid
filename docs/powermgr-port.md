@@ -120,7 +120,8 @@ platform layers hold everything OS-specific.
 2. Enter/exit sequencing and the legacy solver, host-tested.  **Done**.
 3. Mode tables: every LPR/mode with its latency, power and action.
    **Extracted**: 13 LPRs, 21 hardware modes, 16 recipes
-   (`src/bb10_modes.c`); the action functions are not ported yet.
+   (`src/bb10_modes.c`); the action functions are ported in
+   `src/actions.c` and bound to the table by `q20pm_bb10_bind_actions`.
 4. Android platform layer: MMIO, interrupts, idle callout.
 5. Kernel glue and on-phone validation against BB10 measurements.
 
