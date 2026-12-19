@@ -216,6 +216,23 @@ The engine is deliberately portable C: it is the part that must be
 behaviour-compatible with BB10, and it is tested on the host.  The
 platform layers hold everything OS-specific.
 
+## Kernel interface
+
+The daemon and the kernel driver share `devices/classic/android/powermgr/kernel/q20pm.h`
+(installed as `include/uapi/linux/q20pm.h` by the kernel patch).  The
+kernel owns the RPM message RAM, the SPM/MPM registers and the WFI
+callout; the daemon holds the policy and asks for operations through a
+misc device:
+
+| ioctl | Operation |
+|---|---|
+| `Q20PM_IOC_RPM_BEGIN` | clear the staged page and selectors |
+| `Q20PM_IOC_RPM_PUT` | stage one resource value |
+| `Q20PM_IOC_RPM_END` | send the set, ring APCS, wait for the ack |
+| `Q20PM_IOC_TIMED_TRIGGER` | arm the RPM relative timed trigger |
+| `Q20PM_IOC_WFI` | program the SPM mode and halt the core |
+| `Q20PM_IOC_SCLK` | read the MPM timer |
+
 ## Milestones
 
 1. Engine model and registry policy, host-tested.  **Done**.
