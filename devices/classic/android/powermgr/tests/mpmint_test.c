@@ -85,6 +85,23 @@ int main(void)
 	regs[0x24 / 4] = 0x12345678;
 	CHECK(q20pm_mpm_get_sclk_count(&mpm) == 0x12345678);
 
+	/* Trigger: 3 sets detect and polarity, 2 detect only, 1 polarity
+	 * only, 0 clears both, on the word of the interrupt. */
+	regs[0x9e0 / 4] = 0;
+	regs[0x9e8 / 4] = 0;
+	q20pm_mpmint_set_trigger(&mpm, 33, 3);
+	CHECK(regs[0x9e0 / 4 + 1] == 2);
+	CHECK(regs[0x9e8 / 4 + 1] == 2);
+	q20pm_mpmint_set_trigger(&mpm, 33, 2);
+	CHECK(regs[0x9e0 / 4 + 1] == 2);
+	CHECK(regs[0x9e8 / 4 + 1] == 0);
+	q20pm_mpmint_set_trigger(&mpm, 33, 1);
+	CHECK(regs[0x9e0 / 4 + 1] == 0);
+	CHECK(regs[0x9e8 / 4 + 1] == 2);
+	q20pm_mpmint_set_trigger(&mpm, 33, 0);
+	CHECK(regs[0x9e0 / 4 + 1] == 0);
+	CHECK(regs[0x9e8 / 4 + 1] == 0);
+
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return EXIT_FAILURE;

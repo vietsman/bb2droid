@@ -128,3 +128,23 @@ uint32_t q20pm_mpm_get_sclk_count(struct q20pm_mpmint *mpm)
 		value = *mpm->sclk_count;
 	return value;
 }
+
+/*
+ * sub_1C3C0 0x1c3c0 (the body of HAL_mpmint_SetTrigger): trigger 1 sets the
+ * polarity bit, 2 the detect bit, 3 both, anything else clears both.
+ */
+void q20pm_mpmint_set_trigger(struct q20pm_mpmint *mpm, uint32_t irq,
+			     uint32_t trigger)
+{
+	uint32_t bit = 1u << (irq & 0x1f);
+	uint32_t index = irq >> 5;
+
+	if ((trigger - 2) > 1)
+		mpm->detect[index] &= ~bit;
+	else
+		mpm->detect[index] |= bit;
+	if (trigger == 3 || trigger == 1)
+		mpm->polarity[index] |= bit;
+	else
+		mpm->polarity[index] &= ~bit;
+}

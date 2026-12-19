@@ -55,4 +55,12 @@ void q20pm_mpmint_all_clear(struct q20pm_mpmint *mpm);
 /* HAL_mpm_GetCurrentSclkCount 0x1c398: the MPM timer, read stably. */
 uint32_t q20pm_mpm_get_sclk_count(struct q20pm_mpmint *mpm);
 
+/*
+ * sub_1C3C0 0x1c3c0, the body of HAL_mpmint_SetTrigger: trigger 1 sets the
+ * polarity bit, 2 the detect bit, 3 both, anything else clears both.  The
+ * caller rings the doorbell.
+ */
+void q20pm_mpmint_set_trigger(struct q20pm_mpmint *mpm, uint32_t irq,
+			     uint32_t trigger);
+
 #endif /* Q20PM_HAL_MPMINT_H */
