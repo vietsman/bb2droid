@@ -82,6 +82,10 @@ changing the component.
     types) unless the task is to rename them everywhere at once.
 13. A new dependency needs an entry in `THIRD-PARTY-NOTICES.md` in the same change.
 14. Do not weaken, skip or delete a test or a static check to make something pass.
+15. **Do not stop working until the final ported Android drivers are built and on parity with
+    BB10's** - as if they were compiled for Android from the same source code as the BB10
+    drivers. Utilize everything possible, including installing new REA providers, to get the
+    result.
 
 ## Build
 
