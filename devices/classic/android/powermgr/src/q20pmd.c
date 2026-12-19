@@ -61,7 +61,7 @@ static void log_message(int level, const char *message)
 static void spm_set_low_power_mode(uint32_t lpm, uint32_t core)
 {
 	if (core < 3)
-		q20pm_spm_set_low_power_mode(&instance->spm[core], lpm);
+		q20pm_spm_set_low_power_mode(&instance->spm[core], core, lpm);
 }
 
 static void spm_enable(uint32_t core, uint32_t enable)

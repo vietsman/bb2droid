@@ -17,11 +17,43 @@ void q20pm_spm_config_ctl(struct q20pm_spm *spm, uint32_t mode, uint32_t a,
 		(spm->regs[Q20PM_SPM_CTL / 4] & 0xfffff800u) | value;
 }
 
-void q20pm_spm_set_low_power_mode(struct q20pm_spm *spm, uint32_t lpm_index)
+int q20pm_spm_set_low_power_mode(struct q20pm_spm *spm, unsigned int core,
+				 uint32_t lpm_id)
 {
-	spm->regs[Q20PM_SPM_CTL / 4] =
-		(spm->regs[Q20PM_SPM_CTL / 4] & 0xfffff80fu) |
-		((lpm_index & 0x7fu) << 4);
+	uint32_t offset = 0;
+	size_t i;
+
+	if (core >= 3 || lpm_id >= 10)
+		return -1;
+	for (i = 0; i < q20pm_spm_lpm_count(core); i++) {
+		if (q20pm_spm_lpms[core][i].id == lpm_id) {
+			spm->regs[Q20PM_SPM_CTL / 4] =
+				(spm->regs[Q20PM_SPM_CTL / 4] & 0xfffff80fu) |
+				((offset & 0x7fu) << 4);
+			return 0;
+		}
+		offset += q20pm_spm_lpms[core][i].length;
+	}
+	return -1;
+}
+
+int q20pm_spm_program_low_power_mode(struct q20pm_spm *spm, unsigned int core,
+				     uint32_t lpm_id)
+{
+	size_t i;
+
+	if (!spm->initialized)
+		return -1;
+	if (spm->current_lpm == lpm_id)
+		return 0;
+	for (i = 0; i < q20pm_spm_lpm_count(core); i++) {
+		if (q20pm_spm_lpms[core][i].id == lpm_id) {
+			q20pm_spm_program_lpm(spm, &q20pm_spm_lpms[core][i]);
+			spm->current_lpm = lpm_id;
+			return 0;
+		}
+	}
+	return -1;
 }
 
 void q20pm_spm_config_pmic_data0(struct q20pm_spm *spm, uint32_t data,
@@ -150,6 +182,8 @@ void q20pm_spm_init(struct q20pm_spm *spm, volatile uint32_t *regs)
 	uint32_t i;
 
 	spm->regs = regs;
+	spm->initialized = true;
+	spm->current_lpm = 0;
 	for (i = 0; i < sizeof(spm->commands); i++)
 		spm->commands[i] = q20pm_spm_commands[i];
 }

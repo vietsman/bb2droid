@@ -47,13 +47,24 @@ int main(void)
 	q20pm_spm_config_ctl(&spm, 0x12, 1, 1, 1);
 	CHECK(regs[Q20PM_SPM_CTL / 4] == 0x12b);
 
-	/* Low power mode index lives in bits 4-10. */
+	/* Low power mode: the command-RAM offset of the LPM (the sum of
+	 * the lengths before it) goes to bits 4-10.  Core 0: LPM 0 at 0,
+	 * LPM 2 at 2, LPM 3 at 16; core 2: LPM 9 at 16. */
 	reset(0xffffffff);
-	q20pm_spm_set_low_power_mode(&spm, 0x55);
-	CHECK(regs[Q20PM_SPM_CTL / 4] == 0xfffffd5f);
+	CHECK(q20pm_spm_set_low_power_mode(&spm, 0, 0) == 0);
+	CHECK(regs[Q20PM_SPM_CTL / 4] == 0xfffff80f);
 	reset(0xffffffff);
-	q20pm_spm_set_low_power_mode(&spm, 0xff);
-	CHECK(regs[Q20PM_SPM_CTL / 4] == 0xffffffff);
+	CHECK(q20pm_spm_set_low_power_mode(&spm, 0, 2) == 0);
+	CHECK(regs[Q20PM_SPM_CTL / 4] == 0xfffff82f);
+	reset(0xffffffff);
+	CHECK(q20pm_spm_set_low_power_mode(&spm, 0, 3) == 0);
+	CHECK(regs[Q20PM_SPM_CTL / 4] == 0xfffff90f);
+	reset(0xffffffff);
+	CHECK(q20pm_spm_set_low_power_mode(&spm, 2, 9) == 0);
+	CHECK(regs[Q20PM_SPM_CTL / 4] == 0xfffff90f);
+	reset(0x12345678);
+	CHECK(q20pm_spm_set_low_power_mode(&spm, 0, 5) == -1);
+	CHECK(regs[Q20PM_SPM_CTL / 4] == 0x12345678);
 
 	/* PMIC data words keep 0xff00ff00 and take the rest. */
 	reset(0xffffffff);
@@ -82,6 +93,25 @@ int main(void)
 	CHECK(regs[Q20PM_SPM_CMD_RAM / 4 + 1] == 0x10010309);
 	CHECK(regs[Q20PM_SPM_CMD_RAM / 4 + 2] == 0x240c3054);
 	CHECK(regs[Q20PM_SPM_CMD_RAM / 4 + 3] == 0x00000f30);
+
+	/* ProgramLowPowerMode programs once and remembers the LPM. */
+	{
+		q20pm_spm_set_rpm_handshake_mode(&spm, 0, 1);
+		memset(regs, 0, sizeof(regs));
+		spm.current_lpm = 0xffffffff;
+		CHECK(q20pm_spm_program_low_power_mode(&spm, 0, 2) == 0);
+		CHECK(regs[Q20PM_SPM_CMD_RAM / 4] == 0x10542400);
+		CHECK(regs[Q20PM_SPM_CMD_RAM / 4 + 1] == 0x10010309);
+		CHECK(spm.current_lpm == 2);
+		regs[Q20PM_SPM_CMD_RAM / 4] = 0xdeadbeef;
+		CHECK(q20pm_spm_program_low_power_mode(&spm, 0, 2) == 0);
+		CHECK(regs[Q20PM_SPM_CMD_RAM / 4] == 0xdeadbeef);
+		CHECK(q20pm_spm_program_low_power_mode(&spm, 0, 3) == 0);
+		CHECK(spm.current_lpm == 3);
+		spm.initialized = false;
+		CHECK(q20pm_spm_program_low_power_mode(&spm, 0, 3) == -1);
+		spm.initialized = true;
+	}
 
 	/* RPM handshake mode patches the command byte of every LPM of the
 	 * core, and only that core. */

@@ -20,6 +20,9 @@ struct q20pm_spm {
 	/* Mutable copy of the command bytes: the RPM handshake mode patches
 	 * them before they are programmed into the command RAM. */
 	uint8_t commands[0x40];
+	/* Per-core state at +0x5a648/+0x5a654 in the binary. */
+	bool initialized;
+	uint32_t current_lpm;
 };
 
 /* Copy the BB10 command bytes into the block. */
@@ -42,8 +45,17 @@ void q20pm_spm_enable(struct q20pm_spm *spm, uint32_t enable);
 void q20pm_spm_config_ctl(struct q20pm_spm *spm, uint32_t mode, uint32_t a,
 			 uint32_t b, uint32_t c);
 
-/* HAL_spm_SetLowPowerMode 0x2d730: bits 4-10 of the control register. */
-void q20pm_spm_set_low_power_mode(struct q20pm_spm *spm, uint32_t lpm_index);
+/* HAL_spm_SetLowPowerMode 0x2d730: write the command-RAM offset of an LPM -
+ * the sum of the lengths of the LPMs before it - into control bits 4-10.
+ * Returns 0 when the LPM exists, -1 otherwise. */
+int q20pm_spm_set_low_power_mode(struct q20pm_spm *spm, unsigned int core,
+				 uint32_t lpm_id);
+
+/* HAL_spm_ProgramLowPowerMode 0x2d7e0: program an LPM's command bytes once,
+ * remembering the current one.  Returns 0 on success, -1 for an unknown LPM
+ * or an uninitialised block. */
+int q20pm_spm_program_low_power_mode(struct q20pm_spm *spm, unsigned int core,
+				     uint32_t lpm_id);
 
 /* HAL_spm_ConfigPMICData0 0x2daf8 / HAL_spm_ConfigPMICData1 0x2db28. */
 void q20pm_spm_config_pmic_data0(struct q20pm_spm *spm, uint32_t data,

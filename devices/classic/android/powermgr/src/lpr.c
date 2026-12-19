@@ -253,9 +253,9 @@ int32_t q20pm_mode_power(struct q20pm_mode *mode, uint32_t x, uint32_t level)
 		fail("power on an unknown core");
 	/*
 	 * CLprm_getPower 0x27e48 sums the power of the component list.  A
-	 * leaf has no components, and a mode that always scored zero could
-	 * never be chosen by the solver, so a leaf's power is its own
-	 * provider value - the same shape as the latency getters.
+	 * leaf's list holds the mode itself (CLprm_init adds the synth
+	 * descriptor as its first component), so its provider value is
+	 * returned here directly - the same result as the binary's sum.
 	 */
 	if (mode->component_count == 0)
 		return power_value(&mode->power, x);
