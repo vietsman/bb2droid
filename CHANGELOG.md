@@ -13,10 +13,13 @@ are in UTC.
 
 ### Added
 
-- BB10 power-manager port, first slice (`devices/classic/android/powermgr`): the LPR engine
-  core in portable C - the mode model, enter/exit/power evaluation with the per-core level
-  cache, and the registry's cheapest-mode policy - with a host test, plus the reconstruction
-  and port plan in `docs/powermgr-port.md`.
+- BB10 power-manager port (`devices/classic/android/powermgr`): the LPR engine in portable C
+  (mode model, latency/power/backoff evaluation with the per-core cache, registry policy,
+  enter/exit sequencing, the legacy solver and the sleep loop), the 24 sleep-mode actions, the
+  SPM and MPM interrupt hardware layers, the RPM resource/message/wire layer, the extracted
+  BB10 mode inventory (13 LPRs, 21 modes, 16 recipes) with host tests for each module, and the
+  `q20pmd` daemon (dry run by default). The reconstruction and port plan are in
+  `docs/powermgr-port.md`.
 
 - Q20 Camera Test (`tools/camera-test-app`, `org.bb2droid.camtest`), in every image as
   `/vendor/app/Q20CamTest`: a camera test app for the square screen and the keyboard. It shows
