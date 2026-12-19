@@ -209,8 +209,8 @@ void q20pm_bb10_init(struct q20pm_bb10 *bb)
 
 /*
  * Action binding.  The BB10 action addresses recorded in the mode table
- * are Ghidra-space; the ported functions were written from the IDA corpus
- * at address - 0x10000.
+ * are ELF virtual addresses; the ported functions were written from the
+ * IDA corpus, whose addresses match them.
  */
 static struct q20pm_actions *bound_actions;
 
@@ -267,39 +267,39 @@ static void bind_actions(struct q20pm_mode *mode, uint32_t enter_address,
 			 uint32_t exit_address)
 {
 	switch (enter_address) {
-	case 0x29551: mode->enter = t_afab_min_enter; break;
-	case 0x2950d: mode->enter = t_afab_nom_enter; break;
-	case 0x29657: mode->enter = t_l2_no_retention_enter; break;
-	case 0x29641: mode->enter = t_l2_gdhs_enter; break;
-	case 0x2966d: mode->enter = t_l2_retention_enter; break;
-	case 0x297f5: mode->enter = t_rpm_handshake_enter; break;
-	case 0x297b9: mode->enter = t_rpm_batch_enter; break;
-	case 0x298dd: mode->enter = t_spm_core0_enter; break;
-	case 0x298bd: mode->enter = t_spm_core1_enter; break;
-	case 0x29957: mode->enter = t_swfi0_clk_gate_enter; break;
-	case 0x29921: mode->enter = t_swfi0_power_collapse_enter; break;
-	case 0x29999: mode->enter = t_swfi0_l2cache_enter; break;
-	case 0x29939: mode->enter = t_swfi1_clk_gate_enter; break;
-	case 0x29919: mode->enter = t_swfi1_power_collapse_enter; break;
-	case 0x29975: mode->enter = t_swfi1_l2cache_enter; break;
-	case 0x29a45: mode->enter = t_vdd_dig_min_enter; break;
-	case 0x299e7: mode->enter = t_vdd_dig_svs_enter; break;
+	case 0x19551: mode->enter = t_afab_min_enter; break;
+	case 0x1950d: mode->enter = t_afab_nom_enter; break;
+	case 0x19657: mode->enter = t_l2_no_retention_enter; break;
+	case 0x19641: mode->enter = t_l2_gdhs_enter; break;
+	case 0x1966d: mode->enter = t_l2_retention_enter; break;
+	case 0x197f5: mode->enter = t_rpm_handshake_enter; break;
+	case 0x197b9: mode->enter = t_rpm_batch_enter; break;
+	case 0x198dd: mode->enter = t_spm_core0_enter; break;
+	case 0x198bd: mode->enter = t_spm_core1_enter; break;
+	case 0x19957: mode->enter = t_swfi0_clk_gate_enter; break;
+	case 0x19921: mode->enter = t_swfi0_power_collapse_enter; break;
+	case 0x19999: mode->enter = t_swfi0_l2cache_enter; break;
+	case 0x19939: mode->enter = t_swfi1_clk_gate_enter; break;
+	case 0x19919: mode->enter = t_swfi1_power_collapse_enter; break;
+	case 0x19975: mode->enter = t_swfi1_l2cache_enter; break;
+	case 0x19a45: mode->enter = t_vdd_dig_min_enter; break;
+	case 0x199e7: mode->enter = t_vdd_dig_svs_enter; break;
 	default: break;
 	}
 	switch (exit_address) {
-	case 0x29509: mode->exit = t_afab_min_exit; break;
-	case 0x2950b: mode->exit = t_afab_nom_exit; break;
-	case 0x29639: mode->exit = t_l2_no_retention_exit; break;
-	case 0x29631: mode->exit = t_l2_gdhs_exit; break;
-	case 0x29629: mode->exit = t_l2_retention_exit; break;
-	case 0x298b9: mode->exit = t_spm_core0_exit; break;
-	case 0x298bb: mode->exit = t_spm_core1_exit; break;
-	case 0x29931: mode->exit = t_swfi0_clk_gate_exit; break;
-	case 0x2990d: mode->exit = t_swfi0_l2cache_exit; break;
-	case 0x29929: mode->exit = t_swfi1_clk_gate_exit; break;
-	case 0x29901: mode->exit = t_swfi1_l2cache_exit; break;
-	case 0x29a41: mode->exit = t_vdd_dig_min_exit; break;
-	case 0x299e5: mode->exit = t_vdd_dig_svs_exit; break;
+	case 0x19509: mode->exit = t_afab_min_exit; break;
+	case 0x1950b: mode->exit = t_afab_nom_exit; break;
+	case 0x19639: mode->exit = t_l2_no_retention_exit; break;
+	case 0x19631: mode->exit = t_l2_gdhs_exit; break;
+	case 0x19629: mode->exit = t_l2_retention_exit; break;
+	case 0x198b9: mode->exit = t_spm_core0_exit; break;
+	case 0x198bb: mode->exit = t_spm_core1_exit; break;
+	case 0x19931: mode->exit = t_swfi0_clk_gate_exit; break;
+	case 0x1990d: mode->exit = t_swfi0_l2cache_exit; break;
+	case 0x19929: mode->exit = t_swfi1_clk_gate_exit; break;
+	case 0x19901: mode->exit = t_swfi1_l2cache_exit; break;
+	case 0x19a41: mode->exit = t_vdd_dig_min_exit; break;
+	case 0x199e5: mode->exit = t_vdd_dig_svs_exit; break;
 	default: break;
 	}
 }

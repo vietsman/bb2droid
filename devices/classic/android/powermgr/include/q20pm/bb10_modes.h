@@ -20,8 +20,8 @@
  * the constant, tags 2 and 3 mean fn(coeffs, x)
  * (CLprm_getLPRMLatency 0x27a74).
  *
- * Action addresses are BB10 code addresses with the Thumb bit set.
- * They are recorded for traceability; none is ported yet.
+ * Action addresses are ELF virtual addresses with the Thumb bit set;
+ * q20pm_bb10_bind_actions maps them to the ported action functions.
  */
 
 struct bb10_lpr_record {

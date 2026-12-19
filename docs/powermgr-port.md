@@ -138,12 +138,11 @@ The composite recipes are `{recipe string, component count}` entries of
 the synth LPRs; the components are resolved from the dotted names in the
 string itself by `CLprm_addIfComponentMode` (0x289ac).
 
-The LPR list is complete for the readable image except that
-0x4fa00-0x50b00 could not be read through the provider.  The LPRs
-referenced by recipes but missing from the table (`pxo`, `vdd_dig_svs`,
-`cpu_vdd0/1`) are exactly those expected there or not defined on this
-build; `tests/modes_test.c` pins that set so a future read of the gap
-shows up as a test change, not a silent one.
+The inventory is recorded in ELF address space (first segment:
+vaddr = file offset; second segment: vaddr = file offset + 0x1000).
+The LPRs referenced by recipes but missing from the table (`pxo`,
+`vdd_dig_svs`, `cpu_vdd0/1`) are not defined in this build's readable
+tables; `tests/modes_test.c` pins that set.
 
 ## Honesty note
 
