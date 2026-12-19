@@ -4,7 +4,7 @@ CC ?= cc
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O2 -Iinclude
 BUILD := build
 
-TESTS := $(BUILD)/lpr_test $(BUILD)/engine_test $(BUILD)/cycle_test $(BUILD)/modes_test $(BUILD)/spm_test $(BUILD)/build_test $(BUILD)/mpmint_test $(BUILD)/actions_test $(BUILD)/rpm_test $(BUILD)/sleep_test
+TESTS := $(BUILD)/lpr_test $(BUILD)/engine_test $(BUILD)/cycle_test $(BUILD)/modes_test $(BUILD)/spm_test $(BUILD)/build_test $(BUILD)/mpmint_test $(BUILD)/actions_test $(BUILD)/rpm_test $(BUILD)/sleep_test $(BUILD)/platform_test
 
 all: $(TESTS)
 
@@ -48,6 +48,10 @@ $(BUILD)/sleep_test: src/sleep.c src/solver.c src/lpr.c tests/sleep_test.c inclu
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ src/sleep.c src/solver.c src/lpr.c tests/sleep_test.c
 
+$(BUILD)/platform_test: src/platform_android.c tests/platform_test.c include/q20pm/platform.h include/q20pm/lpr.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -o $@ src/platform_android.c tests/platform_test.c
+
 test: $(TESTS)
 	./$(BUILD)/lpr_test
 	./$(BUILD)/engine_test
@@ -59,6 +63,7 @@ test: $(TESTS)
 	./$(BUILD)/actions_test
 	./$(BUILD)/rpm_test
 	./$(BUILD)/sleep_test
+	./$(BUILD)/platform_test
 
 clean:
 	rm -rf $(BUILD)
