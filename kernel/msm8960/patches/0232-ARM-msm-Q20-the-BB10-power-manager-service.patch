@@ -1,4 +1,4 @@
-From df3cc7c6517fa38bc8468df31263701ee1424c5f Mon Sep 17 00:00:00 2001
+From 4bd1050813f82450bd47790ab1de2dfe640066b4 Mon Sep 17 00:00:00 2001
 From: Alex Nguyen <alexviean@gmail.com>
 Date: Fri, 18 Dec 2026 22:54:15 -0600
 Subject: [PATCH] ARM: msm: Q20: the BB10 power manager service
@@ -20,10 +20,10 @@ and suspend path.  Built in both Android configurations.
  arch/arm/mach-msm/Kconfig                   | 11 +++
  arch/arm/mach-msm/Makefile                  |  1 +
  arch/arm/mach-msm/include/mach/rpm.h        |  8 ++
- arch/arm/mach-msm/q20-powermgr.c            | 77 +++++++++++++++++++
+ arch/arm/mach-msm/q20-powermgr.c            | 84 +++++++++++++++++++++
  arch/arm/mach-msm/rpm.c                     | 84 +++++++++++++++++++++
- include/linux/q20pm.h                       | 36 +++++++++
- 8 files changed, 219 insertions(+)
+ include/linux/q20pm.h                       | 45 +++++++++++
+ 8 files changed, 235 insertions(+)
  create mode 100644 arch/arm/mach-msm/q20-powermgr.c
  create mode 100644 include/linux/q20pm.h
 
@@ -113,10 +113,10 @@ index 0adb453..e738271 100644
  	int ctx, struct msm_rpm_iv_pair *req, int count)
 diff --git a/arch/arm/mach-msm/q20-powermgr.c b/arch/arm/mach-msm/q20-powermgr.c
 new file mode 100644
-index 0000000..0eb2570
+index 0000000..d1051f2
 --- /dev/null
 +++ b/arch/arm/mach-msm/q20-powermgr.c
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,84 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Copyright The bb2droid Authors */
 +
@@ -149,8 +149,9 @@ index 0000000..0eb2570
 +static long q20pm_ioctl(struct file *file, unsigned int command,
 +		       unsigned long argument)
 +{
-+	struct q20pm_rpm_pair pair;
-+	struct msm_rpm_raw_pair request;
++	struct q20pm_rpm_request request;
++	struct msm_rpm_raw_pair raw[Q20PM_RPM_MAX_PAIRS];
++	unsigned int i;
 +	int context;
 +
 +	switch (command) {
@@ -163,14 +164,20 @@ index 0000000..0eb2570
 +	default:
 +		return -ENOTTY;
 +	}
-+	if (copy_from_user(&pair, (const void __user *)argument, sizeof(pair)))
++	if (copy_from_user(&request, (const void __user *)argument,
++			   sizeof(request)))
 +		return -EFAULT;
-+	if (pair.size > Q20PM_RPM_MAX_SIZE || (pair.size & 3) != 0)
++	if (request.count == 0 || request.count > Q20PM_RPM_MAX_PAIRS)
 +		return -EINVAL;
-+	request.id = pair.id;
-+	request.size = pair.size;
-+	request.data = pair.data;
-+	return msm_rpm_set_raw(context, &request, 1);
++	for (i = 0; i < request.count; i++) {
++		if (request.pairs[i].size > Q20PM_RPM_MAX_SIZE ||
++		    (request.pairs[i].size & 3) != 0)
++			return -EINVAL;
++		raw[i].id = request.pairs[i].id;
++		raw[i].size = request.pairs[i].size;
++		raw[i].data = request.pairs[i].data;
++	}
++	return msm_rpm_set_raw(context, raw, request.count);
 +}
 +
 +static const struct file_operations q20pm_fops = {
@@ -291,10 +298,10 @@ index 1f91788..150c373 100644
   * values are cleared, the resources revert back to their default values
 diff --git a/include/linux/q20pm.h b/include/linux/q20pm.h
 new file mode 100644
-index 0000000..64b4d2f
+index 0000000..45a4173
 --- /dev/null
 +++ b/include/linux/q20pm.h
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,45 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/* Copyright The bb2droid Authors */
 +#ifndef _LINUX_Q20PM_H
@@ -321,12 +328,21 @@ index 0000000..64b4d2f
 +	__u32 data[3];
 +};
 +
++#define Q20PM_RPM_MAX_PAIRS 8
++
++/* A whole sleep set, sent as one RPM transaction like BB10's page: the
++ * resource votes, the invalidation selectors and the timed trigger. */
++struct q20pm_rpm_request {
++	__u32 count;
++	struct q20pm_rpm_pair pairs[Q20PM_RPM_MAX_PAIRS];
++};
++
 +#define Q20PM_IOC_MAGIC 'Q'
 +
 +/* Place a vote in the RPM sleep set, BB10's sleep context. */
-+#define Q20PM_IOC_RPM_SET _IOW(Q20PM_IOC_MAGIC, 1, struct q20pm_rpm_pair)
++#define Q20PM_IOC_RPM_SET _IOW(Q20PM_IOC_MAGIC, 1, struct q20pm_rpm_request)
 +/* Place a vote in the active set. */
-+#define Q20PM_IOC_RPM_SET_ACTIVE _IOW(Q20PM_IOC_MAGIC, 2, struct q20pm_rpm_pair)
++#define Q20PM_IOC_RPM_SET_ACTIVE _IOW(Q20PM_IOC_MAGIC, 2, struct q20pm_rpm_request)
 +
 +#define Q20PM_IOC_MAXNR 2
 +
