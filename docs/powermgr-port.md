@@ -294,6 +294,27 @@ sequencing - is Android-ready. The hardware half is not an adapter but a
 change of the Android kernel drivers to work for the hardware as BB10
 did, through the kernel patch series.
 
+## Runtime validation (bb10root)
+
+`/dev/pdbg/powerman/ulog/Sleep_Info_c0` on the running Classic logs the
+real solver decisions, and they validate the extraction:
+
+- Every composite mode the solver considers is named exactly as in
+  `src/bb10_modes.c` (for example the 11-component deep-sleep recipe).
+- Latency deltas between recipes equal the extracted per-mode
+  constants. One recipe carries `vdd_dig.min_level_0` and
+  `mpm_rampup.slow_rampup`, another does not: the logged difference is
+  +0x6 enter and +0x2e exit, exactly 0x6 + 0xd (vdd_dig enter/exit) and
+  0x0 + 0x21 (mpm_rampup enter/exit) from the mode table.
+- The solver runs with hard duration 0xffffffff, soft duration = the
+  sleep duration and latency budget 0x8000.
+- The RPM firmware reports version 1.1.35909, matching the earlier RPM
+  work.
+
+The recipe total logged at runtime is 0x12 above the sum of the modes
+the table can resolve: the two components not defined in the readable
+tables (pxo.shutdown and cpu_vdd0.power_collapse_rpmhs) account for it.
+
 ## Honesty note
 
 The port is behavioural, not ABI-identical: it reproduces decisions and
