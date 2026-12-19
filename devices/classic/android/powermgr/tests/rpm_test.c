@@ -50,6 +50,27 @@ int main(void)
 	CHECK(q20pm_rpm_resource_size(79, &value) == -1);
 	CHECK(q20pm_rpm_resource_size(85, &value) == -1);
 	CHECK(q20pm_rpm_resource_size(0x5b, &value) == -1);
+
+	/* Message RAM: request, selectors, ack, ack selectors at their
+	 * fixed offsets, per set. */
+	{
+		static uint32_t ram[5 * (Q20PM_RPM_SET_STRIDE / 4)];
+		struct q20pm_rpm_message message = { .sets = ram };
+		const uint32_t selectors[3] = { 0xfffefcff, 0xffffffff, 0xffffffff };
+
+		CHECK(q20pm_rpm_set_request_parameters(&message, 0, 7, selectors) == 0);
+		CHECK(ram[Q20PM_RPM_REQUEST / 4] == 7);
+		CHECK(ram[Q20PM_RPM_REQUEST_SELECTORS / 4] == 0xfffefcff);
+		CHECK(ram[Q20PM_RPM_REQUEST_SELECTORS / 4 + 1] == 0xffffffff);
+		CHECK(ram[Q20PM_RPM_REQUEST_SELECTORS / 4 + 2] == 0xffffffff);
+
+		CHECK(q20pm_rpm_set_ack_parameters(&message, 4, 9, selectors) == 0);
+		CHECK(ram[4 * (Q20PM_RPM_SET_STRIDE / 4) + Q20PM_RPM_ACK / 4] == 9);
+		CHECK(ram[4 * (Q20PM_RPM_SET_STRIDE / 4) + Q20PM_RPM_ACK_SELECTORS / 4] == 0xfffefcff);
+
+		CHECK(q20pm_rpm_set_request_parameters(&message, 5, 7, selectors) == -1);
+		CHECK(q20pm_rpm_set_ack_parameters(&message, 5, 9, selectors) == -1);
+	}
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return EXIT_FAILURE;

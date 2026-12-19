@@ -61,3 +61,48 @@ int q20pm_rpm_resource_size(uint32_t resource, uint32_t *size)
 	*size = resource_sizes[resource];
 	return 0;
 }
+
+/*
+ * RPMMessageRAM.c sub_316d8: word copy with readback verification.  The
+ * binary aborts on a mismatch; the port reports it.
+ */
+static int verified_copy(volatile uint32_t *dest, const uint32_t *source,
+			 size_t words)
+{
+	size_t i;
+
+	for (i = 0; i < words; i++) {
+		dest[i] = source[i];
+		if (dest[i] != source[i])
+			return -1;
+	}
+	return 0;
+}
+
+int q20pm_rpm_set_request_parameters(struct q20pm_rpm_message *message,
+				     uint32_t set, uint32_t request,
+				     const uint32_t selectors[3])
+{
+	volatile uint32_t *base;
+
+	if (set > Q20PM_RPM_MAX_SET)
+		return -1;
+	base = message->sets + set * (Q20PM_RPM_SET_STRIDE / 4);
+	base[Q20PM_RPM_REQUEST / 4] = request;
+	return verified_copy(base + Q20PM_RPM_REQUEST_SELECTORS / 4, selectors, 3);
+}
+
+int q20pm_rpm_set_ack_parameters(struct q20pm_rpm_message *message,
+				uint32_t set, uint32_t ack,
+				const uint32_t selectors[3])
+{
+	volatile uint32_t *base;
+
+	if (set > Q20PM_RPM_MAX_SET)
+		return -1;
+	base = message->sets + set * (Q20PM_RPM_SET_STRIDE / 4);
+	base[Q20PM_RPM_ACK / 4] = ack;
+	if (base[Q20PM_RPM_ACK / 4] != ack)
+		return -1;
+	return verified_copy(base + Q20PM_RPM_ACK_SELECTORS / 4, selectors, 3);
+}

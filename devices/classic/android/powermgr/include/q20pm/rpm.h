@@ -24,4 +24,28 @@ int q20pm_rpm_resource_offset(const uint16_t *offsets, uint32_t resource,
 /* Returns 0 and the size, or -1 for an unknown resource. */
 int q20pm_rpm_resource_size(uint32_t resource, uint32_t *size);
 
+/*
+ * RPM message RAM, ported from RPM_SetRequestParameters 0x31938 and
+ * RPM_SetAckParameters 0x31bcc.  Five sets of 2560 bytes each; the
+ * writes are read back and verified (RPMMessageRAM.c sub_316d8).
+ */
+#define Q20PM_RPM_SET_STRIDE 2560u
+#define Q20PM_RPM_MAX_SET 4u
+#define Q20PM_RPM_REQUEST 0x40cu
+#define Q20PM_RPM_REQUEST_SELECTORS 0x42cu
+#define Q20PM_RPM_ACK 0x43cu
+#define Q20PM_RPM_ACK_SELECTORS 0x45cu
+
+struct q20pm_rpm_message {
+	volatile uint32_t *sets; /* start of set 0 */
+};
+
+/* Return 0 on success, -1 for an unknown set or a failed readback. */
+int q20pm_rpm_set_request_parameters(struct q20pm_rpm_message *message,
+				     uint32_t set, uint32_t request,
+				     const uint32_t selectors[3]);
+int q20pm_rpm_set_ack_parameters(struct q20pm_rpm_message *message,
+				uint32_t set, uint32_t ack,
+				const uint32_t selectors[3]);
+
 #endif /* Q20PM_RPM_H */
