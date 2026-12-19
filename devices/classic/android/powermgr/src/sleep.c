@@ -20,7 +20,48 @@ void q20pm_sleep_init(struct q20pm_sleep *sleep,
 	sleep->ops = ops;
 	sleep->registry = registry;
 	sleep->output.modes = sleep->mode_storage;
-	sleep->enabled = true;
+	sleep->allowed[0] = true;
+	sleep->allowed[1] = true;
+	sleep->solve = q20pm_solve_legacy;
+}
+
+void q20pm_sleep_allowed_set(struct q20pm_sleep *sleep, unsigned int core,
+			     bool allowed)
+{
+	if (core < Q20PM_CORES)
+		sleep->allowed[core] = allowed;
+}
+
+bool q20pm_sleep_allowed_is_set(struct q20pm_sleep *sleep, unsigned int core)
+{
+	return core < Q20PM_CORES ? sleep->allowed[core] : false;
+}
+
+int32_t q20pm_sleep_get_latency_budget(struct q20pm_sleep *sleep,
+				      unsigned int core)
+{
+	int32_t value;
+
+	if (core >= Q20PM_CORES || sleep->ops->query_latency_budget == NULL)
+		return -1;
+	value = sleep->ops->query_latency_budget(core);
+	return value == 0 ? -1 : value;
+}
+
+void q20pm_sleep_solver_set(struct q20pm_sleep *sleep,
+			    const struct q20pm_solver_handle *handle)
+{
+	if (sleep->solver_handle != NULL && sleep->solver_handle->destroy != NULL)
+		sleep->solver_handle->destroy();
+	sleep->solver_handle = handle;
+	if (handle != NULL) {
+		if (handle->init != NULL)
+			handle->init();
+		sleep->solve = handle->solve != NULL ? handle->solve
+						    : q20pm_solve_legacy;
+	} else {
+		sleep->solve = q20pm_solve_legacy;
+	}
 }
 
 void q20pm_sleep_perform_lpm(struct q20pm_sleep *sleep, uint32_t min_duration,
@@ -46,7 +87,7 @@ void q20pm_sleep_perform_lpm(struct q20pm_sleep *sleep, uint32_t min_duration,
 		fprintf(stderr, "q20pm: sleep on an unknown core\n");
 		abort();
 	}
-	if (!sleep->enabled)
+	if (!sleep->allowed[core])
 		return;
 	if (sleep->in_sleep[core])
 		return;
@@ -102,7 +143,7 @@ void q20pm_sleep_perform_lpm(struct q20pm_sleep *sleep, uint32_t min_duration,
 			.level = level,
 		};
 
-		q20pm_solve_legacy(&in, &sleep->output);
+		sleep->solve(&in, &sleep->output);
 		sleep->history[core][index] |= Q20PM_SLEEP_MODES;
 		if (sleep->output.count != 0) {
 			if (!ops->interrupt_pending()) {

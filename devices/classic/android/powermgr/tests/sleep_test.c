@@ -33,12 +33,35 @@ static bool pending(void) { return ints_pending; }
 static void swfi(void) { swfi_calls++; }
 static void log_line(int level, const char *message) { (void)level; (void)message; log_lines++; }
 
+static int32_t budget_value = 123;
+static int32_t mock_budget(unsigned int core) { (void)core; return budget_value; }
+
+static unsigned int solver_inits;
+static unsigned int solver_destroys;
+static unsigned int solver_calls;
+
+static void custom_init(void) { solver_inits++; }
+static void custom_destroy(void) { solver_destroys++; }
+static void custom_solve(const struct q20pm_solver_input *in,
+			 struct q20pm_solver_output *out)
+{
+	(void)in;
+	solver_calls++;
+	out->count = 0;
+	out->backoff = 0;
+}
+
+static const struct q20pm_solver_handle custom = {
+	.init = custom_init, .destroy = custom_destroy, .solve = custom_solve,
+};
+
 static const struct q20pm_sleep_ops sleep_ops = {
 	.timetick = tick,
 	.query_wakeup = wakeup,
 	.query_min_duration = min_duration,
 	.query_lpr_latency = lpr_latency,
 	.interrupt_pending = pending,
+	.query_latency_budget = mock_budget,
 	.swfi = swfi,
 	.log = log_line,
 };
@@ -131,6 +154,30 @@ int main(void)
 	q20pm_sleep_perform_lpm(&sleep, 10000, 1000);
 	CHECK(sleep.history[0][3] == 0);
 	sleep.in_sleep[0] = false;
+
+	/* Allow-low-power flags are per core; unknown cores are rejected. */
+	q20pm_sleep_allowed_set(&sleep, 0, false);
+	CHECK(!q20pm_sleep_allowed_is_set(&sleep, 0));
+	CHECK(q20pm_sleep_allowed_is_set(&sleep, 1));
+	q20pm_sleep_allowed_set(&sleep, 2, false);
+	CHECK(!q20pm_sleep_allowed_is_set(&sleep, 2));
+	q20pm_sleep_allowed_set(&sleep, 0, true);
+
+	/* Latency budget: a zero value is reported as -1. */
+	CHECK(q20pm_sleep_get_latency_budget(&sleep, 0) == 123);
+	budget_value = 0;
+	CHECK(q20pm_sleep_get_latency_budget(&sleep, 0) == -1);
+	CHECK(q20pm_sleep_get_latency_budget(&sleep, 2) == -1);
+
+	/* Installing a solver runs its init and uses its solve; replacing it
+	 * destroys it.  A solver that chooses nothing falls back to the SWFI. */
+	q20pm_sleep_solver_set(&sleep, &custom);
+	CHECK(solver_inits == 1);
+	q20pm_sleep_perform_lpm(&sleep, 10000, 1000);
+	CHECK(solver_calls == 1);
+	CHECK(sleep.history[0][3] == (Q20PM_SLEEP_ENTERED | Q20PM_SLEEP_MODES | Q20PM_SLEEP_SHORT_SWFI));
+	q20pm_sleep_solver_set(&sleep, NULL);
+	CHECK(solver_destroys == 1);
 
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

@@ -27,6 +27,8 @@ struct q20pm_sleep_ops {
 	uint32_t (*query_min_duration)(void);
 	/* NPA query 4096 on /sleep/lpr, field [2]: the registry handle. */
 	uint32_t (*query_lpr_latency)(void);
+	/* NPA query 4099 on the core's sleep handle: the latency budget. */
+	int32_t (*query_latency_budget)(unsigned int core);
 	bool (*interrupt_pending)(void);
 	/* sleep_target_swfi: WFI with the shutdown flags (1, 0). */
 	void (*swfi)(void);
@@ -52,8 +54,21 @@ struct q20pm_sleep {
 	uint32_t history[Q20PM_CORES][Q20PM_SLEEP_HISTORY];
 	uint32_t history_count[Q20PM_CORES];
 
-	/* dword_4A24C: sleep enabled. */
-	bool enabled;
+	/* off_41514: low power modes allowed, per core. */
+	bool allowed[Q20PM_CORES];
+
+	/* The pluggable solver (off_41294, set by sleep_solver_set). */
+	const struct q20pm_solver_handle *solver_handle;
+	void (*solve)(const struct q20pm_solver_input *,
+		      struct q20pm_solver_output *);
+};
+
+/* A solver handle: init, destroy and the solve function at +8. */
+struct q20pm_solver_handle {
+	void (*init)(void);
+	void (*destroy)(void);
+	void (*solve)(const struct q20pm_solver_input *,
+		      struct q20pm_solver_output *);
 };
 
 void q20pm_sleep_init(struct q20pm_sleep *sleep,
@@ -66,6 +81,19 @@ void q20pm_sleep_init(struct q20pm_sleep *sleep,
  */
 void q20pm_sleep_perform_lpm(struct q20pm_sleep *sleep, uint32_t min_duration,
 			    uint32_t duration_ms);
+
+/* sleep_allow_low_power_modes_set 0x1b39c / _is_set 0x1b3bc. */
+void q20pm_sleep_allowed_set(struct q20pm_sleep *sleep, unsigned int core,
+			     bool allowed);
+bool q20pm_sleep_allowed_is_set(struct q20pm_sleep *sleep, unsigned int core);
+
+/* sleep_get_latency_budget 0x1b3dc: -1 for an unknown core or a zero value. */
+int32_t q20pm_sleep_get_latency_budget(struct q20pm_sleep *sleep,
+				      unsigned int core);
+
+/* sleep_solver_set 0x1b456: install a solver, replacing the current one. */
+void q20pm_sleep_solver_set(struct q20pm_sleep *sleep,
+			    const struct q20pm_solver_handle *handle);
 
 /* History bits recorded by q20pm_sleep_perform_lpm. */
 #define Q20PM_SLEEP_ENTERED 0x1u
