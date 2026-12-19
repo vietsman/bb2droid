@@ -226,12 +226,13 @@ misc device:
 
 | ioctl | Operation |
 |---|---|
-| `Q20PM_IOC_RPM_BEGIN` | clear the staged page and selectors |
-| `Q20PM_IOC_RPM_PUT` | stage one resource value |
-| `Q20PM_IOC_RPM_END` | send the set, ring APCS, wait for the ack |
-| `Q20PM_IOC_TIMED_TRIGGER` | arm the RPM relative timed trigger |
-| `Q20PM_IOC_WFI` | program the SPM mode and halt the core |
-| `Q20PM_IOC_SCLK` | read the MPM timer |
+| `Q20PM_IOC_RPM_SET` | place one resource vote in the RPM sleep set |
+| `Q20PM_IOC_RPM_SET_ACTIVE` | place one resource vote in the active set |
+
+WFI is deliberately not an ioctl: halting the core belongs to the
+kernel's idle and suspend path (`pm-8x60.c`), which the daemon drives
+through the standard suspend interface.  The driver is the hardware
+service; the daemon holds the policy.
 
 ## Milestones
 
