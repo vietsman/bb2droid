@@ -1,0 +1,43 @@
+From a7e7714208149e9dfb7c1c08d48254d58ce77b18 Mon Sep 17 00:00:00 2001
+From: Alex Nguyen <alexviean@gmail.com>
+Date: Sat, 19 Dec 2026 03:59:53 +0000
+Subject: [PATCH] ARM: msm: Q20: camera: show the realignment registers and
+ name the status bits
+
+The stop dump now covers VFE 0x260-0x273 (the realignment configuration
+BB10 writes at its 0x264 is in there) and prints the named status bits:
+CAMIF SOF (bit 0) and the realignment buffer Y/Cb/Cr overflows (bits 4-6,
+msm_vfe32.h's VFE32_IMASK_REALIGN_BUF_*_OVFL).  Our failing status 0x1f
+includes the Y overflow, which is what the missing realignment setup
+would cause.
+---
+ arch/arm/mach-msm/board-q20-camera-capture.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-camera-capture.c b/arch/arm/mach-msm/board-q20-camera-capture.c
+index 666380f..b0ca736 100644
+--- a/arch/arm/mach-msm/board-q20-camera-capture.c
++++ b/arch/arm/mach-msm/board-q20-camera-capture.c
+@@ -3601,7 +3601,7 @@ static void q20_cap_dump_range(const char *name, void __iomem *b, u32 from, u32
+ static void q20_cap_dump(const char *when)
+ {
+ 	static const u16 vfe_win[][2] = {
+-		{ 0x000, 0x080 }, { 0x180, 0x190 }, { 0x1D8, 0x208 }, { 0x260, 0x264 },
++		{ 0x000, 0x080 }, { 0x180, 0x190 }, { 0x1D8, 0x208 }, { 0x260, 0x274 },
+ 		{ 0x600, 0x620 }, { 0x6F8, 0x700 }, { 0x734, 0x73C }, { 0x7A4, 0x7A8 }, { 0x7B4, 0x7B8 },
+ 	};
+ 	size_t n = strlen(q20_cap_info);
+@@ -5455,6 +5455,10 @@ static int q20_cap_proc_show(struct seq_file *m, void *v)
+ 		   q20_cap.errors_bus, q20_cap.irqs);
+ 	seq_printf(m, "status seen: VFE IRQ_STATUS_0 0x%08x IRQ_STATUS_1 0x%08x (OR of all)\n",
+ 		   q20_cap.status0_seen, q20_cap.status1_seen);
++	/* The named bits of VFE32 (msm_vfe32.h): 0 CAMIF SOF; 4-6 realignment buffer Y/Cb/Cr overflow. */
++	seq_printf(m, "status named: camif_sof %d realign_ovfl y %d cb %d cr %d\n",
++		   !!(q20_cap.status0_seen & BIT(0)), !!(q20_cap.status0_seen & BIT(4)),
++		   !!(q20_cap.status0_seen & BIT(5)), !!(q20_cap.status0_seen & BIT(6)));
+ 	seq_printf(m, "violation seen: 0x%x (VFE 0x7B4 & 0x1ffffff at the interrupt)\n", q20_cap.violation);
+ 	seq_printf(m, "counters: starts %lu stops %lu stalls %lu storms %lu i2c writes %lu refused %lu errors %lu\n",
+ 		   q20_cap.starts, q20_cap.stops, q20_cap.stalls, q20_cap.storms, q20_cap.i2c_writes,
+-- 
+2.7.4
+
