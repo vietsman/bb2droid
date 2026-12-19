@@ -268,6 +268,32 @@ bool q20pm_mpmint_is_clear_before(uint32_t pin)
 	return (q20pm_mpm_pins[pin].trigger - 2) <= 1;
 }
 
+/* mpmint_get_isr_tbl_index 0x1cf7c: interrupts 0..0x37 index themselves. */
+bool q20pm_mpmint_isr_tbl_index(uint32_t irq, uint32_t *index)
+{
+	if (irq > 0x37)
+		return false;
+	*index = irq;
+	return true;
+}
+
+/*
+ * sub_1CAD0 0x1cad0: detect and polarity to the trigger value, 0 to 3;
+ * 4 marks an invalid combination (the binary logs and returns it).
+ */
+uint32_t q20pm_mpmint_trigger_value(uint32_t detect, uint32_t polarity)
+{
+	if ((detect | polarity) == 0)
+		return 0;
+	if (detect == 0 && polarity == 1)
+		return 1;
+	if (detect == 1 && polarity == 0)
+		return 2;
+	if (detect == 1 && polarity == 1)
+		return 3;
+	return 4;
+}
+
 /*
  * The GPIO interrupt info the platform reads for a pin
  * (pwrMgrUtils_getGpioIntrInfo 0x14604): [1] pending, [2] block,

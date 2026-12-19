@@ -118,6 +118,12 @@ bool q20pm_mpmint_is_gpio_supported(uint32_t gpio, uint32_t *pin);
 /* HAL_mpmint_IsClearBefore 0x1c890: the pin's trigger is 2 or 3. */
 bool q20pm_mpmint_is_clear_before(uint32_t pin);
 
+/* mpmint_get_isr_tbl_index 0x1cf7c: interrupts 0..0x37 index themselves. */
+bool q20pm_mpmint_isr_tbl_index(uint32_t irq, uint32_t *index);
+
+/* sub_1CAD0 0x1cad0: detect and polarity to trigger 0-3, 4 if invalid. */
+uint32_t q20pm_mpmint_trigger_value(uint32_t detect, uint32_t polarity);
+
 /* The GPIO interrupt info the platform reads for a pin
  * (pwrMgrUtils_getGpioIntrInfo 0x14604): [1] pending, [2] block,
  * [3] trigger.  Returns 0 on success. */

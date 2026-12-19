@@ -211,6 +211,19 @@ int main(void)
 		CHECK(rings == before + 1);
 	}
 
+	/* ISR index and trigger translation. */
+	{
+		uint32_t index = 0xffffffff;
+
+		CHECK(q20pm_mpmint_isr_tbl_index(0x37, &index) && index == 0x37);
+		CHECK(!q20pm_mpmint_isr_tbl_index(0x38, &index));
+		CHECK(q20pm_mpmint_trigger_value(0, 0) == 0);
+		CHECK(q20pm_mpmint_trigger_value(0, 1) == 1);
+		CHECK(q20pm_mpmint_trigger_value(1, 0) == 2);
+		CHECK(q20pm_mpmint_trigger_value(1, 1) == 3);
+		CHECK(q20pm_mpmint_trigger_value(2, 0) == 4);
+	}
+
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return EXIT_FAILURE;
