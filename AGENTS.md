@@ -84,7 +84,8 @@ changing the component.
 14. Do not weaken, skip or delete a test or a static check to make something pass.
 15. **Do not stop working until the final ported Android drivers are built and on parity with
     BB10's** - as if they were compiled for Android from the same source code as the BB10
-    drivers.
+    drivers. Utilize everything possible, including installing new REA providers, to get the
+    result.
 16. **Do not change the hardware's behaviour. Change Android's assumptions to match
     the hardware.** The port controls Android, not the hardware: when Android expects
     something the hardware does not do, the Android side is adapted - the kernel drivers,

@@ -13,3 +13,4 @@ __pycache__/
 
 # macOS folder metadata.
 .DS_Store
+/devices/classic/android/powermgr/build/
