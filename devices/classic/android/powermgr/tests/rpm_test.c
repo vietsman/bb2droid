@@ -116,6 +116,18 @@ int main(void)
 	CHECK(q20pm_rpm_resource_size(85, &value) == -1);
 	CHECK(q20pm_rpm_resource_size(0x5b, &value) == -1);
 
+	/* The extracted offset table: resource 7 ends the 0x348-byte page,
+	 * holes are 0xffff. */
+	CHECK(q20pm_rpm_offsets[0] == 0x0);
+	CHECK(q20pm_rpm_offsets[1] == 0x20);
+	CHECK(q20pm_rpm_offsets[30] == 0x1d4);
+	CHECK(q20pm_rpm_offsets[61] == 0x2cc);
+	CHECK(q20pm_rpm_offsets[7] + 4 == 0x348);
+	CHECK(q20pm_rpm_offsets[15] == 0xffff);
+	CHECK(q20pm_rpm_offsets[85] == 0xffff);
+	CHECK(q20pm_rpm_resource_offset(q20pm_rpm_offsets, 61, &value) == 0 && value == 0x2cc);
+	CHECK(q20pm_rpm_resource_offset(q20pm_rpm_offsets, 15, &value) == -1);
+
 	/* Message RAM: request, selectors, ack, ack selectors at their
 	 * fixed offsets, per set. */
 	{

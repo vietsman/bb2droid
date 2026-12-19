@@ -39,3 +39,63 @@ void q20pm_spm_config_pmic_data1(struct q20pm_spm *spm, uint32_t data,
 		(data << 16) | mask |
 		(spm->regs[Q20PM_SPM_PMIC_DATA1 / 4] & 0xff00ff00u);
 }
+
+/*
+ * vaddr 0x42ce0..0x42d20 of powermgr_asic_8960.so.  LPM 0 and 7 are the
+ * two-byte "03 0f" sequence; 2, 3, 8 and 9 are the core shutdown
+ * sequences, whose byte at patch_offset is the RPM handshake command
+ * (3 or 7).
+ */
+const uint8_t q20pm_spm_commands[0x40] = {
+	0x03, 0x0f, 0x00, 0x24, 0x54, 0x10, 0x09, 0x03, 0x01, 0x10, 0x54, 0x30,
+	0x0c, 0x24, 0x30, 0x0f, 0x00, 0x24, 0x54, 0x10, 0x09, 0x07, 0x01, 0x0b,
+	0x10, 0x54, 0x30, 0x0c, 0x24, 0x30, 0x0f, 0x03, 0x0f, 0x00, 0x20, 0x34,
+	0x64, 0x48, 0x07, 0x48, 0x20, 0x50, 0x64, 0x04, 0x34, 0x50, 0x0f, 0x00,
+	0x10, 0x34, 0x64, 0x48, 0x07, 0x48, 0x10, 0x50, 0x64, 0x04, 0x34, 0x50,
+	0x0f, 0x00, 0x00, 0x00,
+};
+
+const struct q20pm_spm_lpm q20pm_spm_lpms[3][Q20PM_SPM_LPMS_PER_CORE] = {
+	{
+		{ 0, 0x00, 2, 0 },
+		{ 2, 0x02, 14, 5 },
+		{ 3, 0x10, 15, 5 },
+	},
+	{
+		{ 0, 0x00, 2, 0 },
+		{ 2, 0x02, 14, 5 },
+		{ 3, 0x10, 15, 5 },
+	},
+	{
+		{ 7, 0x1f, 2, 0 },
+		{ 8, 0x21, 14, 5 },
+		{ 9, 0x2f, 14, 5 },
+	},
+};
+
+size_t q20pm_spm_lpm_count(unsigned int core)
+{
+	size_t i;
+
+	if (core >= 3)
+		return 0;
+	for (i = 0; i < Q20PM_SPM_LPMS_PER_CORE; i++)
+		if (q20pm_spm_lpms[core][i].length == 0)
+			break;
+	return i;
+}
+
+void q20pm_spm_program_lpm(struct q20pm_spm *spm, const struct q20pm_spm_lpm *lpm)
+{
+	uint32_t i;
+
+	for (i = 0; i < lpm->length; i++) {
+		uint32_t byte = q20pm_spm_commands[lpm->command + i];
+		uint32_t lane = i & 3;
+		uint32_t mask = 0x7fu << (lane * 8);
+		volatile uint32_t *word =
+			&spm->regs[(Q20PM_SPM_CMD_RAM / 4) + (i >> 2)];
+
+		*word = (*word & ~mask) | ((byte & 0x7fu) << (lane * 8));
+	}
+}

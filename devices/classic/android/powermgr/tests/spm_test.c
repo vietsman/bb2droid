@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int failures;
 
@@ -68,6 +69,17 @@ int main(void)
 	q20pm_spm_config_pmic_data0(&spm, 1, 2);
 	CHECK(regs[0] == 0xa5a5a5a5);
 	CHECK(regs[Q20PM_SPM_CTL / 4] == 0xa5a5a5a5);
+
+	/* Low-power-mode table: three LPMs per core, and programming LPM 2 of
+	 * core 0 packs its 14 command bytes into the command RAM. */
+	CHECK(q20pm_spm_lpm_count(0) == 3);
+	CHECK(q20pm_spm_lpm_count(2) == 3);
+	memset(regs, 0, sizeof(regs));
+	q20pm_spm_program_lpm(&spm, &q20pm_spm_lpms[0][1]); /* id 2 */
+	CHECK(regs[Q20PM_SPM_CMD_RAM / 4] == 0x10542400);
+	CHECK(regs[Q20PM_SPM_CMD_RAM / 4 + 1] == 0x10010309);
+	CHECK(regs[Q20PM_SPM_CMD_RAM / 4 + 2] == 0x240c3054);
+	CHECK(regs[Q20PM_SPM_CMD_RAM / 4 + 3] == 0x00000f30);
 
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

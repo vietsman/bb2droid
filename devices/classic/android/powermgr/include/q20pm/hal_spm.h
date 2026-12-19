@@ -4,6 +4,7 @@
 #define Q20PM_HAL_SPM_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /*
@@ -43,5 +44,35 @@ void q20pm_spm_config_pmic_data0(struct q20pm_spm *spm, uint32_t data,
 				 uint32_t mask);
 void q20pm_spm_config_pmic_data1(struct q20pm_spm *spm, uint32_t data,
 				 uint32_t mask);
+
+/*
+ * The low-power-mode table (off_41518 at vaddr 0x42d20, command bytes at
+ * 0x42ce0), read from the binary's data segment.  Each entry names an
+ * LPM, the offset of its command bytes in q20pm_spm_commands, their
+ * length, and the byte the RPM handshake mode patches.
+ */
+struct q20pm_spm_lpm {
+	uint32_t id;
+	uint32_t command; /* index into q20pm_spm_commands */
+	uint8_t length;
+	uint8_t patch_offset;
+};
+
+#define Q20PM_SPM_LPMS_PER_CORE 10
+#define Q20PM_SPM_LPM_COUNT 3
+
+extern const struct q20pm_spm_lpm q20pm_spm_lpms[3][Q20PM_SPM_LPMS_PER_CORE];
+extern const uint8_t q20pm_spm_commands[0x40];
+
+/* Number of LPMs an entry block declares (BSP_spm_GetNumSupportedLPMs 0x1d514):
+ * the first entry with a zero length ends the list. */
+size_t q20pm_spm_lpm_count(unsigned int core);
+
+/*
+ * Program one LPM's command bytes into the SPM command RAM
+ * (sub_1D544 0x1d544): byte i lands in lane (i & 3) of word i >> 2,
+ * masked to 7 bits.
+ */
+void q20pm_spm_program_lpm(struct q20pm_spm *spm, const struct q20pm_spm_lpm *lpm);
 
 #endif /* Q20PM_HAL_SPM_H */

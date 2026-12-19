@@ -17,6 +17,14 @@
 
 #define Q20PM_RPM_MAX_RESOURCE 0x5au
 
+/*
+ * The resource offset table (off_41778, vaddr 0x44122), read from the
+ * binary's data segment: uint16 offsets into the 0x348-byte request page,
+ * 0xffff for a resource the RPM does not expose.  Resource 7 sits at the
+ * end of the page (0x344 + 4 = 0x348).
+ */
+extern const uint16_t q20pm_rpm_offsets[Q20PM_RPM_MAX_RESOURCE + 1];
+
 /* Returns 0 and the offset, or -1 for an unknown resource. */
 int q20pm_rpm_resource_offset(const uint16_t *offsets, uint32_t resource,
 			      uint32_t *offset);
