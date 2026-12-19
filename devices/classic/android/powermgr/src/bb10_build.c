@@ -2,6 +2,8 @@
 /* Copyright The bb2droid Authors */
 #include <q20pm/bb10_build.h>
 
+#include <q20pm/actions.h>
+
 #include <stdio.h>
 #include <string.h>
 
@@ -202,5 +204,118 @@ void q20pm_bb10_init(struct q20pm_bb10 *bb)
 		build_recipe(bb, &bb10_synth_recipes[i]);
 		if (bb->recipe_count != before)
 			attach_recipe(bb, &bb->recipes[before], i);
+	}
+}
+
+/*
+ * Action binding.  The BB10 action addresses recorded in the mode table
+ * are Ghidra-space; the ported functions were written from the IDA corpus
+ * at address - 0x10000.
+ */
+static struct q20pm_actions *bound_actions;
+
+#define ENTER_TRAMP(name, action)                                            \
+	static void name(q20pm_tick_t duration)                               \
+	{                                                                     \
+		(void)duration;                                               \
+		action(bound_actions);                                        \
+	}
+#define ENTER_TRAMP_D(name, action)                                         \
+	static void name(q20pm_tick_t duration)                              \
+	{                                                                    \
+		action(bound_actions, duration);                              \
+	}
+#define EXIT_TRAMP(name, action)                                            \
+	static void name(void)                                               \
+	{                                                                    \
+		action(bound_actions);                                       \
+	}
+
+ENTER_TRAMP(t_afab_min_enter, q20pm_afab_min_enter)
+ENTER_TRAMP(t_afab_nom_enter, q20pm_afab_nom_enter)
+ENTER_TRAMP(t_l2_no_retention_enter, q20pm_l2_no_retention_enter)
+ENTER_TRAMP(t_l2_gdhs_enter, q20pm_l2_gdhs_enter)
+ENTER_TRAMP(t_l2_retention_enter, q20pm_l2_retention_enter)
+ENTER_TRAMP(t_rpm_handshake_enter, q20pm_rpm_handshake_enter)
+ENTER_TRAMP(t_rpm_batch_enter, q20pm_rpm_batch_send_handshake_enter)
+ENTER_TRAMP_D(t_spm_core0_enter, q20pm_spm_core0_handshake_enter)
+ENTER_TRAMP_D(t_spm_core1_enter, q20pm_spm_core1_handshake_enter)
+ENTER_TRAMP(t_swfi0_clk_gate_enter, q20pm_swfi0_clk_gate_enter)
+ENTER_TRAMP(t_swfi0_power_collapse_enter, q20pm_swfi0_power_collapse_enter)
+ENTER_TRAMP(t_swfi0_l2cache_enter, q20pm_swfi0_l2cache_power_collapse_enter)
+ENTER_TRAMP(t_swfi1_clk_gate_enter, q20pm_swfi1_clk_gate_enter)
+ENTER_TRAMP(t_swfi1_power_collapse_enter, q20pm_swfi1_power_collapse_enter)
+ENTER_TRAMP(t_swfi1_l2cache_enter, q20pm_swfi1_l2cache_power_collapse_enter)
+ENTER_TRAMP(t_vdd_dig_min_enter, q20pm_vdd_dig_min_enter)
+ENTER_TRAMP(t_vdd_dig_svs_enter, q20pm_vdd_dig_svs_min_enter)
+
+EXIT_TRAMP(t_afab_min_exit, q20pm_afab_min_exit)
+EXIT_TRAMP(t_afab_nom_exit, q20pm_afab_nom_exit)
+EXIT_TRAMP(t_l2_no_retention_exit, q20pm_l2_no_retention_exit)
+EXIT_TRAMP(t_l2_gdhs_exit, q20pm_l2_gdhs_exit)
+EXIT_TRAMP(t_l2_retention_exit, q20pm_l2_retention_exit)
+EXIT_TRAMP(t_spm_core0_exit, q20pm_spm_core0_handshake_exit)
+EXIT_TRAMP(t_spm_core1_exit, q20pm_spm_core1_handshake_exit)
+EXIT_TRAMP(t_swfi0_clk_gate_exit, q20pm_swfi0_clk_gate_exit)
+EXIT_TRAMP(t_swfi0_l2cache_exit, q20pm_swfi0_l2cache_power_collapse_exit)
+EXIT_TRAMP(t_swfi1_clk_gate_exit, q20pm_swfi1_clk_gate_exit)
+EXIT_TRAMP(t_swfi1_l2cache_exit, q20pm_swfi1_l2cache_power_collapse_exit)
+EXIT_TRAMP(t_vdd_dig_min_exit, q20pm_vdd_dig_min_exit)
+EXIT_TRAMP(t_vdd_dig_svs_exit, q20pm_vdd_dig_svs_min_exit)
+
+static void bind_actions(struct q20pm_mode *mode, uint32_t enter_address,
+			 uint32_t exit_address)
+{
+	switch (enter_address) {
+	case 0x29551: mode->enter = t_afab_min_enter; break;
+	case 0x2950d: mode->enter = t_afab_nom_enter; break;
+	case 0x29657: mode->enter = t_l2_no_retention_enter; break;
+	case 0x29641: mode->enter = t_l2_gdhs_enter; break;
+	case 0x2966d: mode->enter = t_l2_retention_enter; break;
+	case 0x297f5: mode->enter = t_rpm_handshake_enter; break;
+	case 0x297b9: mode->enter = t_rpm_batch_enter; break;
+	case 0x298dd: mode->enter = t_spm_core0_enter; break;
+	case 0x298bd: mode->enter = t_spm_core1_enter; break;
+	case 0x29957: mode->enter = t_swfi0_clk_gate_enter; break;
+	case 0x29921: mode->enter = t_swfi0_power_collapse_enter; break;
+	case 0x29999: mode->enter = t_swfi0_l2cache_enter; break;
+	case 0x29939: mode->enter = t_swfi1_clk_gate_enter; break;
+	case 0x29919: mode->enter = t_swfi1_power_collapse_enter; break;
+	case 0x29975: mode->enter = t_swfi1_l2cache_enter; break;
+	case 0x29a45: mode->enter = t_vdd_dig_min_enter; break;
+	case 0x299e7: mode->enter = t_vdd_dig_svs_enter; break;
+	default: break;
+	}
+	switch (exit_address) {
+	case 0x29509: mode->exit = t_afab_min_exit; break;
+	case 0x2950b: mode->exit = t_afab_nom_exit; break;
+	case 0x29639: mode->exit = t_l2_no_retention_exit; break;
+	case 0x29631: mode->exit = t_l2_gdhs_exit; break;
+	case 0x29629: mode->exit = t_l2_retention_exit; break;
+	case 0x298b9: mode->exit = t_spm_core0_exit; break;
+	case 0x298bb: mode->exit = t_spm_core1_exit; break;
+	case 0x29931: mode->exit = t_swfi0_clk_gate_exit; break;
+	case 0x2990d: mode->exit = t_swfi0_l2cache_exit; break;
+	case 0x29929: mode->exit = t_swfi1_clk_gate_exit; break;
+	case 0x29901: mode->exit = t_swfi1_l2cache_exit; break;
+	case 0x29a41: mode->exit = t_vdd_dig_min_exit; break;
+	case 0x299e5: mode->exit = t_vdd_dig_svs_exit; break;
+	default: break;
+	}
+}
+
+void q20pm_bb10_bind_actions(struct q20pm_bb10 *bb, struct q20pm_actions *actions)
+{
+	size_t i;
+
+	bound_actions = actions;
+	for (i = 0; i < bb10_mode_count; i++) {
+		const struct bb10_mode_record *record = &bb10_modes[i];
+		struct q20pm_mode *mode =
+			q20pm_bb10_find(bb, record->lpr, record->name);
+
+		if (mode != NULL)
+			bind_actions(mode, record->enter_action,
+				     record->exit_action);
 	}
 }

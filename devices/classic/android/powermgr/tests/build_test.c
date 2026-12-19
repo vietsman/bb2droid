@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright The bb2droid Authors */
+#include <q20pm/actions.h>
 #include <q20pm/bb10_build.h>
 #include <q20pm/solver.h>
 
@@ -17,6 +18,50 @@ static int failures;
 			failures++;                                             \
 		}                                                             \
 	} while (0)
+
+static unsigned int put_calls;
+static unsigned int last_resource;
+static unsigned int tsens_disable_calls;
+static unsigned int tsens_enable_calls;
+static unsigned int shutdown_calls;
+static unsigned int last_cpu;
+static unsigned int last_mode;
+
+static void mock_put(uint32_t resource, uint32_t size, const void *data)
+{
+	(void)size;
+	(void)data;
+	put_calls++;
+	last_resource = resource;
+}
+static void mock_noop(void) {}
+static void mock_trigger(uint32_t relative) { (void)relative; }
+static void mock_lpm(uint32_t lpm, uint32_t core) { (void)lpm; (void)core; }
+static void mock_spm(uint32_t core, uint32_t enable) { (void)core; (void)enable; }
+static void mock_bypass(uint32_t core, uint32_t mode) { (void)core; (void)mode; }
+static void mock_apps(uint32_t cpu, uint32_t mode)
+{
+	shutdown_calls++;
+	last_cpu = cpu;
+	last_mode = mode;
+}
+static void mock_tsens_disable(void) { tsens_disable_calls++; }
+static void mock_tsens_enable(void) { tsens_enable_calls++; }
+static q20pm_tick_t mock_tick(void) { return 0; }
+
+static const struct q20pm_action_ops mock_ops = {
+	.rpmsleep_begin = mock_noop,
+	.rpmsleep_put_sleep = mock_put,
+	.rpmsleep_end = mock_noop,
+	.rpmsleep_set_timed_trigger = mock_trigger,
+	.spm_set_low_power_mode = mock_lpm,
+	.spm_enable = mock_spm,
+	.spm_set_rpm_bypass = mock_bypass,
+	.apps_shutdown = mock_apps,
+	.tsens_disable = mock_tsens_disable,
+	.tsens_enable = mock_tsens_enable,
+	.timetick = mock_tick,
+};
 
 int main(void)
 {
@@ -68,6 +113,45 @@ int main(void)
 	CHECK(out.modes[3] == &bb.recipes[0]);
 	CHECK(strcmp(out.modes[4]->name, "min_level_0") == 0);
 	CHECK(q20pm_bb10_unported_calls() > 0);
+
+	/* Binding: the extracted vdd_dig.min_level_0 mode now runs the
+	 * ported action, which votes three RPM resources and stops TSENS. */
+	{
+		uint32_t deadline[2] = { 0, 0 };
+		struct q20pm_actions actions;
+		struct q20pm_mode *vdd;
+		struct q20pm_mode *swfi;
+
+		q20pm_actions_init(&actions, &mock_ops, deadline);
+		q20pm_bb10_bind_actions(&bb, &actions);
+
+		vdd = q20pm_bb10_find(&bb, "vdd_dig", "min_level_0");
+		CHECK(vdd != NULL && vdd->enter != NULL && vdd->exit != NULL);
+		if (vdd != NULL && vdd->enter != NULL) {
+			put_calls = 0;
+			tsens_disable_calls = 0;
+			tsens_enable_calls = 0;
+			vdd->enter(1000);
+			CHECK(put_calls == 3);
+			CHECK(last_resource == 30);
+			CHECK(tsens_disable_calls == 1);
+			vdd->exit();
+			CHECK(tsens_enable_calls == 1);
+		}
+
+		swfi = q20pm_bb10_find(&bb, "swfi_core0", "clk_gate_with_ramp");
+		CHECK(swfi != NULL && swfi->enter != NULL);
+		if (swfi != NULL && swfi->enter != NULL) {
+			shutdown_calls = 0;
+			swfi->enter(1000);
+			CHECK(shutdown_calls == 1);
+			CHECK(last_cpu == 1);
+			CHECK(last_mode == 1);
+		}
+
+		/* Empty BB10 actions stay empty. */
+		CHECK(q20pm_bb10_find(&bb, "mpm_warmup", "fast_warmup")->enter == NULL);
+	}
 
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

@@ -28,9 +28,9 @@ $(BUILD)/spm_test: src/hal_spm.c tests/spm_test.c include/q20pm/hal_spm.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ src/hal_spm.c tests/spm_test.c
 
-$(BUILD)/build_test: src/lpr.c src/solver.c src/bb10_modes.c src/bb10_build.c tests/build_test.c include/q20pm/lpr.h include/q20pm/solver.h include/q20pm/bb10_modes.h include/q20pm/bb10_build.h
+$(BUILD)/build_test: src/lpr.c src/solver.c src/bb10_modes.c src/bb10_build.c src/actions.c tests/build_test.c include/q20pm/lpr.h include/q20pm/solver.h include/q20pm/bb10_modes.h include/q20pm/bb10_build.h include/q20pm/actions.h
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -o $@ src/lpr.c src/solver.c src/bb10_modes.c src/bb10_build.c tests/build_test.c
+	$(CC) $(CFLAGS) -o $@ src/lpr.c src/solver.c src/bb10_modes.c src/bb10_build.c src/actions.c tests/build_test.c
 
 $(BUILD)/mpmint_test: src/hal_mpmint.c tests/mpmint_test.c include/q20pm/hal_mpmint.h
 	@mkdir -p $(BUILD)
