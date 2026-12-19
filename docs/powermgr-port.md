@@ -239,6 +239,40 @@ The MPM HAL's sleep-mode configuration setters are empty stubs in this
 build, and `HAL_mpm_Init` only stores its config pointer.  The MPM is
 programmed by the RPM from the request-page words above.
 
+## Android compatibility triage
+
+Before more kernel work, the ported code was reviewed against what
+Android provides (bionic, the Q20 kernel configurations).
+
+Works as-is:
+
+- The engine, solver, sleep loop, action logic and the inventory
+  builder: portable C using only `string.h` and `stdio.h`/`stdlib.h`,
+  all present in bionic.
+- The provider-free data tables (`bb10_modes.c`, the SPM and MPM tables,
+  the RPM offset table).
+- `q20pm_ns_to_sclk` and the `CLOCK_BOOTTIME` tick (bionic, API 21+).
+- The daemon skeleton (`getopt`, `signal`, `usleep`, `mmap`).
+
+Works only on the test configuration or as root:
+
+- `/dev/mem` MMIO (`q20pm_mmio_open`): `q20_android_defconfig` has
+  `CONFIG_DEVMEM` off; only `q20_android_test_defconfig` turns it on.
+
+Needs the kernel glue:
+
+- The WFI callout (`apps_shutdown`): user space cannot halt the CPU.
+- Ownership of the SPM, MPM and RPM registers: during suspend the
+  kernel's `spm`, `msm_mpm` and `msm_rpm` drivers own them, so a
+  user-space writer to the RPM message page or the SPM block races the
+  kernel.
+- TSENS control.
+
+Conclusion: the portable half - decision logic, tables and action
+sequencing - is Android-ready. The hardware-access half cannot be done
+from the daemon on a production kernel and has to live in the kernel
+driver.
+
 ## Honesty note
 
 The port is behavioural, not ABI-identical: it reproduces decisions and
