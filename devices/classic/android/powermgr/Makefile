@@ -4,7 +4,7 @@ CC ?= cc
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O2 -Iinclude
 BUILD := build
 
-TESTS := $(BUILD)/lpr_test $(BUILD)/engine_test $(BUILD)/cycle_test $(BUILD)/modes_test $(BUILD)/spm_test $(BUILD)/build_test $(BUILD)/mpmint_test $(BUILD)/actions_test
+TESTS := $(BUILD)/lpr_test $(BUILD)/engine_test $(BUILD)/cycle_test $(BUILD)/modes_test $(BUILD)/spm_test $(BUILD)/build_test $(BUILD)/mpmint_test $(BUILD)/actions_test $(BUILD)/rpm_test
 
 all: $(TESTS)
 
@@ -40,6 +40,10 @@ $(BUILD)/actions_test: src/actions.c src/lpr.c tests/actions_test.c include/q20p
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ src/actions.c src/lpr.c tests/actions_test.c
 
+$(BUILD)/rpm_test: src/rpm_resources.c tests/rpm_test.c include/q20pm/rpm.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -o $@ src/rpm_resources.c tests/rpm_test.c
+
 test: $(TESTS)
 	./$(BUILD)/lpr_test
 	./$(BUILD)/engine_test
@@ -49,6 +53,7 @@ test: $(TESTS)
 	./$(BUILD)/build_test
 	./$(BUILD)/mpmint_test
 	./$(BUILD)/actions_test
+	./$(BUILD)/rpm_test
 
 clean:
 	rm -rf $(BUILD)
