@@ -20,6 +20,11 @@
 #   (/dev/block/mmcblk0, the whole card), write of firmware_file and of the bcmdhd parameters
 #   (sysfs), set of vendor_default_prop
 
+# IMS (q20_imsd.te): the daemon's control socket and the settings file the RIL writes for it
+# (qmi-ims.env).
+type q20_imsd_socket, file_type;
+type q20_ims_settings_file, file_type, data_file_type;
+
 # Sensors (commented out; to be enabled with an enforcing policy. Their users are in the sensor notes of
 # genfs_contexts and file_contexts):
 #type q20_sysfs_sensors, sysfs_type, fs_type;

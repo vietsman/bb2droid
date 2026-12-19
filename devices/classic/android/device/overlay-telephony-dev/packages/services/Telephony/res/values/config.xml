@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-License-Identifier: Apache-2.0
+  Copyright The bb2droid Authors
+
+  BlackBerry Classic (Q20): overlay of the Telephony app in the dev flavour only (device.mk puts this
+  folder first, ahead of overlay/, with Q20_WITH_TELEPHONY=true and BB2DROID_FLAVOUR dev).
+-->
+<resources>
+
+    <!-- IMS. The Q20 IMS service (devices/classic/android/ims-service, module Q20ImsService) is the
+         ImsService telephony binds to; without this string the framework has no IMS app and every
+         call is circuit-switched. AOSP's Telephony config leaves it empty. -->
+    <string name="config_ims_mmtel_package" translatable="false">org.bb2droid.ims</string>
+
+</resources>

@@ -166,11 +166,14 @@ static int geometry(void)
             part_size = (uint64_t)end / SECTOR;
     }
     close(dev);
+    /* --offset is only a default for a driver that reports no offset: when the driver knows
+     * the partition, its value wins (verify proves it by reading the extents). */
     if (offset_given) {
         if (part_offset && part_offset != offset_given)
-            out("EMMCMAP note: --offset %llu differs from the driver's %llu, using --offset\n",
+            out("EMMCMAP note: --offset %llu differs from the driver's %llu; the driver's value is used\n",
                 (unsigned long long)offset_given, (unsigned long long)part_offset);
-        part_offset = offset_given;
+        else if (!part_offset)
+            part_offset = offset_given;
     }
     if (part_size == 0 || part_offset == 0) {
         out("EMMCMAP refused: partition offset or size unknown (give --offset)\n");

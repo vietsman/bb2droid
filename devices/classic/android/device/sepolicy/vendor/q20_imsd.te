@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The bb2droid Authors
+#
+# BlackBerry Classic (Q20): the IMS daemon (init.ims.rc, /vendor/bin/imsd from
+# tools/ims-probe). It is permissive until the phone's audit log is read with an
+# enforcing policy: the rules below are what the daemon is known to need (the modem's
+# QMUX device, the sound card, its own socket, the RIL's settings file, network
+# sockets and the IPsec SAs it makes), not what a denial log has confirmed.
+
+type q20_imsd, domain;
+type q20_imsd_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(q20_imsd, q20_imsd_exec)
+permissive q20_imsd;
+
+# The modem's QMUX channel it registers over, the sound card, its own control socket and
+# the settings file the RIL writes (qmi-ims.env).
+allow q20_imsd radio_device:chr_file rw_file_perms;
+allow q20_imsd audio_device:chr_file rw_file_perms;
+allow q20_imsd q20_imsd_socket:sock_file create_file_perms;
+allow q20_imsd q20_imsd_socket:unix_stream_socket { create bind listen accept read write };
+allow q20_imsd q20_ims_settings_file:file r_file_perms;
+
+# The IMS app (priv_app) drives it over the control socket, and the PCM socket is the
+# same pair of domains.
+allow priv_app q20_imsd_socket:sock_file rw_file_perms;
+allow priv_app q20_imsd:unix_stream_socket connectto;
+allow q20_imsd priv_app:unix_stream_socket { read write };
+
+# The RIL publishes the IMS PDN's settings there.
+allow rild q20_ims_settings_file:file w_file_perms;
+
+# Network: SIP and RTP sockets, and the XFRM SAs of the protected port.
+net_domain(q20_imsd)
+allow q20_imsd self:tcp_socket { create connect read write setopt getopt };
+allow q20_imsd self:udp_socket { create connect read write setopt getopt };
+allow q20_imsd self:netlink_xfrm_socket { create bind read write };
+allow q20_imsd self:netlink_route_socket { create bind read write };
+allow q20_imsd self:rawip_socket { create read write };
+allow q20_imsd port:udp_socket name_bind;
+allow q20_imsd port:tcp_socket { name_bind name_connect };
+allow q20_imsd self:capability { net_admin net_raw };

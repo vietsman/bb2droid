@@ -834,22 +834,17 @@ class RadioFiles(Case):
                 self.assertIn('fw-file name=%s state=differs' % slot, '\n'.join(phone.logs()))
 
     def test_calibration_file_of_another_hardware_variant(self):
-        # The stock image carries the calibration file of every variant; BB10 links to the one this phone needs.
+        # The stock image carries the calibration file of every variant; BB10 links to the one this phone needs,
+        # and whatever its name, that file is the one copied (the hash is recorded in the area header).
         phone, output = self.installed(lambda phone: self.link(phone, 'classicna_7'))
-        self.assertIn('fw-file name=wifi-cal state=differs', '\n'.join(phone.logs()))
-        self.assertIn('another hardware variant', output)
-        self.assertEqual(read_area(phone.root), radio('wifi-fw', 'bt-patch', 'gpu-pm4p5'))
-        # once the installer knows that variant, its file is the one copied, not the one every phone carries
-        known = {'B2D_TEST_CAL_VARIANTS': 'classicrow_7,classicna_7'}
-        status, output = phone.install(stdin='', env=known)
-        self.assertEqual(status, 0, output)
-        self.assertIn('wifi-bt   done', output)
+        self.assertIn('fw-file name=wifi-cal state=ok', '\n'.join(phone.logs()))
+        self.assertNotIn('another hardware variant', output)
         self.assertEqual(read_area(phone.root), radio(*SLOTS, cal='classicna_7'))
-        status, output = phone.install(stdin='', env=known)
+        status, output = phone.install(stdin='')
         self.assertEqual(status, 0, output)
         self.assertIn('Nothing to do', output)
-        # with both known, a phone whose BB10 uses classicrow_7 still gets classicrow_7
-        phone, output = self.installed(env=known)
+        # a phone whose BB10 uses the default variant still gets that one
+        phone, output = self.installed()
         self.assertEqual(read_area(phone.root), self.ALL)
 
     def test_choice_of_bb10_not_known(self):
@@ -2038,7 +2033,7 @@ class Emmc(Case):
     def assertInstalled(self, phone, userdata=1 << 30):
         chosen = releaselib.Release(W['release-emmc'], 'standard')
         cache = os.path.join(phone.config, 'cache')
-        for name, role in (('system', 'system.img'), ('vendor', 'vendor-emmc.img')):
+        for name, role in (('system', 'system.img'), ('vendor', 'vendor.img')):
             with open(chosen.image(role, cache, lambda text: None), 'rb') as image:
                 self.assertEqual(phone.read('%s/%s.img' % (EMMC_DIR, name)), image.read(), name)
         self.assertEqual(os.path.getsize(phone.path(EMMC_DIR + '/userdata.img')), userdata)
@@ -2047,12 +2042,12 @@ class Emmc(Case):
         area = read_area(phone.root, (EMMC_DIR + '/firmware.img', 0))
         self.assertEqual(area, radio(*SLOTS), 'the Wi-Fi, Bluetooth and GPU files are in firmware.img')
         text = phone.read(ADDON + '/state/emmc.map')
-        self.assertTrue(text.startswith(b'BB2DROID-EMMC-MAP 1\ndevice /dev/emmc/user0 offset 2883584 size 27652096\n'))
+        self.assertTrue(text.startswith(b'BB2DROID-EMMC-MAP 1\ndevice /dev/emmc/user0 offset 2883584 size 27893760\n'))
         self.assertEqual(emmclib.map_sizes(text), {'system': len(phone.read(EMMC_DIR + '/system.img')),
                                                    'vendor': len(phone.read(EMMC_DIR + '/vendor.img')),
                                                    'userdata': userdata, 'firmware': 3 * MIB})
         bundle = phone.read(ADDON + '/state/boot.bundle')
-        self.assertEqual(bundle, emmclib.fill_slot(chosen.data('boot-emmc.bundle'), text))
+        self.assertEqual(bundle, emmclib.fill_slot(chosen.data('boot.bundle'), text))
         self.assertEqual(phone.read(ADDON + '/data/emmc-map'), chosen.data('emmc-map'))
         sums = dict(line.split('=', 1) for line in phone.read(ADDON + '/data/sums').decode().splitlines())
         for name, data in (('bundle', bundle), ('emmc.map', text), ('emmc-map', chosen.data('emmc-map'))):
@@ -2063,7 +2058,7 @@ class Emmc(Case):
         self.assertIn('\nstate=installed\n', manifest)
         self.assertIn('emmc - state=written system=%s vendor=%s userdata=%d map=%s\n' % (
             chosen.assets['system.img'].get('unpacked_sha256', chosen.sha256('system.img')),
-            chosen.assets['vendor-emmc.img']['unpacked_sha256'],
+            chosen.assets['vendor.img']['unpacked_sha256'],
             userdata, hashlib.sha256(text).hexdigest()), manifest)
         self.assertIn('dir /var/bb2droid created=1\n', manifest)
         self.assertFalse(os.path.exists(phone.path(ADDON + '/stage')), 'the stage folder is gone')

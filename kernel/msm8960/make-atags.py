@@ -418,10 +418,15 @@ SWITCH_OPTIONS = {
     'q20_kbl_touch': (('Q20_INPUT',), ('off',)),
     'q20_gpu': (('Q20_GPU',), ('off',)),
     'q20_gpu_mhz': (('Q20_GPU',), ('128',)),
+    'q20_gpu_scale': (('Q20_GPU',), ('off',)),
+    'q20_gpu_iommu': (('Q20_GPU',), ('off',)),
+    'q20_display_iommu': (('Q20_GPU',), ('off',)),
+    'q20_camera_iommu': (('Q20_GPU',), ('off',)),
     'q20_rail_pmic': (('Q20_GPU', 'Q20_CLK_MEASURE'), ('off',)),
     'q20_clkmeas': (('Q20_CLK_MEASURE',), ('off',)),
     'q20_mmfab': (('Q20_CLK_MEASURE',), ()),
     'q20_usb': (('Q20_USB',), ('off',)),
+    'q20_usb_host': (('Q20_USB',), ('off',)),
     'q20_usb_replug': (('Q20_USB_WATCH',), ('off',)),
     'q20_suspend': (('Q20_SUSPEND',), ('allow', 'never')),
     'q20_rpm_mem': (('Q20_SUSPEND',), ('25',)),
@@ -464,6 +469,7 @@ SWITCH_OPTIONS = {
     'q20_torch': (('Q20_TORCH',), ('off',)),
     'q20_cam': (('Q20_CAMERA_PROBE',), ('off',)),
     'q20_cpufreq': (('Q20_CPUFREQ_MUX',), ('off',)),
+    'q20_dvfs': (('Q20_DVFS',), ('off',)),
     'q20_screenoff': (('Q20_SCREENOFF',), ('off',)),
     'q20_charge': (('Q20_CHARGE',), ('off',)),
     'q20_standby': (('Q20_STANDBY',), ('off',)),
@@ -628,9 +634,26 @@ def check(blob, opt):
         if w.startswith('androidboot.q20.gfx=') and w.split('=', 1)[1] not in ('sw', 'sw-ion', 'adreno'):
             errs.append('androidboot.q20.gfx must be one of sw, sw-ion, adreno: %s' % w)
         # GPU core clock: 128 (default, PLL8 1/3) or 192 (PLL8 1/2; the kernel accepts it only when
-        # VDD_DIG is 1.05 V or higher).
+        # VDD_DIG is 1.05 V or higher).  q20_gpu_scale=on replaces the fixed rate with the BB10 GPU
+        # levels (200/266.667 MHz on PLL2 at VDD_DIG nominal, plus 400 MHz at high).
         if w.startswith('q20_gpu_mhz=') and w.split('=', 1)[1] not in ('128', '192'):
-            errs.append('q20_gpu_mhz must be 128 or 192 (200 and 266, which need PLL2, are not accepted): %s' % w)
+            errs.append('q20_gpu_mhz must be 128 or 192 (use q20_gpu_scale=on for the BB10 levels on PLL2): %s' % w)
+        if w.startswith('q20_gpu_scale=') and w.split('=', 1)[1] not in ('on', 'off'):
+            errs.append('q20_gpu_scale must be on or off: %s' % w)
+        # The GFX3D SMMU for kgsl (opt-in): with it on, kgsl must be told to use the IOMMU,
+        # otherwise the SMMU is registered but the GPU keeps its own MMU.
+        if w.startswith('q20_gpu_iommu=') and w.split('=', 1)[1] not in ('on', 'off'):
+            errs.append('q20_gpu_iommu must be on or off: %s' % w)
+        if w.startswith('q20_gpu_iommu=on'):
+            _mmu = [x.split('=', 1)[1] for x in words if x.startswith('kgsl.mmutype=')]
+            if _mmu and _mmu[-1] != 'iommu':
+                warns.append('q20_gpu_iommu=on with kgsl.mmutype=%s: kgsl keeps the GPU\'s own MMU' % _mmu[-1])
+        if w.startswith('q20_display_iommu=') and w.split('=', 1)[1] not in ('on', 'off'):
+            errs.append('q20_display_iommu must be on or off: %s' % w)
+        if w.startswith('q20_camera_iommu=') and w.split('=', 1)[1] not in ('on', 'off'):
+            errs.append('q20_camera_iommu must be on or off: %s' % w)
+        if w.startswith('q20_usb_host=') and w.split('=', 1)[1] not in ('on', 'off'):
+            errs.append('q20_usb_host must be on or off: %s' % w)
         # board-q20-batt.c. The charge limits (4350 mV, 1250 mA, 6-53 degrees C) are kernel constants;
         # nothing on the command line changes them. When q20_chg is guard or stock, adc is required
         # below (after the loop).
@@ -687,8 +710,9 @@ def check(blob, opt):
                 errs.append('q20_sensors must be off, probe[,hz=10000..400000][,nohall][,wake] or '
                             'on[,hz=..][,nohall][,noaccel][,nogyro][,nomag][,nolight][,ax=|gx=|mx=<such as -yx-z>]'
                             '[,psn=<1..4095>,psf=<below psn>]: %s' % w)
-        if w.startswith('kgsl.mmutype=') and w.split('=', 1)[1] != 'gpummu':
-            errs.append('kgsl.mmutype must be gpummu (this board has no IOMMU driver): %s' % w)
+        if w.startswith('kgsl.mmutype=') and w.split('=', 1)[1] != 'gpummu' and \
+                not (w.split('=', 1)[1] == 'iommu' and 'q20_gpu_iommu=on' in words):
+            errs.append('kgsl.mmutype must be gpummu, or iommu with q20_gpu_iommu=on: %s' % w)
         if w.startswith('q20_tz_period='):
             v = w.split('=', 1)[1]
             if not v.isdigit() or not 10 <= int(v) <= 480:
@@ -1347,6 +1371,24 @@ def cmd_selftest(_args):
     ok(errs_of(b, 'nosmp q20_gpu=kgsl q20_gpu_mhz=128') == [] and errs_of(b, 'nosmp q20_gpu=kgsl q20_gpu_mhz=192') == [], 'good q20_gpu_mhz')
     ok(errs_of(b, 'nosmp q20_gpu_mhz=200') and errs_of(b, 'nosmp q20_gpu_mhz=') and errs_of(b, 'nosmp q20_gpu_mhz=192000000')
        and errs_of(b, 'nosmp q20_gpu_mhz=266'), 'bad q20_gpu_mhz')
+    ok(errs_of(b, 'nosmp q20_gpu=kgsl q20_gpu_scale=on') == [] and errs_of(b, 'nosmp q20_gpu=kgsl q20_gpu_scale=off') == [],
+       'good q20_gpu_scale')
+    ok(errs_of(b, 'nosmp q20_gpu_scale=yes') and errs_of(b, 'nosmp q20_gpu_scale=') and errs_of(b, 'nosmp q20_gpu_scale=1'),
+       'bad q20_gpu_scale')
+    ok(errs_of(b, 'nosmp q20_gpu=kgsl q20_gpu_iommu=on kgsl.mmutype=iommu') == []
+       and errs_of(b, 'nosmp q20_gpu=kgsl q20_gpu_iommu=off') == [], 'good q20_gpu_iommu')
+    ok(errs_of(b, 'nosmp q20_gpu_iommu=yes') and errs_of(b, 'nosmp q20_gpu_iommu=') and errs_of(b, 'nosmp q20_gpu_iommu=1'),
+       'bad q20_gpu_iommu')
+    ok(errs_of(b, 'nosmp q20_gpu=kgsl q20_display_iommu=on') == [] and errs_of(b, 'nosmp q20_display_iommu=off') == [],
+       'good q20_display_iommu')
+    ok(errs_of(b, 'nosmp q20_display_iommu=yes') and errs_of(b, 'nosmp q20_display_iommu='),
+       'bad q20_display_iommu')
+    ok(errs_of(b, 'nosmp q20_gpu=kgsl q20_camera_iommu=on') == [] and errs_of(b, 'nosmp q20_camera_iommu=off') == [],
+       'good q20_camera_iommu')
+    ok(errs_of(b, 'nosmp q20_camera_iommu=yes') and errs_of(b, 'nosmp q20_camera_iommu='),
+       'bad q20_camera_iommu')
+    ok(any('keeps the GPU' in w for w in check(encode(b, 'q20_gpu=kgsl q20_gpu_iommu=on kgsl.mmutype=gpummu'), base)[1]),
+       'q20_gpu_iommu=on with kgsl.mmutype=gpummu warns')
     # board-q20-batt.c
     ok(errs_of(b, 'nosmp q20_batt=on') == [] and errs_of(b, 'nosmp q20_batt=on,rt,adc') == []
        and errs_of(b, 'nosmp q20_batt=on,rt,debug,poll=30') == [] and errs_of(b, 'nosmp q20_batt=off') == [], 'good q20_batt')
@@ -1458,6 +1500,11 @@ def cmd_selftest(_args):
     ok(errs_of(b, 'q20_cpufreq=on q20_screenoff=on', kernel_cfg=kc('Q20_CPUFREQ_MUX', 'Q20_SCREENOFF')) == [] and
        errs_of(b, 'q20_cpufreq=off q20_screenoff=off', kernel_cfg=kc()) == [],
        'q20_cpufreq=on and q20_screenoff=on with the options, off without them')
+    e = errs_of(b, 'q20_dvfs=on', kernel_cfg=kc())
+    ok(len(e) == 1 and 'CONFIG_Q20_DVFS' in e[0], 'q20_dvfs=on without CONFIG_Q20_DVFS: %r' % (e,))
+    ok(errs_of(b, 'q20_dvfs=on', kernel_cfg=kc('Q20_DVFS')) == [] and
+       errs_of(b, 'q20_dvfs=off', kernel_cfg=kc()) == [],
+       'q20_dvfs=on with the option, off without it')
     e = errs_of(b, 'q20_batt=on,rt,adc q20_charge=on q20_screenoff=on q20_standby=on', kernel_cfg=kc('Q20_BATT', 'Q20_SCREENOFF'))
     ok(len(e) == 2 and any('CONFIG_Q20_CHARGE' in x for x in e) and any('CONFIG_Q20_STANDBY' in x for x in e),
        'q20_charge=on and q20_standby=on without their options: %r' % (e,))

@@ -93,7 +93,17 @@ fw_check() {
 	if [ ! -f "$2" ] || [ ! -f "$3" ]; then FS_STATE=missing; return 0; fi
 	fc_h=$(sha_of "$3"); fc_z=$(size_of "$3")
 	if ! is_hex64 "$fc_h" || ! is_uint "$fc_z"; then FS_STATE=missing; return 0; fi
-	if fw_pinned "$1" "$fc_h:$fc_z"; then FS_STATE=ok; FS_KEY=$fc_h:$fc_z; else FS_STATE=differs; fi
+	case $1 in
+	wifi-cal)
+		# BB10 chose this file itself (fw_cal_name); every hardware variant has its own. Its
+		# hash and size are recorded in the area header, not compared with a pin: the file only
+		# has to look like calibration text.
+		if [ "$fc_z" -gt 0 ] && [ "$fc_z" -le 65536 ]; then FS_STATE=ok; FS_KEY=$fc_h:$fc_z; else FS_STATE=differs; fi
+		;;
+	*)
+		if fw_pinned "$1" "$fc_h:$fc_z"; then FS_STATE=ok; FS_KEY=$fc_h:$fc_z; else FS_STATE=differs; fi
+		;;
+	esac
 }
 # The header for the files <slot>=<sha256>:<size> ... (in slot order). Fails when they do not fit into the area.
 fw_head() {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The bb2droid Authors
-"""Rasterises the fonts of the full-screen Boot Chooser app into a C source file (8-bit coverage per glyph).
+"""Rasterises the fonts of the full-screen Android Switcher app into a C source file (8-bit coverage per glyph).
 
 Source fonts: DejaVuSans.ttf and DejaVuSans-Bold.ttf of DejaVu Fonts 2.33 (https://dejavu-fonts.github.io/; the
 archive is https://sourceforge.net/projects/dejavu/files/dejavu/2.33/dejavu-fonts-ttf-2.33.tar.bz2), read from

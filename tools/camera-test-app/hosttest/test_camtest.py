@@ -112,7 +112,8 @@ class Sources(unittest.TestCase):
         self.assertEqual([entry for entry in writes if entry[1]], [('Rig.java', 1)])
         rig = code(text('src', 'org', 'bb2droid', 'camtest', 'Rig.java'))
         self.assertEqual(rig.count('getExternalFilesDir(Environment.DIRECTORY_PICTURES)'), 1)
-        self.assertEqual(re.findall(r'getExternal\w*', rig), ['getExternalFilesDir'])
+        # Every external path is the app's own files folder (Pictures for stills, Movies for clips).
+        self.assertEqual(set(re.findall(r'getExternal\w*', rig)), {'getExternalFilesDir'})
         self.assertIn('new FileOutputStream(new File(dir, name))', rig)
 
     def test_only_the_camera_permission_is_asked_for(self):

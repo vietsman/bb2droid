@@ -43,6 +43,7 @@ configuration adds what helps bring hardware up and must not be in a kernel for 
 | `CONFIG_Q20_TORCH` (with `CONFIG_Q20_GSBI8_I2C`) | off | the torch through the MAX77387 on GSBI8 (`q20_torch=`), see below. Patch 0106 (no chip timer, LVS4 off at a panic) is not run on a phone yet |
 | `CONFIG_Q20_CAMERA_PROBE` | off | camera power and sensor ID probe on GSBI4 (`q20_cam=`), see below. Not run on a phone yet |
 | `CONFIG_Q20_CAMERA_CAPTURE` | off | camera capture: V4L2 nodes and a one-frame test node (`q20_cam=v4l2`), see below. Not run on a phone yet |
+| `CONFIG_Q20_DVFS` | off | Krait CPU frequency and voltage scaling (`q20_dvfs=`): BB10's 22 frequencies 384..1512 MHz, fast PVS core voltages, BB10's L2 plan and SAW2 VCTL core voltage changes, see below. Not run on a phone yet |
 | `CONFIG_Q20_CPUFREQ_MUX` | off | Krait clock switch between 1512 MHz (HFPLL), 756 MHz (HFPLL/2) and 384 MHz (PLL8) by the clock multiplexer alone (`q20_cpufreq=`), see below. Not run on a phone yet |
 | `CONFIG_Q20_SCREENOFF` | off | slower polls while the screen is blanked (`q20_screenoff=`), see below. Not run on a phone yet |
 | `CONFIG_Q20_CHARGE` | off | starts and stops charging the way BB10 does, over its 6-53 C rows (`q20_charge=`), see below. Not run on a phone yet |
@@ -300,7 +301,9 @@ and, at runtime, only the exposure, gain and lens registers BB10 writes at runti
 ranges (`q20_cap_rt`, checked by `check-image.py` item 8c2). The SoC side: the camera clocks (found
 off as BB10 leaves them, written back as found afterwards), the VFE footswitch as
 `footswitch-8x60.c` does it, CSIPHY and CSID with BB10's register values, ISPIF and the VFE as the
-vendor VFE32 code sets up an RDI0 dump, and SCTLR.M of the VFE SMMU's context banks when found on.
+vendor VFE32 code sets up an RDI0 dump, and SCTLR.M of the VFE SMMU's context banks when found on
+(with `q20_camera_iommu=on` the SMMU is registered and the buffers are mapped through it instead,
+see below).
 The five ISPIF clocks run as `msm_ispif.c` enables them for 8960, and for the front camera CSI0 runs
 beside CSI1 while the pix/rdi muxes point at CSID1 (both inputs of these muxes must run when they
 switch; BB10 does the same). Before the VFE, its SMMU, a CSID, a CSIPHY or the ISPIF is touched (also
@@ -350,6 +353,74 @@ The HAL contract is in the notes (`camera-v4l2-interface.md`); the test node:
 The last frame is read from `/proc/q20_cam_frame`; `tools/camera-probe/pull-frame.sh` copies it to
 the host and `tools/camera-probe/raw2png.py` makes a PNG.
 
+### Krait CPU frequency and voltage scaling (test configuration, not run on a phone yet)
+
+`CONFIG_Q20_DVFS` (`arch/arm/mach-msm/board-q20-dvfs.c`, patch 0147) registers a real cpufreq
+driver, `q20-krait`, for the Classic's two Kraits with BB10's 22 frequencies (384, 432, 486, 540,
+594, 648, 702, 756, 810, 864, 918, 972, 1026, 1080, 1134, 1188, 1242, 1296, 1350, 1404, 1458 and
+1512 MHz) and the fast-PVS core voltages of `acpuclock-8960.c` (850 mV at 384 MHz through 1150 mV
+at 1512 MHz, the same column BB10's table uses for this phone's PVS 3, PTE fuse `0x00030c00`). The
+test configuration's default governor is `interactive`; the usual cpufreq files under
+`/sys/devices/system/cpu/cpu0/cpufreq/` exist while the driver is on (`powersave` holds 384 MHz,
+`performance` 1512 MHz; `scaling_min_freq`, `scaling_max_freq` and the other governors work as
+usual).
+
+| `q20_dvfs=` | What happens |
+|---|---|
+| `off` (default) | nothing is read or written |
+| `on` | at boot, checks that BB10 left the hardware as the driver expects: AUX_CLK_SEL 3 on both cores and the L2, PLL8 running in `BB_PLL8_STATUS` (the apps vote in `BB_PLL_ENA_SC0` is logged), each online core on its HFPLL (L2CPMR primary 1, HFPLL/2 divider bits 0, HFPLL MODE 7, L `0x38` 1512 MHz) with SAW2 VCTL band 2 at 1150 mV or more, and the L2 on its HFPLL (primary 1, divider bits 0, MODE 7). If every check passes it registers `q20-krait` and the read-only `/proc/q20_dvfs` (root only); if not, it logs why and leaves the clocks alone |
+
+A change of one core's frequency runs on that core (`smp_call_function_single`): raising the
+frequency writes the new core voltage to that core's SAW2 VCTL first and waits for the PMIC to
+report it and for the rail to settle; the core is then parked on PLL8 (the secondary source,
+selected by its L2CPMR with the secondary mux on AUX), its HFPLL L value is written and the
+HFPLL enabled (MODE 2, 6, 7, the sequence of `hfpll_enable()` in `acpuclock-krait.c`; L `0x16`..
+`0x38` for 594..1512 MHz, HFPLL/2 with L `0x20`/`0x24`/`0x28` for 432/486/540 MHz, and PLL8 alone
+with the HFPLL off for 384 MHz), then the HFPLL or HFPLL/2 is selected on the primary mux. The L2
+is scaled in the same call with BB10's L2 plan: 384 MHz at 384 MHz, 432-810 MHz -> 702 MHz,
+864-972 MHz -> 810 MHz and 1026-1512 MHz -> 1350 MHz (the highest demand of the online cores),
+by the same park/program/enable sequence on the L2 HFPLL. Lowering the frequency writes the new
+VCTL only after the core and L2 clocks are at their new rates. Every register write is read back;
+a read-back that differs stops all further changes until the next boot, leaving the affected clock
+parked on PLL8 at the voltage it had. Reboot and power off put every online core back on the
+1512 MHz HFPLL at 1150 mV first.
+
+Core voltage is each core's SAW2 VCTL (the PM8922 S5/S6 FTSMPS, band 2, 12.5 mV steps: 850 mV =
+`0x8c` .. 1150 mV = `0xa4`); before the first write the SAW2 AVS control bit and the core's AVS
+feedback are turned off, so the table voltage is static (the conservative fast-PVS column;
+`acpuclock-8960.c` also supports hardware AVS disabled). Only the core VCTL, HFPLL MODE/L and
+L2CPMR are written. The RPM, the SPM sequences, the L2 SPM, the PLL8 vote, the bus vote and the
+PMIC's other rails (VDD_DIG on S3, VDD_MEM on L24, the HFPLL supplies on S8/L23) are left as
+BB10 set them for 1512 MHz; the driver only ever enters lower frequencies. `CPU1` may be offline
+at boot; when it is brought up later, the same handoff check runs for it and the L2 is raised to
+its demand before it gets a cpufreq policy. With `q20_dvfs=on`, the manual multiplexer test below
+(`q20_cpufreq=`) stays off. It has not been combined with `q20_suspend=deep` (patch 0146) yet: both
+touch the SAW2 state (this driver changes the core VCTL and stops AVS, while the deep-suspend SPM
+data is programmed for BB10's handoff state).
+
+`cat /proc/q20_dvfs` shows the state, the last error, the change/error/refusal counts, each core's
+frequency, VCTL/STS1/AVS, L2CPMR, HFPLL mode and L, the L2 state and the PLL8 status/vote.
+
+The tables and the register protocol were checked against the Q20's BB10 libraries
+(`libamss_asic_8960.so`), not just the Qualcomm reference:
+
+- `ClockAppsBSPAVSConfigV3_2` (0x4fa3c) has 26 frequency rows in three PVS columns. The fast-PVS
+  column (PVS 3) gives 850 mV at 384 MHz, 875 at 432/486, 900 at 540/594, ... and 1150 mV at
+  1512 MHz; the driver's `q20_dv_levels` matches it (1404/1458 MHz are 1138 mV in the table,
+  which is the same FTSMPS code 0xa3 = 1137.5 mV). Its min and max voltage words are equal, so
+  BB10's `Clock_ResumeAVS` returns before enabling hardware AVS and the table voltage is used
+  statically.
+- `coreCpuPlan` (0x49380) has 22 triples of CPU kHz, L2 kHz and bus bandwidth: 384 -> L2 384 /
+  1064, 432-810 -> L2 702 / 3200, 864-972 -> L2 810 / 3200, 1026-1512 -> L2 1350 / 3936. The
+  driver's `q20_dv_l2` matches the L2 column; the bus vote is left at BB10's 1512 MHz value.
+- `Clock_SetCPUConfig` (0x2d734) confirms the raise-voltage / park-and-switch / lower-voltage
+  order and that BB10's active frequency path does not program SPM sequences. Its NPA votes for
+  VDD_DIG (`/pmic/client/clk_regime_dig`, L2 table word 10: 1050 mV up to 864 MHz, 1150 mV from
+  918 MHz) and the bus are the only RPM-side rail/fabric updates; this driver leaves VDD_DIG,
+  VDD_MEM, the HFPLL supplies and the bus at BB10's 1512 MHz values, so they never go below what
+  the running frequency needs. `HAL_avs_SetCurrentVoltage` (0x3d49c) is the source of the VCTL
+  low-byte write and the STS0/STS1 poll.
+
 ### Krait clock switch (test configuration, not run on a phone yet)
 
 `CONFIG_Q20_CPUFREQ_MUX` (`arch/arm/mach-msm/board-q20-cpufreq.c`, patch 0102) moves both cores
@@ -376,6 +447,117 @@ events run from the TMR block (DGT, GPT), not from the CPU clock, so the watchdo
 idle loop keep their times. `cat` shows each core's mux state and clock, the checks, the switch
 counts, the time at each clock and the last switches; a reboot puts the cores back on 1512 MHz.
 `echo cpu > /proc/q20_clk` measures the real core clocks independently.
+
+### GPU frequency scaling (both Android configurations, not run on a phone yet)
+
+`board-q20-gpu.c` and the `q20` kgsl power-scale policy (patch 0148) add the BB10 GPU clock
+levels and PLL2.  REA analysis of the shipped firmware gives the plan:
+
+* `GSLKernel-A225.so`'s DCVS table `gpu3d_perf_level[3]` has 200, 266 and 400 MHz (bandwidth
+  2300, 2300 and 2700 MB/s) and starts at level 1, 266 MHz (`gpu_dcvs_reset()` sets the
+  current level to 1).  The bandwidth follows the level into the multimedia fabric (patch
+  0149): `libmmpm2_asic_8960.so`'s `gBusEfficiency` has factors 0 for the 3D client
+  `mmpm_3dgrp_port0_ebi` (group 2), so the 16-byte MM fabric takes 2300 MB/s / 16 = 143750 kHz
+  and 2700 MB/s / 16 = 168750 kHz.  `board-q20-gpu.c` passes the bandwidth of the rate actually
+  programmed through `q20_clk_mmfab_gpu_bw()`; `board-q20-clkmeas.c` keeps the maximum of the
+  `q20_mmfab=` baseline and that vote (or 0 while `q20_standby=mmfab` rests the fabric) and
+  sends one coalesced RPM request from a workqueue, so `clk_set_rate()` never sleeps.  The
+  27 MHz sleep level withdraws the GPU vote and leaves the baseline.  `echo mmfab` sets the
+  baseline; without `q20_mmfab=` the vote is a no-op.
+* `dalconfig-classicatt.so`'s `GRP3DClockConfig` has the clock rows: 200 MHz is PLL2 x 1/4,
+  266.666 MHz PLL2 x 1/3 and 400 MHz PLL2 x 1/2 (with the PLL8 rows, including 128 MHz x 1/3
+  and 192 MHz x 1/2).  `SourceConfig` gives PLL2 as 800 MHz from PXO: L 29, M 17, N 27.
+* `libmmpm2_asic_8960.so`'s `gMmpmInitTable` caps `cc_gfx3d_clk` at 128 MHz for VDD_DIG low,
+  266 MHz for nominal and 400 MHz for high (1.15 V).  The kernel does not raise the rail; it
+  reads what BB10 left, read only, through `mach/q20_rails.h` (RPM status/request/ack words and,
+  with `q20_rail_pmic=on`, the PM8922 S3 register).
+
+| Switch | What happens |
+|---|---|
+| `q20_gpu_mhz=128` (default), `192` | The fixed GPU clock: PLL8 1/3 = 128 MHz or, with evidence of VDD_DIG 1.05 V or more, PLL8 1/2 = 192 MHz.  Unchanged from patch 0049/0052 |
+| `q20_gpu_scale=on` | Takes the VDD_DIG verdict once.  At nominal it gives kgsl two active levels, 266.667 and 200 MHz, at high adds 400 MHz, starting at 266 MHz (BB10's level 1); with fewer than 1.05 V or no evidence it refuses scaling and stays at the fixed rate.  The `q20` policy samples kgsl's busy/idle callbacks every 100 ms and moves one level at a time (busy >= 70% up, <= 25% down, 2 samples to move; `q20_gpu_sample_ms`, `q20_gpu_up_pct`, `q20_gpu_down_pct`, `q20_gpu_hold` under `/sys/module/msm_kgsl_core/parameters/`).  kgsl's `gpuclk`, `max_gpuclk`, `max_pwrlevel` and `min_pwrlevel` files act on the same levels; the last level is 27 MHz PXO when kgsl sleeps.  The MM fabric vote follows the level actually programmed (2300 MB/s for 200/266.667 MHz and the PLL8 192 MHz fallback -> 143750 kHz, 2700 MB/s for 400 MHz -> 168750 kHz; 0 at 27 MHz sleep, leaving `q20_mmfab=` as the floor), coalesced on a workqueue (patch 0149; `cat /proc/q20_clk` shows `mmfab votes:`).  `q20_gpu_scale=on` takes precedence over `q20_gpu_mhz=` |
+| `q20_gpu_scale=off` (default) | No scaling policy attaches; kgsl has the old two-level fixed table |
+
+PLL2 is started lazily when the first PLL2 level is applied, only when `MODE` says it is off
+and L/M/N/CONFIG match the handoff values (L 29/M 17/N 27, CONFIG recorded in the found step):
+out of reset, 10 us, bypass off, 60 us, lock held 50 us, output on, the order
+`sr_pll_clk_enable()` uses and the camera code already uses.  Only `MODE` is written.  The
+PLL is left running once started (no repeated stop/start); it is not stopped when kgsl sleeps.
+If another user (the camera) already has PLL2 on, or PLL2 does not match the handoff, the GPU
+keeps to PLL8 and falls back to 192 MHz, counting the error.  No RPM, TrustZone, PMIC or SPM
+write is made.  Runtime clock changes skip the write log of `/proc/q20_gpu` (boot writes are
+still recorded) and `/proc/q20_gpu` has `rate:` and `scale:` lines with the rail level, levels,
+change/error counts and whether PLL2 is owned.
+
+### GPU IOMMU (`q20_gpu_iommu=on`, not run on a phone)
+
+The GFX3D SMMU (`msm_iommu.9`, 0x07C00000) is given to kgsl only with
+`q20_gpu_iommu=on` and `kgsl.mmutype=iommu`.  BB10 uses it: its
+`smmu_target_config_asic_8960.so` lists `SMMU_GFX3D` at 0x07C00000 with the nonsecure/secure
+IRQs 102/101 and two context banks (`Command_Vertex_Texture_Render_Buf_Data`,
+`SMMU_Self_Program`), which is `devices-iommu.c`'s `gfx3d_iommu` (ncb 3) with `gfx3d_user`
+(CB0, SIDs 0-15) and `gfx3d_priv` (CB1, SIDs 16-31), and `GSLKernel-A225.so` drives the same
+SMMU.  With the switch on, `msm_iommu.c` registers its bus ops and the SMEM CPU/GPU lock words
+(the Q20 normally leaves every SMMU to BB10), `board-q20-gpu.c` registers only the GFX3D SMMU
+and its two context banks after its `smmu` step (so the block is clocked and readable) and
+provides the `iface_clk` (AHB branch b15) and `core_clk` (gfx3d_clk) lookups.  The two Android
+configurations enable `CONFIG_MSM_REMOTE_SPINLOCK_SFPB` and `CONFIG_MSM_IOMMU_GPU_SYNC`, which
+kgsl needs for per-process page tables with IOMMU v1.  It is on by default; with
+`q20_gpu_iommu=off` nothing changes: the SMMUs stay as BB10 left them and kgsl uses the GPU's
+own MMU.
+
+### USB host (`q20_usb_host=on`, test configuration, not run on a phone)
+
+BB10 supports USB host on the Classic: `usbmgr_script` passes
+`$DCONF_USBMGR_ARGUMENT_HOST`, which `ifs_variables.sh` sets to `-SI` (host-mode VBUS
+driving, SoC ID pin) for Classic rev 01-04 and `-SM` (PMIC ID pin) for rev 05+ and the
+Verizon boards; `usbmgr` has `start_usb_host_stack` and an "OTG dongle" path, and the
+platform DLL names `ehci-arc-msm8960`.  `libpowusb.so.1` raises VBUS through `/dev/ldo`
+(LDO 14, `ldo-pm892x.so` node `/pmic/client/nfc`) and the TLMM `USB_HOST_PWR_EN` and
+`HOST_MODE_ISET` lines.
+
+`board-q20-usb.c` (patch 0153, only built with `CONFIG_USB_EHCI_MSM`) adds
+`q20_usb_host` (on by default, `=off` turns it off): the OTG transceiver runs in `OTG_USER_CONTROL` with default peripheral
+mode, so device mode and adb are unchanged until
+`/sys/kernel/debug/msm_otg/mode` is switched to host; the EHCI host device is registered
+and a `vbus_power` callback drives the OTG 5 V switch on TLMM 98.  No ID pin is used, so
+every board revision takes the same path.  The PMIC LDO that BB10 toggles first has no
+Linux regulator driver here and is not written, so the switch alone may not produce VBUS.
+`q20_android_test_defconfig` enables `CONFIG_USB_EHCI_HCD` and `CONFIG_USB_EHCI_MSM`;
+`CONFIG_USB_OTG` stays off (its HNP code does not build in this tree).
+
+### Camera through the VFE SMMU (`q20_camera_iommu=on`, test configuration, not run on a phone)
+
+The capture driver takes its buffers from the kernel's default CMA area and hands the VFE their
+physical addresses.  That area is 16 MiB by default (the development boot configuration passes
+`cma=64M`), while a rear full-resolution still is 9.6 MiB a buffer and V4L2 wants two, and a
+pinned page in the area makes every range busy (the allocation is bounded to
+`Q20_CAP_CMA_TRIES` ranges); full-resolution rear stills therefore fall back to preview size.
+
+BB10 writes the VFE output through the VFE SMMU (`smmu_target_config_asic_8960.so`: 0x07900000,
+IRQs 86/85, context banks `Image_Write`/`Image_Read`), which is `devices-iommu.c`'s
+`msm_device_iommu_vfe` with `vfe_imgwr` (CB0, MIDs 2-8) and `vfe_misc` (CB1, MIDs 0, 1, 9).
+`board-q20-camera-capture.c` (patch 0155) adds `q20_camera_iommu=on`: its `smmu` step, which
+already runs the SMMU clocks, registers the VFE SMMU and attaches both context banks to one
+domain, and the capture buffers become scattered pages (`vmalloc_user()`, contiguous only in the
+CPU's view) mapped at I/O virtual addresses from 0x60000000.  The VFE is programmed with the IOVA
+instead of the physical address, so neither the 16 MiB CMA area nor a contiguous range is needed.
+The SMMU clocks stay on after the first use, because buffers are mapped and unmapped outside the
+camera's power-on window.  It is on by default where the capture driver is built (the test
+configuration), so `q20_cam=v4l2` alone gets the SMMU buffers; `q20_camera_iommu=off` gives the
+CMA path and the physical addresses back.
+
+`q20_display_iommu=on` does the same for the two MDP SMMUs (patch 0151): BB10's
+`smmu_target_config_asic_8960.so` has `SMMU_MDP4_0`/`_1` at 0x07500000/0x07600000 (IRQs 96/95
+and 94/93, context banks `RD_YCbCr` and `RDWR_RGB_Contig_YCbCr`), matching
+`msm_device_iommu_mdp0/1` and `mdp_port{0,1}_cb{0,1}`.  The display's `smmu` step registers
+them, attaches the four context banks to one domain and identity-maps the frame buffer and
+the RGB888 copy.  With it the four 4 MiB scan-out carveouts are gone (patch 0152): no scan
+buffers are allocated, so gralloc uses the system heap, and a flipped ION buffer is attached to
+the q20-fb device and mapped into the MDP domain on first use (fixed IOVA per slot, cached,
+least recently used evicted but never the one on screen, all dropped when the last /dev/fb0
+user closes); RGB1 reads the IOVA.  On by default (`q20_display_iommu=off` keeps the carveout
+path) and not run on a phone.
 
 ### Slower polls while the screen is blanked (test configuration, not run on a phone yet)
 
@@ -431,7 +613,7 @@ of `q20_screenoff=on`, one switch per part:
 |---|---|
 | `off` (default) | nothing |
 | `panel` | Display Off (28h); back with one frame and Display On (29h), the reinit chain's order, through the display's DSI command path under its lock. No Sleep In or Out, no LM3585, rail, DSI PLL or lane change |
-| `mmfab` | the multimedia fabric request of `q20_mmfab=` (patch 0041) to 0 kHz while the GPU sleeps and no camera is held; back to the last value before the GPU wakes, before a camera powers up, and on the unblank |
+| `mmfab` | the multimedia fabric request (the `q20_mmfab=` baseline and the GPU bandwidth vote, patches 0041 and 0149) to 0 kHz while the GPU sleeps and no camera is held; back to the effective value before the GPU wakes, before a camera powers up, and on the unblank |
 | `on` | both; `panel,mmfab` works too |
 
 The first phone test of patch 0108 had Sleep In/Out in the panel part, a third part `gpu` (the
@@ -439,8 +621,9 @@ GFX3D core clock branch off while kgsl had the clock disabled) and a fabric that
 GPU was doing. The panel showed full-screen noise at every wake, and after about eight quick
 blank/unblank cycles the GPU hung (kgsl fault tolerance, "Device start failed", a BUG). Sleep In/Out
 and the `gpu` part are gone; `make-atags.py` refuses `q20_standby=` with `gpu`, which the kernel
-would ignore whole. kgsl has no msm_bus table on this board, so `q20_mmfab=` is the GPU's only vote
-for the fabric, and Android draws before the backlight comes back: the GPU core clock's prepare and
+would ignore whole. kgsl has no msm_bus table on this board: the fabric votes are `q20_mmfab=`
+and, with `q20_gpu_scale=on`, the GPU bandwidth vote of `board-q20-gpu.c` through the manager in
+`board-q20-clkmeas.c` (patch 0149), and Android draws before the backlight comes back: the GPU core clock's prepare and
 unprepare ops (`Q20_SB_GPU_CORE_OPS` on the `.get_rate` line of `board-q20-gpu.c`) tell standby
 when kgsl wakes the GPU from sleep or slumber and when it goes there. A GPU wake while the fabric
 rests brings it back before `clk_prepare()` returns; the fabric rests a second after the GPU sleeps
@@ -567,9 +750,9 @@ The fence (`q20_emmc_request`):
   configuration only with the user area selected, so the boot areas and RPMB can never be
   selected;
 - **passes writes** (CMD24, CMD25) only for a block-addressed card, after the allow table is
-  sealed, and only when every sector lies inside user0 (hard-coded from the phone's partition
-  table, see [docs/research/emmc.md](../../docs/research/emmc.md)) and inside one entry of the
-  table;
+  sealed, and only when every sector lies inside the card's own capacity (the value the card
+  reports; user0's end is the default if it is not readable yet) and inside one entry of the
+  allow table;
 - **refuses everything else**, erase and write protection included, with `-EPERM` before the
   controller, and counts it.
 
@@ -591,7 +774,8 @@ controller once after the handoff.
 
 ### CPU clock survey (`/proc/q20_clk`, read only)
 
-No CPU frequency driver runs: both Kraits and the L2 stay at the clock BB10 left. The file of
+Without `q20_dvfs=on` (above) no CPU frequency driver runs: both Kraits and the L2 stay at the
+clock BB10 left. The file of
 `board-q20-clkmeas.c` (`CONFIG_Q20_CLK_MEASURE`, both Android configurations; present with
 `q20_clkmeas=on` or `q20_mmfab=`) has a read-only survey of it: `echo cpu > /proc/q20_clk` reads the
 HFPLL mode, L, M, N and status of both cores and the L2, the L2CPMR multiplexer words (primary and

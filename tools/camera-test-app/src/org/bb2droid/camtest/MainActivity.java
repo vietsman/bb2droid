@@ -34,9 +34,11 @@ import android.widget.TextView;
 import java.util.Locale;
 
 /**
- * Q20 Camera Test: one screen with the preview, an info panel and five buttons. Keyboard first: F/1 switch
- * camera, R/2 rotation override, Space/Enter/3 still, S/4 still size, I info panel, Back leaves.
- * Privacy: no Log call; the only file written is each still, into the app's own Pictures folder.
+ * Q20 Camera Test: one screen with the preview, an info panel and six buttons. Keyboard first: F/1 switch
+ * camera, R/2 rotation override, Space/Enter/3 still, V/5 record (a second press stops), S/4 still size,
+ * I info panel, Back leaves.
+ * Privacy: no Log call; the only files written are each still and each clip, into the app's own
+ * Pictures and Movies folders.
  */
 public final class MainActivity extends Activity
         implements TextureView.SurfaceTextureListener, Rig.Listener, DisplayManager.DisplayListener {
@@ -45,6 +47,7 @@ public final class MainActivity extends Activity
     private static final int SHOOT = 3;
     private static final int SIZE = 4;
     private static final int INFO = 5;
+    private static final int RECORD = 6;
     private static final int[] OVERRIDES = {-1, 0, 90, 180, 270};
     private static final long PHOTO_MS = 4000;
     private static final int TEXT = 0xFFECEFF1;
@@ -116,6 +119,7 @@ public final class MainActivity extends Activity
         row.addView(button("Switch", "F 1", SWITCH), cell());
         row.addView(button("Rotate", "R 2", ROTATE), cell());
         row.addView(shoot, cell());
+        row.addView(button("Record", "V 5", RECORD), cell());
         row.addView(button("Size", "S 4", SIZE), cell());
         row.addView(button("Info", "I", INFO), cell());
         root.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -304,6 +308,13 @@ public final class MainActivity extends Activity
                 // JPEG_ORIENTATION follows the reported sensor orientation; the override is for the preview only.
                 rig.capture(Calc.total(rig.front, rig.sensor, displayDegrees()));
                 break;
+            case RECORD:
+                if (!granted()) {
+                    requestPermissions(new String[] {Manifest.permission.CAMERA}, 1);
+                    break;
+                }
+                rig.record(!rig.recording);
+                break;
             case SIZE:
                 small = !small;
                 open();
@@ -322,6 +333,7 @@ public final class MainActivity extends Activity
             case 'f': case 'F': case '1': return SWITCH;
             case 'r': case 'R': case '2': return ROTATE;
             case '3': return SHOOT;
+            case 'v': case 'V': case '5': return RECORD;
             case 's': case 'S': case '4': return SIZE;
             case 'i': case 'I': return INFO;
             default: return 0;
@@ -423,6 +435,7 @@ public final class MainActivity extends Activity
         b.append(f("app turns view %d · JPEG_ORIENTATION %d\n", applied, auto));
         b.append(f("if upright: SENSOR_ORIENTATION should be %d\n", Calc.sensorFor(front, total, d)));
         b.append(f("frames %d %.1f fps · results %d %.1f/s · failed %d\n", frames, fps, c.results, rps, c.previewFailures));
+        b.append(f("record %s\n", c.recording ? c.clip : "off"));
         b.append("state ").append(st).append('\n');
         b.append("last ").append(c.last);
         info.setText(b);

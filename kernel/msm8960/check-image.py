@@ -131,6 +131,9 @@ Test profile (--android --test, default target q20_android_test_defconfig)
     registers and ranges it may write) with the reviewed list and checks that no q20_cap_ function holds a TLMM or
     PMIC arbiter address. q20_android_defconfig must not
     have it
+  - CONFIG_Q20_DVFS=y (board-q20-dvfs.c, q20_dvfs=): its functions are roots of item 7, its handoff checks, tables and
+    SAW2 VCTL / HFPLL / L2CPMR writes are reviewed in item 8d (no RPM, VDD_DIG/MEM, HFPLL rail, SPM or bus vote write);
+    q20_android_defconfig must not have it
   - CONFIG_Q20_CPUFREQ_MUX=y and CONFIG_Q20_SCREENOFF=y (patches 0102-0104, board-q20-cpufreq.c and board-q20-screenoff.c): their
     functions are roots of item 7, and item 8d checks: set_l2_indirect_reg is called by q20_cf_cpmr_set() alone among the
     board files (and by the reviewed stock callers), whose table holds the two core L2CPMR addresses 0x4501/0x5501 only;
@@ -323,6 +326,12 @@ class Image:
             last_lo[rd] = (i, val)
             if interesting(val):
                 self.pairs.setdefault(val, []).append(loc)
+        elif (v & 0x0fef0000) == 0x01a00000 and not (v & 0x02000000):
+            # mov rd, rm: rd no longer holds the lower half of an earlier movw. Seen in
+            # q20_bd_init, where the failure branch loads a printk format into r0 between the
+            # movw and movt of the success branch; the linear scan paired the format's low
+            # half with the movt and reported a false msm_device_tz_log reference.
+            last_lo.pop(rd, None)
         elif op == 0x03400000:                              # movt rd, #imm16
             lw = last_lo.get(rd)
             if lw and i - lw[0] <= 16:
@@ -456,6 +465,12 @@ def check_config(cfg):
     if ANDROID:
         over = dict(CONFIG_RULES_ANDROID)
         extra = list(CONFIG_RULES_ANDROID_EXTRA)
+        if TEST:
+            # q20_usb_host=on (patch 0153): the EHCI host controller is built, but
+            # the host role is only taken when asked at run time.
+            extra = [e if e[0] != 'USB_EHCI_MSM' else
+                     ('USB_EHCI_MSM', 'y', 'the EHCI host controller is built for q20_usb_host=on (host role only when switched, VBUS on TLMM 98)')
+                     for e in extra]
         # The Classic's drivers: both Android configurations have them.
         extra.append(('Q20_SD', 'y', 'microSD = SDCC3 (board-q20-sd.c). Registered only when the rails were handed over switched on. The PMIC is only read'))
         extra.append(('MMC_BLOCK', 'y', '/dev/mmcblk0 (read-only through the write-protect callback. Writable only with q20_sd=rw or rw-debug)'))
@@ -477,14 +492,15 @@ def check_config(cfg):
         extra.append(('HOTPLUG_CPU', 'y', 'brought up late through /sys/devices/system/cpu/cpu1/online. platsmp-q20.c refuses to take it down'))
         # Adreno 225 bring-up and kgsl
         extra.append(('Q20_GPU', 'y', 'GPU bus and core clock (PLL8 128 MHz), power domain, reset, chip ID, GPU SMMU (board-q20-gpu.c). '
-                                      'Default q20_gpu=off: no mapping, read or write, and kgsl is not initialised either. No PLL2, RPM, TZ or PMIC write. '
-                                      'Only with q20_gpu_mhz=192 (patch 0049, default 128) PLL8 1/2 = 192 MHz: VDD_DIG is read (patch 0052: the S3 word of the RPM status, request and ACK pages; '
-                                      'with q20_rail_pmic=on the PM8922 S3 register over SSBI, read only) and the rate is refused without evidence of 1.05 V or more'))
+                                      'Default q20_gpu=off: no mapping, read or write, and kgsl is not initialised either. No RPM, TZ or PMIC write. '
+                                      'Only with q20_gpu_mhz=192 (patch 0049, default 128) PLL8 1/2 = 192 MHz, or q20_gpu_scale=on (patch 0148: BB10 levels 200/266.667/400 MHz on PLL2, '
+                                      'rail-gated; patch 0149 passes the level bandwidth to board-q20-clkmeas.c, whose workqueue sends the MM_FABRIC_CLK request): VDD_DIG is read (patch 0052: the S3 word of the RPM status, request and ACK pages; with q20_rail_pmic=on the PM8922 S3 register over SSBI, '
+                                      'read only). PLL2 is started only when MODE is off and L/M/N/CONFIG are the handoff values, writes MODE only, and is left running; no RPM/TZ/PMIC write'))
         extra.append(('MSM_KGSL', 'y', 'kgsl and adreno. kgsl_core_init and kgsl_3d_init go ahead only with q20_gpu=kgsl|manual-kgsl'))
         extra.append(('MSM_KGSL_2D', 'n', 'z180 (the 2D core) is not used'))
-        extra.append(('Q20_CLK_MEASURE', 'y', 'clock measurement (board-q20-clkmeas.c). Maps and creates /proc/q20_clk (root) only with q20_clkmeas=on or q20_mmfab= on the command line. '
-                                              'A measurement writes only the debug multiplexer and the six counter registers, and restores them. With q20_mmfab=<kHz> it sends one RPM request, '
-                                              'the multimedia fabric clock (patch 0041), which the display and the GPU need. No PLL or PMIC write'))
+        extra.append(('Q20_CLK_MEASURE', 'y', 'clock measurement and MM fabric vote manager (board-q20-clkmeas.c). Maps and creates /proc/q20_clk (root) only with q20_clkmeas=on or q20_mmfab= on the command line. '
+                                              'A measurement writes only the debug multiplexer and the six counter registers, and restores them. With q20_mmfab=<kHz> it sends the baseline RPM request for '
+                                              'the multimedia fabric clock (patch 0041), then with q20_gpu_scale=on a workqueue coalesces the GPU bandwidth votes (patch 0149; 143750/168750 kHz) and q20_standby=mmfab can rest it. No PLL or PMIC write'))
         # Patch 0050: gauge, charger state, TSENS, thermal protection. The other thermal drivers write to TSENS and the PMIC, so they stay off.
         extra.append(('Q20_BATT', 'y', '(patch 0050): board-q20-batt.c. Default q20_batt=off q20_thermal=off q20_chg=leave (no read, no write)'))
         extra.append(('THERMAL', 'y', '(patch 0050): /sys/class/thermal (only the zones of board-q20-batt.c are registered)'))
@@ -598,11 +614,15 @@ def check_config(cfg):
             extra.append(('MEDIA_SUPPORT', 'n', 'the media core comes with the camera capture of the test configuration only'))
         # Patches 0102-0104: Krait clock switch by the multiplexer, slower polls while blanked. Test configuration only.
         if TEST:
+            extra.append(('Q20_DVFS', 'y', 'test (patch 0147): board-q20-dvfs.c. Default q20_dvfs=off. on: validates the handoff state, registers the '
+                                          'cpufreq driver (22 BB10 frequencies, fast PVS core voltages, BB10\'s L2 plan) and /proc/q20_dvfs; SAW2 VCTL, '
+                                          'HFPLL and L2CPMR writes only (item 8d). No RPM, VDD_DIG/MEM, HFPLL rail, SPM or bus vote write'))
             extra.append(('Q20_CPUFREQ_MUX', 'y', 'test (patch 0102): board-q20-cpufreq.c. Default q20_cpufreq=off. on: /proc/q20_cpufreq, cores left at 1512 MHz; '
                                                   '"echo 384|756|1512" writes each core\'s L2CPMR mux fields from that core (item 8d). No voltage, PLL, RPM or SPM write'))
             extra.append(('Q20_SCREENOFF', 'y', 'test (patch 0103): board-q20-screenoff.c. Default q20_screenoff=off. on: slower keypad, display, holster, USB, '
                                                 'TSENS and gauge polls while the backlight is at 0; the watchdog pets unchanged; no hardware access (item 8d)'))
         else:
+            extra.append(('Q20_DVFS', 'n', 'the Krait CPU frequency and voltage scaling driver (patch 0147) belongs to the test configuration'))
             extra.append(('Q20_CPUFREQ_MUX', 'n', 'the Krait clock switch (patch 0102) belongs to the test configuration'))
             extra.append(('Q20_SCREENOFF', 'n', 'the screen-off poll slow-down (patch 0103) belongs to the test configuration'))
         # Patches 0107-0109: charge supervisor, standby while blanked. Test configuration only.
@@ -742,6 +762,7 @@ PRESENT_DRIVERS = ['q20_secondary_entry', 'q20_smp_boot', 'q20_smp_release', 'q2
                    'q20_clk_init', 'q20_clk_show',
                    # CPU clock and rail read-out, flip interval histogram, q20_gpu_mhz=
                    'q20_cpu_peek', 'q20_cpu_measure_locked', 'q20_fb_flip_hist_show', 'q20_gpu_rate_decide', 'q20_gpu_mhz_setup',
+                   'q20_gpu_scale_setup',
                    # patch 0050: gauge, charger state, TSENS, thermal protection
                    'q20b_init', 'q20b_setup', 'q20t_setup', 'q20c_setup', 'q20b_work_fn', 'q20t_work_fn', 'q20t_read', 'q20g_read',
                    'q20b_pm_wr', 'q20c_masked_write', 'q20a_convert', 'q20b_gsbi3_resources', 'q20_pmic_irq_blk_lock',
@@ -797,8 +818,13 @@ ABSENT_NO_CAPTURE = r'^(q20_cap_.*|q20_cam_hold|q20_cam_unhold|vb2_.*|video_regi
 # Test aids of the test configuration (patches 0102-0104): Krait clock switch, screen-off polls.
 PRESENT_POWER = ['q20_cf_setup', 'q20_cf_init', 'q20_cf_peek', 'q20_cf_cpmr_get', 'q20_cf_cpmr_set', 'q20_cf_on_cpu', 'q20_cf_regs',
                  'q20_cf_cpmr', 'q20_so_setup', 'q20_so_init', 'q20_so_ms', 'q20_so_s', 'q20_so_matrix', 'q20_so_sides', 'q20_so_rotate',
-                 'q20_so_fb_frame', 'q20_so_key', 'q20_so_screen', 'q20_so_polls']
-ABSENT_NO_POWER = r'^(q20_cf_.*|q20_so_.*)$'
+                 'q20_so_fb_frame', 'q20_so_key', 'q20_so_screen', 'q20_so_polls',
+                 # patches 0147: Krait cpufreq/DVFS driver (board-q20-dvfs.c)
+                 'q20_dv_setup', 'q20_dv_init', 'q20_dv_levels', 'q20_dv_l2', 'q20_dv_cpmr', 'q20_dv_cpufreq_driver',
+                 'q20_dv_cpufreq_init', 'q20_dv_cpufreq_target', 'q20_dv_set_rate_ipi',
+                 'q20_dv_switch_scaler', 'q20_dv_update_l2', 'q20_dv_proc_show',
+                 'q20_dv_set_core_voltage.constprop.3']
+ABSENT_NO_POWER = r'^(q20_cf_.*|q20_so_.*|q20_dv_.*)$'
 # Test aids of the test configuration (patches 0107-0109, CONFIG_Q20_CHARGE, CONFIG_Q20_STANDBY).
 PRESENT_NIGHT4 = ['q20_charge_step', 'q20_charge_check', 'q20_charge_fast_poll', 'q20k_wr', 'q20k_start', 'q20k_stop', 'q20k_set_ibat',
                   'q20k_setup',
@@ -843,7 +869,7 @@ ABSENT_NO_DRIVERS = ['q20_secondary_entry', 'q20_smp_boot', 'q20_smp_release',
                      'q20_kgsl_3d0', 'q20_gpu_ion_device', '_fw_a225_pm4_fw_bin', '_fw_a225_pfp_fw_bin',
                      'q20_clk_init', 'q20_clk_show', 'q20_clk_list',
                      'q20_cpu_peek', 'q20_cpu_measure_locked', 'q20_cpu_dom', 'q20_fb_flip_hist_show', 'q20_fb_flip_edge',
-                     'q20_gpu_rate_decide', 'q20_gpu_mhz_setup',
+                     'q20_gpu_rate_decide', 'q20_gpu_mhz_setup', 'q20_gpu_scale_setup',
                      'q20b_init', 'q20b_setup', 'q20t_setup', 'q20c_setup', 'q20b_work_fn', 'q20t_work_fn', 'q20t_read', 'q20g_read',
                      'q20b_pm_wr', 'q20c_masked_write', 'q20a_convert', 'q20b_gsbi3_resources', 'q20_pmic_irq_blk_lock',
                 # patch 0051: SDC3 BAM
@@ -909,6 +935,10 @@ def check_vmlinux(elf, cfg):
             if (a, nm) in seen:
                 continue
             seen.add((a, nm))
+            if TEST and nm == 'q20_usb_init':
+                # q20_usb_host=on (patch 0153): the board initcall that registers
+                # the USB host controller is the root of this climb.
+                continue
             size = sz or 4
             for loc, kind, v in img.refs_to_range(a, a + size):
                 if a <= loc < a + size or is_skipped(loc):
@@ -920,7 +950,7 @@ def check_vmlinux(elf, cfg):
                     # (seen with msm_device_sdc2). Same rule as items 2, 3 and 3b: words there are compressed data,
                     # not addresses (no code, no relocation).
                     noise.append('%s range holds the value 0x%08x: %s' % (nm, v, desc))
-                elif DEAD_OK.match(rnm):
+                elif DEAD_OK.match(rnm) or (TEST and nm == 'msm_device_hsusb_host'):
                     todo.append((ra, rsz, rnm))
                 else:
                     bad.append('%s <- %s [%s 0x%08x]' % (nm, desc, kind, v))
@@ -1204,6 +1234,12 @@ def check_vmlinux(elf, cfg):
             # returns early unless q20_suspend=deep is on the command line.
             ok = len(insns) > 4
             row('OK' if ok else 'FAIL', fn + '() has the deep-suspend body (Android)', '%d words' % len(insns))
+            row('OK' if ok else 'FAIL', fn + '() has the deep-suspend body (test)', '%d words' % len(insns))
+        elif ANDROID and fn == 'msm_iommu_init':
+            # q20_gpu_iommu=on (board-q20-gpu.c): with CONFIG_Q20_GPU the
+            # switch is a real function, so the IOMMU init body stays.
+            ok = len(insns) > 4
+            row('OK' if ok else 'FAIL', fn + '() has the Q20 GPU IOMMU switch body (Android)', '%d words' % len(insns))
         else:
             row('OK' if ok else 'FAIL', fn + '() returns without doing anything', '%d words' % len(insns))
     return img
@@ -1228,6 +1264,7 @@ SENSITIVE = re.compile(
 # (sensitive function, caller) -> why that call is harmless in the minimal configuration. Line numbers refer to the base kernel tree.
 CALL_OK = {
     ('smem_alloc', 'socinfo_init'): 'only reads SMEM. During map_io spinlocks_initialized=0, so no lock is taken either (smd.c 2421-2449)',
+    ('smem_alloc', 'msm_iommu_lock_initialize'): 'q20_gpu_iommu=on only (patch 0150): msm_iommu_init() registers the platform bus IOMMU for the GFX3D SMMU and this sets up the APPS/GPU spinlock words in SMEM, which kgsl needs for per-process page tables with IOMMU v1 (CONFIG_MSM_IOMMU_GPU_SYNC). With the switch off (the default) msm_iommu_init() returns at once and this is not reached',
     ('_remote_spin_lock_init', 'msm_smd_init'): 'only ioremaps the SFPB mutex area (remote_spinlock.c 37-53)',
     ('__arm_ioremap', 'msm_pm_setup_saved_state'): 'there is no pool, so allocate_contiguous_ebi_nomap() gives 0 -> -ENOMEM comes first (pm-8x60.c 1286-)',
     ('clk_disable', 'clock_late_init'): 'handoff_list is empty (no clock table is registered, clock.c 566-571)',
@@ -1241,7 +1278,7 @@ CALL_OK = {
     ('msm_pm_power_collapse', 'msm_pm_idle_enter'): 'conditional: by default only WFI is allowed (pm-data.c), and without rpmrs levels lowest_limits is NULL. With Q20_NO_WFI the idle path is not taken at all',
     ('msm_pm_spm_power_collapse', 'msm_pm_idle_enter'): 'conditional: only WFI is allowed (pm-data.c), no rpmrs levels',
     ('msm_pm_retention', 'msm_pm_idle_enter'): 'conditional: only WFI is allowed (pm-data.c), no rpmrs levels',
-    ('acpuclk_set_rate', 'set_cpu_freq'): 'there is no frequency table, so msm_cpufreq_init() returns -ENODEV first (cpufreq.c 257-259). acpuclk_data is NULL too (acpuclock.c 30-31)',
+    ('acpuclk_set_rate', 'set_cpu_freq'): 'there is no frequency table, so msm_cpufreq_init() returns -ENODEV first (cpufreq.c 257-259). acpuclk_data is NULL too (acpuclock.c 30-31). With q20_dvfs=on (test) the cpufreq driver is already q20-krait at device_initcall, so msm_cpufreq_register() fails with -EBUSY at late_initcall and msm_cpufreq_init() is not called at all',
     ('kernel_restart', 'sys_reboot'): 'reboot() of q20-init -> machine_restart -> q20_restart -> watchdog bite',
     ('msm_pm_power_collapse', 'msm_pm_cpu_enter_lowpower'): 'cpu_die() runs only when the CPU is offline (process.c 292). CPU0 is never taken down and CPU1 is never brought up',
     ('msm_pm_power_collapse_standalone', 'msm_pm_cpu_enter_lowpower'): 'cpu_die() runs only when the CPU is offline (process.c 292)',
@@ -1361,6 +1398,11 @@ CALL_OK_ANDROID.update({
     ('gpio_request', 'msmsdcc_get_ro'): 'only with a valid wpswitch_gpio (line 3448). The board gives none (-ENOENT at lines 6003-6004)',
     ('gpio_direction_input', 'msmsdcc_get_ro'): 'only with a valid wpswitch_gpio (line 3448)',
     ('gpio_request_one', 'mmc_cd_gpio_request'): _NOHOST_WHY,
+    ('gpio_request_one', 'q20_usb_init'): 'q20_usb_host=on only: TLMM 98, the OTG 5 V switch, as an output low (board-q20-usb.c). No PMIC write',
+    ('clk_enable', 'msm_hsusb_reset'): 'the USB clocks of board-q20-usb.c are CLK_DUMMY clocks: enabling them programs nothing',
+    ('clk_disable', 'msm_hsusb_reset'): 'the USB clocks of board-q20-usb.c are CLK_DUMMY clocks: disabling them programs nothing',
+    ('clk_prepare', 'msm_hsusb_reset'): 'the USB clocks of board-q20-usb.c are CLK_DUMMY clocks: preparing them programs nothing',
+    ('clk_unprepare', 'msm_hsusb_reset'): 'the USB clocks of board-q20-usb.c are CLK_DUMMY clocks: unpreparing them programs nothing',
     ('regulator_enable', 'mmc_regulator_set_ocr'): _NOHOST_WHY,
     ('regulator_disable', 'mmc_regulator_set_ocr'): _NOHOST_WHY,
     ('regulator_set_voltage', 'mmc_regulator_set_ocr'): _NOHOST_WHY,
@@ -1870,6 +1912,20 @@ IOMAP_OK_ANDROID = [
     ('TLMM', r'^(q20_touch_.*|q20_oj_.*)$',
      'read only: GPIO_IN_OUT bit 0 of the attention lines TLMM 67 (touch) and 7 (trackpad) (the chip is read only while the line is low), the levels of 11 and 18 for sysfs info'),
     ('CLK_CTL', r'^q20_sd_dbg_set_ios$', 'only with q20_sd=debug or rw-debug, read only: SDC3_HCLK_CTL, CLK_HALT_DFAB_STATE (the controller is read only after seeing the bus clock run), SDC3_APPS_CLK_NS'),
+    # board-q20-dvfs.c (patch 0147, CONFIG_Q20_DVFS): only with q20_dvfs=on. Reads PLL8 status/vote; the handoff checks and
+    # /proc/q20_dvfs read the registers of the other regions through q20_dv_snap_ipi, and the clock changes write only the
+    # L2CPMR mux, HFPLL MODE/L and SAW2 VCTL/AVS_CTL entries reviewed here and in item 8d.
+    ('CLK_CTL', r'^(q20_dv_init|q20_dv_update_l2|q20_dv_proc_show)$',
+     'test (patch 0147), q20_dvfs=on: reads BB_PLL8_STATUS (0x3158, active bit 16 checked before a switch) and BB_PLL_ENA_SC0 (0x34c0, apps vote bit 8 logged). No write'),
+    ('ACC0', r'^q20_dv_snap_ipi$', 'test (patch 0147), q20_dvfs=on: reads AUX_CLK_SEL (0x14) of CPU0 for the handoff check and /proc/q20_dvfs. No write'),
+    ('ACC1', r'^q20_dv_snap_ipi$', 'test (patch 0147), q20_dvfs=on: reads AUX_CLK_SEL (0x14) of CPU1 for the handoff check and /proc/q20_dvfs. No write'),
+    ('APCS_GCC', r'^q20_dv_snap_ipi$', 'test (patch 0147), q20_dvfs=on: reads AUX_CLK_SEL of the L2 (0x28) for the handoff check and /proc/q20_dvfs. No write'),
+    ('HFPLL', r'^(q20_dv_snap_ipi|q20_dv_switch_scaler)$',
+     'test (patch 0147), q20_dvfs=on: reads MODE/L/CONFIG/M/N/DROOP/STATUS of the CPU0, CPU1 and L2 HFPLLs (snap); switch_scaler writes only the L value, MODE=0 when parking/stopping and the 2/6/7 enable sequence, with read-back; CONFIG/M/N/DROOP are never written'),
+    ('SAW0', r'^(q20_dv_snap_ipi|q20_dv_set_core_voltage.*)$',
+     'test (patch 0147), q20_dvfs=on: reads ID/STS0/STS1/VCTL/AVS_CTL of CPU0 SAW2; writes only the low byte of VCTL (FTSMPS band 2, 850-1150 mV) and clears AVS_CTL bit 27, then waits for STS0 idle and STS1 to report the value. No PMIC arbiter, SPM_DATA or sleep register write'),
+    ('SAW1', r'^(q20_dv_snap_ipi|q20_dv_set_core_voltage.*)$',
+     'test (patch 0147), q20_dvfs=on: the same for CPU1 SAW2 (PM8922 S6)'),
 ]
 
 
@@ -2600,8 +2656,8 @@ DRIVER_CALL_OK = {
     ('__arm_ioremap', 'q20_clk_init'): ('clock measurement: only with q20_clkmeas=on on the command line. GCC 0x00900000 (0x4000), MMCC 0x04000000 (0x1000), '
                                         'RPM page 0x00108000 (the whole 0x1000 since patch 0052, read only: regulator words of the status, request and ACK pages. Nothing is written to the control page). It writes the six registers CLK_TEST, PDM_CLK_NS, RINGOSC_NS, '
                                         'RINGOSC_TCXO_CTL, DBG_CFG_REG_HS and LS, and restores them after measuring (header of board-q20-clkmeas.c). '
-                                        'Only with q20_mmfab=manual|<kHz> on the command line it maps the whole RPM page (0x1000) and APCS IPC 0x02011000 (0x10) and writes a single MM_FABRIC_CLK request '
-                                        '(request page +29, REQ_SEL_0..2, REQ_CTX_0, IPC bit 2, clearing ACK) (patch 0041)'),
+                                        'Only with q20_mmfab=manual|<kHz> on the command line it maps the whole RPM page (0x1000) and APCS IPC 0x02011000 (0x10) and writes MM_FABRIC_CLK requests '
+                                        '(request page +29, REQ_SEL_0..2, REQ_CTX_0, IPC bit 2, clearing ACK): one at boot or manual echo, the standby 0/restore, and the coalesced GPU bandwidth votes of patch 0149 (q20_clk_mmfab_gpu_bw from board-q20-gpu.c)'),
     ('__arm_ioremap', 'q20_gpu_map'): ('GPU bring-up: only when q20_gpu= is not off. MMCC 0x04000000 (0x1000), GCC 0x00903000 (0x1000: BB_PLL8_STATUS, '
                                        'BB_PLL_ENA_SC0), GPU 0x04300000 (0x2000), GPU SMMU 0x07C00000 (0x100000). The only writes are those in the per-step list in the header of board-q20-gpu.c, '
                                        'and /proc/q20_gpu keeps the value before and after each write. GPU and SMMU accesses are made with external aborts caught. '
@@ -2618,13 +2674,14 @@ DRIVER_CALL_OK = {
                                                   'GCC_APCS_CLK_DIAG alone (+0x1C, the debug multiplexer of the CPU clocks: TEST_CPUL2 of clock-8960.c) and restores the previous value '
                                                   'after measuring. The remaining writes go to the measurement registers of the GCC mapped by q20_clk_init (CLK_TEST, PDM_CLK_NS, RINGOSC_NS, '
                                                   'RINGOSC_TCXO_CTL) and are restored too. No HFPLL, mux, SAW, PMIC or RPM request write'),
-    ('__arm_ioremap', 'q20_gpu_rate_decide'): ('(patches 0049, 0052): once only, with q20_gpu_mhz=192 on the command line and when the core step of the GPU runs. Maps one RPM page, '
+    ('__arm_ioremap', 'q20_gpu_rate_decide'): ('(patches 0049, 0052, 0148): once only, with q20_gpu_mhz=192 or q20_gpu_scale=on and when the core step of the GPU runs. Maps one RPM page, '
                                                '0x00108000, reads the status word 0x0010808C, the request word 0x001087E4 and the ACK word 0x00108BE4 of PM8921 S3 (VDD_DIG) '
                                                'and unmaps at once (mach/q20_rails.h). No write (no RPM request is sent). With q20_rail_pmic=on on the command line it only reads seven PM8922 registers '
                                                'over SSBI (0x0E8, S3 0x1E0, S8 0x1F8, S5 0x025, S6 0x036, L23 0x0DA, L24 0x0DC. No bank select write either) and '
                                                'maps one page of SAW2 0x02089000, reads VCTL alone and unmaps at once (an address echo cpu has already read on the phone). '
-                                               'Without any evidence of 1.05-1.3 V, or with a single value saying it is lower, 192 MHz is refused and 128 MHz stays. '
-                                               'By default (no q20_gpu_mhz, or 128) nothing is mapped'),
+                                               'Without any evidence of 1.05-1.3 V, or with a single value saying it is lower, 192 MHz is refused and 128 MHz stays; '
+                                               'q20_gpu_scale=on needs the same evidence for its nominal 266/200 MHz levels and 1.15 V or more for 400 MHz. '
+                                               'By default (no q20_gpu_mhz=192 and no q20_gpu_scale=on) nothing is mapped'),
     ('__arm_ioremap', 'platform_smp_prepare_cpus'): ('second core: one page, the park page of q20_park= (CPU1 becomes possible only when it is inside the trace window and outside the banks: '
                                                      'smp_init_cpus -> q20_smp_park_ok). The only writes are the release word (+0x208) and the trace block (+0x800, 0x40 bytes)'),
     ('__arm_ioremap', 'qup_i2c_probe'): ('q20_in_gsbi11_resources and q20_in_gsbi2_resources: 0x1000 bytes of QUP 0x12460000 and 0x16180000 and '
@@ -3458,7 +3515,7 @@ def check_capture(elf, img):
 
 # Patches 0102-0104 (test profile): board-q20-cpufreq.c and board-q20-screenoff.c. The proc files, the IPI function, the reboot notifier
 # and the hooks (called from the drivers' work functions) are made roots by name.
-POWER_ROOTS = r'|q20_cf_.*|q20_so_.*'
+POWER_ROOTS = r'|q20_cf_.*|q20_so_.*|q20_dv_.*'
 # Stock callers of set_l2_indirect_reg that may be in the image: name -> what it writes.
 _ACPU_WHY = ('acpuclock-krait.c, reached only from acpuclk_krait_init() in the probe of acpuclk-8960, whose device '
              'msm8960_device_acpuclk the Q20 board never registers (item 8d checks it is referenced from nowhere)')
@@ -3500,8 +3557,9 @@ def check_power_calls(start, edges):
     w = callers_of('set_l2_indirect_reg')
     board = [c for c in w if c.startswith('q20_')]
     other = [c for c in w if not c.startswith('q20_') and c not in L2_WRITERS_OK]
-    row('OK' if board == ['q20_cf_cpmr_set'] and not other else 'FAIL', 'L2 indirect writes (set_l2_indirect_reg)',
-        'board: %s (must be q20_cf_cpmr_set alone: a core\'s L2CPMR, table of item 8d); stock: %s%s'
+    want = ['q20_cf_cpmr_set', 'q20_dv_cpmr_set']
+    row('OK' if sorted(board) == want and not other else 'FAIL', 'L2 indirect writes (set_l2_indirect_reg)',
+        'board: %s (must be q20_cf_cpmr_set and q20_dv_cpmr_set: a core\'s or the L2\'s L2CPMR, tables of item 8d); stock: %s%s'
         % (', '.join(board) or 'nothing', ', '.join('%s (%s)' % (c, L2_WRITERS_OK[c]) for c in w if c in L2_WRITERS_OK) or 'none',
            ('; NOT REVIEWED: ' + ', '.join(other)) if other else ''))
     bad = []
@@ -3556,8 +3614,8 @@ def check_night4_calls(start, edges):
         'GPU core clock ops only, the panel and fabric parts by board-q20-standby.c alone' if not bad else 'unexpected: ' + '; '.join(bad))
     r = callers_of('q20_rpm_mmfab')
     row('OK' if r and all(c in ('q20_clk_init', 'q20_clk_write', 'q20_clk_proc_write', 'q20_clk_sb_mmfab') or c.startswith('q20_clk_') for c in r)
-        else 'FAIL', 'MM fabric requests (q20_rpm_mmfab, patch 0041)',
-        'called by %s (board-q20-clkmeas.c: boot, echo mmfab, and the standby part)' % (', '.join(r) or 'nothing'))
+        else 'FAIL', 'MM fabric requests (q20_rpm_mmfab, patches 0041, 0149)',
+        'called by %s (board-q20-clkmeas.c: boot, echo mmfab, standby, and the GPU bandwidth vote workqueue)' % (', '.join(r) or 'nothing'))
 
 
 def check_night4(elf):
@@ -3672,6 +3730,44 @@ def check_power(elf, img):
     row('OK' if 'q20_cf_peek' in elf.by_name and not stores else 'FAIL', 'q20_cf_peek stores nothing',
         'no store instruction except to the stack: the AUX, HFPLL, SAW2 and PLL8 registers are only read' if not stores
         else 'stores at ' + ', '.join(stores))
+    # Patch 0147: board-q20-dvfs.c. The 22 BB10 frequencies with the fast-PVS core voltages of acpuclock-8960.c,
+    # the HFPLL L value and primary mux of each, BB10's L2 plan, and the three L2CPMR indirect registers.
+    DV_LEVELS = [(384000, 850000, 0x00, 0, 0), (432000, 875000, 0x20, 2, 1), (486000, 875000, 0x24, 2, 1),
+                 (540000, 900000, 0x28, 2, 1), (594000, 900000, 0x16, 1, 1), (648000, 925000, 0x18, 1, 1),
+                 (702000, 925000, 0x1a, 1, 1), (756000, 975000, 0x1c, 1, 1), (810000, 975000, 0x1e, 1, 1),
+                 (864000, 1000000, 0x20, 1, 2), (918000, 1000000, 0x22, 1, 2), (972000, 1025000, 0x24, 1, 2),
+                 (1026000, 1025000, 0x26, 1, 3), (1080000, 1075000, 0x28, 1, 3), (1134000, 1075000, 0x2a, 1, 3),
+                 (1188000, 1100000, 0x2c, 1, 3), (1242000, 1100000, 0x2e, 1, 3), (1296000, 1125000, 0x30, 1, 3),
+                 (1350000, 1125000, 0x32, 1, 3), (1404000, 1137500, 0x34, 1, 3), (1458000, 1137500, 0x36, 1, 3),
+                 (1512000, 1150000, 0x38, 1, 3)]
+    DV_L2 = [(384000, 0x00, 0), (702000, 0x1a, 1), (810000, 0x1e, 1), (1350000, 0x32, 1)]
+    DV_CPMR = [0x4501, 0x5501, 0x0500]
+
+    def dv_table(name, fmt):
+        if name not in elf.by_name:
+            return None
+        a, sz, _nm, _t = elf.by_name[name][0]
+        sec = elf.section_of(a)
+        n = struct.calcsize(fmt)
+        if sec is None or sec['type'] == 8 or not sz or sz % n:
+            return None
+        off = a - sec['addr'] + sec['off']
+        return [struct.unpack_from(fmt, elf.data, off + i) for i in range(0, sz, n)]
+
+    lv = dv_table('q20_dv_levels', '<IIBBBx')
+    row('OK' if lv == DV_LEVELS else 'FAIL', 'q20_dv_levels (CPU frequencies and fast-PVS voltages)',
+        '22 BB10 frequencies 384000..1512000 kHz with the acpuclock-8960.c fast PVS voltages 850000..1150000 uV, HFPLL L 0x16..0x38 '
+        'or 0x20/0x24/0x28 with /2, and the BB10 L2 indices' if lv == DV_LEVELS
+        else 'not found' if lv is None else '%d entries, reviewed %d' % (len(lv), len(DV_LEVELS)))
+    l2 = dv_table('q20_dv_l2', '<IBBxx')
+    row('OK' if l2 == DV_L2 else 'FAIL', 'q20_dv_l2 (BB10 L2 plan)',
+        '384 (PLL8), 702 (L 0x1a), 810 (L 0x1e), 1350 MHz (L 0x32)' if l2 == DV_L2
+        else 'not found' if l2 is None else '%r, reviewed %r' % (l2, DV_L2))
+    cpmr = dv_table('q20_dv_cpmr', '<I')
+    cpmr = [x[0] for x in cpmr] if cpmr is not None else None
+    row('OK' if cpmr == DV_CPMR else 'FAIL', 'q20_dv_cpmr (L2CPMR of CPU0, CPU1 and the L2)',
+        '0x4501, 0x5501, 0x0500' if cpmr == DV_CPMR
+        else 'not found' if cpmr is None else '%s, reviewed %s' % (['0x%04x' % x for x in cpmr], ['0x%04x' % x for x in DV_CPMR]))
     held = {}
     for tab in (img.words, img.pairs):
         for v, locs in tab.items():

@@ -132,6 +132,7 @@ class Modem(threading.Thread):
         # (call failed, end reason 1, verbose internal 210). 'up': the network gave IPv6 too, an
         # IPv6 client reads its settings at once. 'start': as 'up' once an IPv6 client started it.
         self.ipv6 = ipv6
+        self.pcscf_in_internet = False  # the plain call's runtime settings carry a P-CSCF list (the RIL test)
         self.family_error = family_error  # set client IP family preference fails with this error
         self.refusal = refusal   # call end reason, verbose type and reason of a refused IPv6 start
         self.family = {}         # WDS client -> 4 or 6 (set client IP family preference)
@@ -147,6 +148,7 @@ class Modem(threading.Thread):
         self.held = set()        # (service, client) given out and not released yet
         self.next_client = 5     # the clients BB10 had are 1-4
         self.call_up = mode not in ('nocall', 'noeffect', 'ims-modify-fail')   # BB10 left a call up on this port
+        self.calls = {}         # WDS client -> the call it started: up, handle, profile, apn, idx
         self.made = {}           # profiles made by create profile (non-persistent): index -> TLVs set
         self.next_profile = 3    # the stored ones are 1 and 2
         self.profile_bodies = [] # (message, TLV body) of create, modify and delete profile
@@ -372,7 +374,9 @@ class Modem(threading.Thread):
         user, password = tlv(0x1B, PHONE_LIKE.encode()), tlv(0x1C, IMEI_LIKE.encode())
         six = self.family.get(self.client, 4) == 6
         if msg == 0x0022:
-            return result_ok() + tlv(0x01, b'\x02' if (self.call6_up if six else self.call_up) else b'\x01')
+            call = self.calls.get(self.client)
+            up = call['up'] if call else self.call_up
+            return result_ok() + tlv(0x01, b'\x02' if (self.call6_up if six else up) else b'\x01')
         if msg == 0x004D:
             if body[:4] not in (bytes([1, 1, 0, 4]), bytes([1, 1, 0, 6])):
                 return result_fail(0x0011)
@@ -397,15 +401,29 @@ class Modem(threading.Thread):
                     self.family[self.client] = 6
                 self.call_profile = body[3] if not by_name else 0
                 return result_ok() + tlv(0x01, struct.pack('<I', self.handle6))
-            if self.call_up or self.mode == 'noeffect':
+            if (self.calls.get(self.client) and self.calls[self.client]['up']) or self.mode == 'noeffect':
                 return result_fail(0x001A)     # no effect: a call is up (noeffect: the port says not)
-            self.call_up, self.handle, self.call_profile = True, 0x11223344, body[3]
-            return result_ok() + tlv(0x01, struct.pack('<I', self.handle))
+            call = self.calls.get(self.client)
+            if call is None:
+                # Its index orders the settings: the port's call (BB10's) is 0, each started call
+                # comes next, so two calls never report the same address.
+                up = (1 if self.call_up else 0) + sum(1 for v in self.calls.values() if v['up'])
+                call = self.calls[self.client] = { 'up': False, 'handle': 0, 'profile': 0, 'apn': b'', 'idx': up }
+            call['up'] = True
+            call['handle'] = 0x11223344 + 0x10 * call['idx']
+            call['profile'] = body[3] if not by_name else 0
+            call['apn'] = body[3:3 + body[1]] if by_name else b''
+            self.call_profile = call['profile']
+            return result_ok() + tlv(0x01, struct.pack('<I', call['handle']))
         if msg in (0x0027, 0x0028, 0x0029):
             return self.profile_write(msg, body)
         if msg == 0x0021:
             if self.handle6 and body[:7] == bytes([0x01, 4, 0]) + struct.pack('<I', self.handle6):
                 self.call6_up, self.handle6 = self.ipv6 == 'up', 0
+                return result_ok()
+            call = self.calls.get(self.client)
+            if call and call['up'] and body[:7] == bytes([0x01, 4, 0]) + struct.pack('<I', call['handle']):
+                call['up'] = False
                 return result_ok()
             if body[:7] != bytes([0x01, 4, 0]) + struct.pack('<I', self.handle):
                 return result_fail(0x0011)
@@ -423,16 +441,24 @@ class Modem(threading.Thread):
                     tlv(0x29, struct.pack('<I', 1500)) + tlv(0x2B, b'\x06') +
                     tlv(0x2E, bytes([2]) + PCSCF6 + PCSCF6[:15] + b'\x06'))
         if msg == 0x002D:
-            if not self.call_up:
+            call = self.calls.get(self.client)
+            up = call['up'] if call else self.call_up
+            profile = call['profile'] if call else self.call_profile
+            idx = call['idx'] if call else 0
+            apn = (call['apn'] or b'internet') if call else b'internet'
+            if not up:
                 return result_fail(0x000F)
             if body[:3] != bytes([0x10, 4, 0]):
                 return result_fail(0x0011)
-            if self.call_profile in self.made:
-                return self.ims_runtime(self.made[self.call_profile])
-            return (result_ok() + tlv(0x1F, bytes([0, 2])) + tlv(0x10, b'internet') + tlv(0x11, b'\x00') +
-                    tlv(0x14, b'internet.example') + tlv(0x15, struct.pack('<I', 0xC0000252)) +
-                    tlv(0x16, struct.pack('<I', 0xC0000253)) + tlv(0x1E, struct.pack('<I', 0x0A7B2D11)) +
-                    tlv(0x20, struct.pack('<I', 0x0A7B2D12)) + tlv(0x21, struct.pack('<I', 0xFFFFFFFC)) +
+            if profile in self.made:
+                return self.ims_runtime(self.made[profile])
+            return (result_ok() + tlv(0x1F, bytes([0, profile or 2])) + tlv(0x10, apn) + tlv(0x11, b'\x00') +
+                    tlv(0x14, b'internet.example') + tlv(0x15, struct.pack('<I', 0xC0000252 + 0x10 * idx)) +
+                    tlv(0x16, struct.pack('<I', 0xC0000253 + 0x10 * idx)) +
+                    tlv(0x1E, struct.pack('<I', 0x0A7B2D11 + 0x10 * idx)) +
+                    tlv(0x20, struct.pack('<I', 0x0A7B2D12 + 0x10 * idx)) + tlv(0x21, struct.pack('<I', 0xFFFFFFFC)) +
+                    (tlv(0x23, bytes([1]) + struct.pack('<I', 0x0AC80005)) + tlv(0x2E, bytes([1]) + PCSCF6)
+                     if self.pcscf_in_internet and idx == 0 else b'') +
                     tlv(0x29, struct.pack('<I', 1500)) + tlv(0x2B, b'\x04') + user)
         if msg == 0x002A:
             if body[:4] != bytes([0x10, 1, 0, 0]):

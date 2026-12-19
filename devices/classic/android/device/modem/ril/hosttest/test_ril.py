@@ -19,6 +19,7 @@ import glob
 import os
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -123,6 +124,7 @@ class TelephonyModem(fake_modem.DeviceModem):
 
     def __init__(self, image, path, mode='normal', refuse_services=()):
         super().__init__(image, path, mode=mode)
+        self.pcscf_in_internet = True   # the RIL must carry a P-CSCF the modem gives into its response
         self.refuse_services = set(refuse_services)   # CTL get client ID refused, as the kernel without the word
         self.lock = threading.Lock()
         self.after = []                  # indications to send after the current answer
@@ -279,18 +281,26 @@ class TelephonyModem(fake_modem.DeviceModem):
 class Driver:
     """The harness in interactive mode against a TelephonyModem: commands in, lines out as they come."""
 
-    def __init__(self, props, mode='normal', refuse_services=()):
+    def __init__(self, props, mode='normal', refuse_services=(), second=False):
         self.dir = tempfile.mkdtemp(prefix='q20ril-', dir='/tmp')     # Unix socket paths must be short
         image = fake_modem.Image(os.path.join(self.dir, 'smem'), os.path.join(self.dir, 'ipc'))
         sock = os.path.join(self.dir, 'dev')
         self.modem = TelephonyModem(image, sock, mode=mode, refuse_services=refuse_services)
+        self.modem2 = None
+        args = []
+        if second:      # a second QMUX channel, the device of the second data call (-e)
+            image2 = fake_modem.Image(os.path.join(self.dir, 'smem2'), os.path.join(self.dir, 'ipc2'))
+            sock2 = os.path.join(self.dir, 'dev2')
+            self.modem2 = TelephonyModem(image2, sock2)
+            self.modem2.start()
+            args = ['-e', 'unix:' + sock2]
         env = dict(os.environ, Q20_HARNESS_INTERACTIVE='1')
         path = os.path.join(self.dir, 'props')
         with open(path, 'w') as f:
             f.write(props)
         env['Q20_RIL_PROPS'] = path
         self.modem.start()
-        self.p = subprocess.Popen([HARNESS, sock], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.p = subprocess.Popen([HARNESS, sock] + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, env=env, text=True)
         self.lines, self.log = [], []
         self.cv = threading.Condition()
@@ -367,19 +377,50 @@ class Driver:
             for f in (self.p.stdin, self.p.stdout, self.p.stderr):
                 f.close()
             self.modem.stop()
+            if self.modem2 is not None:
+                self.modem2.stop()
             shutil.rmtree(self.dir, ignore_errors=True)
         with self.cv:
             return '\n'.join(self.log)
 
 
+class FakeImsd(threading.Thread):
+    """imsd's control socket as tools/ims-probe/README.md writes it: on connect and for "status",
+    the state lines then the answer. Only what the RIL reads is sent."""
+
+    def __init__(self, path, state='registered'):
+        super().__init__(daemon=True)
+        self.state = state
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(path)
+        self.sock.listen(4)
+
+    def run(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            with conn:
+                conn.recv(64)     # "status"
+                conn.sendall(('registration state=%s reason=none expires=600000\n' % self.state).encode())
+                conn.sendall(b'datacall state=up\nok cmd=status\n')
+
+    def stop(self):
+        self.sock.close()
+
+
 class RilTest(unittest.TestCase):
-    def run_harness(self, mode='normal', *args, qos=False, wait_ms=None, props=None, release=False):
+    def run_harness(self, mode='normal', *args, qos=False, wait_ms=None, props=None, release=False, pcscf=False,
+                    second=False, second_mode='normal'):
         d = tempfile.mkdtemp(prefix='q20ril-', dir='/tmp')     # Unix socket paths must be short
+        self.second_modem = None
         try:
             image = fake_modem.Image(os.path.join(d, 'smem'), os.path.join(d, 'ipc'))
             sock = os.path.join(d, 'dev')
             modem = fake_modem.DeviceModem(image, sock, mode=mode)
             modem.qos = qos
+            modem.pcscf_in_internet = pcscf   # the runtime settings carry a P-CSCF list
             env = dict(os.environ)
             if wait_ms:
                 env['Q20_HARNESS_WAIT_MS'] = str(wait_ms)
@@ -391,12 +432,23 @@ class RilTest(unittest.TestCase):
                 if release:
                     env['Q20_HARNESS_RELEASE'] = path
             modem.start()
+            modem2 = None
+            if second:      # a second QMUX channel, the device of the second data call (-e)
+                image2 = fake_modem.Image(os.path.join(d, 'smem2'), os.path.join(d, 'ipc2'))
+                modem2 = fake_modem.DeviceModem(image2, os.path.join(d, 'dev2'), mode=second_mode)
+                modem2.start()
+                args = tuple(args) + ('-e', 'unix:' + os.path.join(d, 'dev2'))
             try:
                 p = subprocess.run([HARNESS, sock] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    timeout=120, env=env)
             finally:
                 modem.stop()
+                if modem2 is not None:
+                    modem2.stop()
+            self.second_modem = modem2
             self.assertIsNone(modem.error)
+            if modem2 is not None:
+                self.assertIsNone(modem2.error)
             out, log = p.stdout.decode(), p.stderr.decode()
             self.assertEqual(p.returncode, 0, out + log)
             self.assertIn('END', out, out + log)
@@ -471,7 +523,7 @@ class RilTest(unittest.TestCase):
         self.assertLessEqual(sent, RIL_MESSAGES, sorted(sent - RIL_MESSAGES))
 
     def test_bind_and_everything_else(self):
-        out, log, modem = self.run_harness('normal', qos=True)
+        out, log, modem = self.run_harness('normal', qos=True, pcscf=True, second=True)
         self.check_only_listed_messages(modem)
         self.check_log_clean(log)
         self.assertIn('INIT version=12', out)
@@ -502,11 +554,19 @@ class RilTest(unittest.TestCase):
         self.assertIn('e=0', self.resp(out, 'set_preferred_network'))
         self.assertIn('e=0', self.resp(out, 'initial_attach_apn'))
         expect = ('status=0 retry=-1 cid=1 active=2 type=IP ifname=rmnet0 addresses=10.123.45.17/30 '
-                  'dnses=192.0.2.82 192.0.2.83 gateways=10.123.45.18 mtu=1500')
+                  'dnses=192.0.2.82 192.0.2.83 gateways=10.123.45.18 pcscf=10.200.0.5 2001:db8::5 mtu=1500')
         self.assertIn(expect, self.resp(out, 'setup_data_call'))
         self.assertIn(expect, self.resp(out, 'data_call_list'))
         self.assertIn(expect, self.resp(out, 'setup_data_call_again'))
-        self.assertIn('status=52 retry=2147483647', self.resp(out, 'setup_data_call_other_apn'))
+        second = ('status=0 retry=-1 cid=2 active=2 type=IP ifname=rmnet1 addresses=10.123.45.33/30 '
+                  'dnses=192.0.2.98 192.0.2.99 gateways=10.123.45.34 pcscf= mtu=1500')
+        self.assertIn(second, self.resp(out, 'setup_data_call_other_apn'))
+        both = self.resp(out, 'data_call_list_two')
+        self.assertIn('cid=1 active=2 type=IP ifname=rmnet0 addresses=10.123.45.17/30', both)
+        self.assertIn('cid=2 active=2 type=IP ifname=rmnet1 addresses=10.123.45.33/30', both)
+        # The second call's QMI traffic went to the second QMUX channel, not the first.
+        self.assertIn(0x2D, [m for svc, _, m in self.second_modem.requests if svc == 1])
+        self.assertNotIn(0x20, [m for svc, _, m in modem.requests if svc == 1][2:])
         self.assertIn('e=0', self.resp(out, 'deactivate'))
         self.assertIn('e=0 len=0', self.resp(out, 'data_call_list_after'))
         self.assertIn(expect, self.resp(out, 'setup_concurrent_a'))
@@ -519,11 +579,14 @@ class RilTest(unittest.TestCase):
         for unsol in ('UNSOL 1000', 'UNSOL 1019', 'UNSOL 1002'):
             self.assertIn(unsol, out)
         # Modem state left alone: no start or stop of a call, no operating mode, no network
-        # selection, no profile write, no SMS, no call.
+        # selection, no profile write, no SMS, no call. The second APN is the one call started,
+        # and the port's call (BB10's, bound by the first) is never stopped.
         sent = set(modem.requests)
-        for svc, msg in ((1, 0x20), (1, 0x21), (1, 0x27), (1, 0x28), (2, 0x2E), (3, 0x33), (3, 0x22), (5, 0x20),
-                         (9, 0x20)):
+        for svc, msg in ((1, 0x27), (1, 0x28), (2, 0x2E), (3, 0x33), (3, 0x22), (5, 0x20), (9, 0x20)):
             self.assertNotIn(msg, [m for s, _, m in sent if s == svc], (svc, msg))
+        self.assertEqual([m for s, _, m in modem.requests if s == 1].count(0x20), 0)   # nothing on DATA5
+        self.assertEqual([m for s, _, m in self.second_modem.requests if s == 1].count(0x20), 1)   # the second APN
+        self.assertTrue(modem.call_up)                           # the bound call was released, not stopped
         self.assertIn('iface rmnet0 up llp=ip qos=on ipv4 set /30 mtu 1500', log)   # as WDA reports the port
         self.assertIn('iface rmnet0 down', log)
         self.assertIn((0x1A, 0x21), [(svc, msg) for svc, _, msg in modem.requests])
@@ -535,13 +598,14 @@ class RilTest(unittest.TestCase):
         self.assertEqual(modem.held, set())
 
     def test_start_when_no_call(self):
-        out, log, modem = self.run_harness('nocall')
+        out, log, modem = self.run_harness('nocall', second=True, second_mode='nocall')
         self.check_log_clean(log)
         self.check_only_listed_messages(modem)
         self.assertIn('iface rmnet0 up llp=ip qos=off ipv4 set /30 mtu 1500', log)
         self.assertFalse(modem.call_up)                          # the call started before shutdown is stopped
         # Setups run one at a time: the first, the concurrent pair (one start), the one before shutdown.
         self.assertEqual([m for s, _, m in modem.requests if s == 1].count(0x20), 3)
+        self.assertEqual([m for s, _, m in self.second_modem.requests if s == 1].count(0x20), 1)   # the second APN
         self.assertEqual(modem.held, set())
         self.assertIn('status=0 retry=-1 cid=1 active=2 type=IP ifname=rmnet0', self.resp(out, 'setup_data_call'))
         wds = [m for s, _, m in modem.requests if s == 1]
@@ -644,6 +708,56 @@ class RilTest(unittest.TestCase):
         self.assertIn('sms off, voice off', log)
         self.assertLessEqual(set(sess.modem.asked), {1, 2, 3, 0x0B, 0x1A})
         self.assertEqual([(s, m) for s, _, m in sess.modem.requests if s in (5, 9)], [])
+
+    def test_ims_registration_from_imsd(self):
+        # IMS_REGISTRATION_STATE is what imsd's control socket says: registered 1; registering and
+        # unregistered 0; no daemon at all 0, as the RIL answered before.
+        d = tempfile.mkdtemp(prefix='imsd-', dir='/tmp')
+        path = os.path.join(d, 'imsd.sock')
+        daemon = FakeImsd(path)
+        daemon.start()
+        sess = Driver('vendor.q20.ims.socket=%s\n' % path)
+        try:
+            self.assertIn('reg=1 tech=1', sess.cmd('ims_reg'))
+            daemon.state = 'registering'
+            self.assertIn('reg=0 tech=1', sess.cmd('ims_reg'))
+            daemon.state = 'unregistered'
+            self.assertIn('reg=0 tech=1', sess.cmd('ims_reg'))
+        finally:
+            log = self.finish(sess)
+            daemon.stop()
+            shutil.rmtree(d, ignore_errors=True)
+        self.check_log_clean(log)
+        sess = Driver('vendor.q20.ims.socket=%s\n' % os.path.join(d, 'gone.sock'))
+        try:
+            self.assertIn('reg=0 tech=1', sess.cmd('ims_reg'))
+        finally:
+            self.finish(sess)
+
+    def test_ims_settings_file(self):
+        # The second data call's settings go to imsd's file (vendor.q20.ims.env): up with the
+        # address, interface, MTU, DNS, gateway and P-CSCF after SETUP_DATA_CALL, down after
+        # DEACTIVATE; the first call writes nothing.
+        env = '/tmp/q20ims-%d.env' % os.getpid()
+        if os.path.exists(env):
+            os.unlink(env)
+        sess = Driver('vendor.q20.ims.env=%s\n' % env, second=True)
+        try:
+            self.assertIn('cid=1 active=2', sess.cmd('setup internet.example'))
+            self.assertFalse(os.path.exists(env))
+            self.assertIn('cid=2 active=2 type=IP ifname=rmnet1', sess.cmd('setup other.example'))
+            with open(env) as f:
+                lines = f.read().splitlines()
+            for line in ('STATE=up', 'IFACE=rmnet1', 'IPV4=10.123.45.33', 'MTU=1500',
+                         'DNS4=192.0.2.98,192.0.2.99', 'GATEWAY4=10.123.45.34', 'PCSCF4='):
+                self.assertIn(line, lines)
+            self.assertIn(' e=0 ', sess.cmd('deactivate 2'))
+            with open(env) as f:
+                self.assertEqual(f.read(), 'STATE=down\n')
+        finally:
+            self.finish(sess)
+            if os.path.exists(env):
+                os.unlink(env)
 
     def test_switched_on_but_refused(self):
         # Both properties on, the kernel booted without q20_modem_allow (WMS and VOICE clients refused): the

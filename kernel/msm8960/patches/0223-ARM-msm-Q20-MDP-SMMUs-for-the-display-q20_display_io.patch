@@ -1,0 +1,427 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:43:06 +0000
+Subject: [PATCH] ARM: msm: Q20: MDP SMMUs for the display (q20_display_iommu,
+ off by default)
+
+BB10 runs the display through the two MDP SMMUs (SMMU_MDP4_0/1 at
+0x07500000/0x07600000, IRQs 96/95 and 94/93), with the context banks
+RD_YCbCr and RDWR_RGB_Contig_YCbCr in smmu_target_config_asic_8960.so; that
+is devices-iommu.c msm_device_iommu_mdp0/1 with mdp_port{0,1}_cb{0,1}.
+
+The Q20 port left every SMMU to BB10 and the display fetches by physical
+address.  Add q20_display_iommu=on: msm_iommu.c registers its bus ops, and
+board-q20-display.c's smmu step registers only the two MDP SMMUs and their
+four context banks, attaches them to one IOMMU domain and identity-maps the
+frame buffer, the RGB888 copy and the scan-out buffers, so every MDP
+register keeps its address while the fetches go through translation.  The
+SMMU iface_clk/core_clk lookups are no-ops: the AHB branch and MDP AXI clock
+are already on after the clk and smmu steps.  Off by default: nothing is
+registered and translation is switched off as before.
+
+The root IOMMU device is registered once, shared with the GFX3D SMMU of
+q20_gpu_iommu=on.  Not run on a phone.
+---
+ arch/arm/mach-msm/board-q20-display.c    | 164 ++++++++++++++++++++++++++++++-
+ arch/arm/mach-msm/board-q20-gpu.c        |  25 +++++
+ arch/arm/mach-msm/devices-iommu.c        |  55 +++++++++--
+ arch/arm/mach-msm/include/mach/q20_gpu.h |  12 ++-
+ drivers/iommu/msm_iommu.c                |   3 +-
+ 5 files changed, 248 insertions(+), 11 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-display.c b/arch/arm/mach-msm/board-q20-display.c
+index 4cda3f8..4e643a5 100644
+--- a/arch/arm/mach-msm/board-q20-display.c
++++ b/arch/arm/mach-msm/board-q20-display.c
+@@ -32,7 +32,9 @@
+  *            an RGB888 copy from memory (path "dma").  Tear check off.
+  *   SMMU     the two MDP SMMUs are read and, where a context has
+  *            translation switched on, it is switched off: frames are
+- *            fetched by physical address.
++ *            fetched by physical address.  With q20_display_iommu=on
++ *            they are registered with msm_iommu and the buffers are
++ *            identity-mapped through one domain instead (below).
+  *
+  * What it does NOT touch: the PMIC (the panel rails L2 and L10 are on, read
+  * on the device, and nothing here can switch them), the LM3585
+@@ -49,6 +51,7 @@
+  *   clk         bus and core clocks of DSI1 and MDP, the MDP power domain,
+  *               the MDP resets
+  *   smmu        read the MDP SMMUs; switch translation off where it is on
++ *               (q20_display_iommu=on: register them and map the buffers)
+  *   smmu-ro     the same, read only
+  *   dsi         the DSI1 core is put in reset, PHY, PLL and link clocks
+  *               are started, the reset is released and the host is
+@@ -184,6 +187,7 @@
+ #include <linux/sched.h>
+ #include <linux/ioctl.h>
+ #include <linux/string.h>
++#include <linux/iommu.h>
+ 
+ #include <asm/cacheflush.h>
+ #include <asm/mach-types.h>
+@@ -191,6 +195,8 @@
+ #include <asm/signal.h>
+ #include <asm/ptrace.h>
+ #include <mach/irqs.h>
++#include <mach/clk-provider.h>
++#include <mach/iommu.h>
+ #include <mach/q20_gpu.h>
+ #include <mach/q20_screenoff.h>
+ #include "board-q20-display-panel.h"
+@@ -418,6 +424,69 @@
+ #define SMMU_IDR		0xFFFF8
+ #define SMMU_SCTLR_M		BIT(0)
+ 
++/*
++ * q20_display_iommu=on (q20_display_iommu_wanted(), board-q20-gpu.c): the
++ * MDP SMMUs are registered with msm_iommu (msm_iommu.2 = MDP0, .3 = MDP1,
++ * with the four context banks mdp_port{0,1}_cb{0,1}) and one IOMMU domain is
++ * attached to all of them.  The frame buffer, the RGB888 copy and the
++ * scan-out buffers are identity-mapped (IOVA = physical), so every MDP
++ * register keeps the address it has; the MDP fetches are translated instead
++ * of bypassing the SMMU.  With the switch off (default) nothing is
++ * registered and the smmu step only reads the SMMUs and switches
++ * translation off, as before.
++ *
++ * The clocks: msm_iommu.c asks for "iface_clk" on "msm_iommu" and
++ * "core_clk" on each msm_iommu.<id> around every register access.  After
++ * the clk and smmu steps the SMMU AHB branch (MM_AHB_EN b15) and the MDP AXI
++ * clock are already on, so these clocks only satisfy the driver: nothing is
++ * gated and no rate is programmed.  board-q20-gpu.c has the same iface_clk
++ * lookup when q20_gpu_iommu=on; both are no-ops and clkdev serves whichever
++ * was registered first.
++ */
++static int q20_disp_smmu_p_enable(struct clk *c)
++{
++	return 0;
++}
++
++static int q20_disp_smmu_core_enable(struct clk *c)
++{
++	return 0;
++}
++
++static unsigned long q20_disp_smmu_core_get_rate(struct clk *c)
++{
++	/* not tracked; only non-zero, so the IOMMU driver sets no rate */
++	return 76800000;
++}
++
++static struct clk_ops q20_disp_smmu_p_ops = {
++	.enable = q20_disp_smmu_p_enable,
++};
++
++static struct clk_ops q20_disp_smmu_core_ops = {
++	.enable = q20_disp_smmu_core_enable,
++	.get_rate = q20_disp_smmu_core_get_rate,
++};
++
++static struct clk q20_disp_smmu_p_clk = {
++	.dbg_name = "q20_disp_smmu_p_clk",
++	.ops = &q20_disp_smmu_p_ops,
++	CLK_INIT(q20_disp_smmu_p_clk),
++};
++
++static struct clk q20_disp_smmu_core_clk = {
++	.dbg_name = "q20_disp_smmu_core_clk",
++	.ops = &q20_disp_smmu_core_ops,
++	.rate = 76800000,
++	CLK_INIT(q20_disp_smmu_core_clk),
++};
++
++static struct clk_lookup q20_disp_smmu_clocks[] = {
++	CLK_LOOKUP("iface_clk", q20_disp_smmu_p_clk, "msm_iommu"),
++	CLK_LOOKUP("core_clk", q20_disp_smmu_core_clk, "msm_iommu.2"),
++	CLK_LOOKUP("core_clk", q20_disp_smmu_core_clk, "msm_iommu.3"),
++};
++
+ /* ---- pins ----------------------------------------------------------------- */
+ #define Q20_GPIO_TE		0	/* MDP_VSYNC_P: function 1 on the device */
+ #define Q20_GPIO_LCD_RESET	97
+@@ -557,6 +626,8 @@ static struct q20_fb_dev {
+ 	struct platform_device *pdev;
+ 	void __iomem *mmcc, *dsi, *mdp, *sfpb, *tlmm, *gcc;
+ 	void __iomem *smmu[2];
++	struct iommu_domain *iommu_dom;	/* q20_display_iommu=on: MDP0/1 domain */
++	bool iommu_ready;
+ 	struct q20_fb_buf fb, shadow, cmd;
+ 	struct fb_info *info;
+ 	u32 palette[16];
+@@ -1064,6 +1135,87 @@ static int q20_fb_step_clk(void)
+ 
+ /* ---- step: smmu --------------------------------------------------------------- */
+ 
++static int q20_fb_iommu_map(struct iommu_domain *dom, const char *what,
++			    unsigned long phys, size_t size)
++{
++	size_t off;
++	int rc;
++
++	for (off = 0; off < size; off += SZ_4K) {
++		rc = iommu_map(dom, phys + off, phys + off, SZ_4K, 0);
++		if (rc) {
++			pr_err("iommu: %s: 0x%08lx: %d after %u page(s)\n",
++			       what, phys + off, rc, (unsigned int)(off / SZ_4K));
++			return rc;
++		}
++	}
++	pr_info("iommu: %s 0x%08lx-0x%08lx identity-mapped (%u pages)\n",
++		what, phys, phys + size, (unsigned int)(size / SZ_4K));
++	return 0;
++}
++
++/*
++ * Register the MDP SMMUs, attach their four context banks to one domain and
++ * identity-map the buffers MDP reads.  Called with the SMMUs clocked (after
++ * the smmu step's checks); returns 0 with q->iommu_ready set.
++ */
++static int q20_fb_iommu_setup(void)
++{
++	struct q20_fb_dev *q = &q20fb;
++	static const char *const ctxs[] = {
++		"mdp_port0_cb0", "mdp_port0_cb1", "mdp_port1_cb0", "mdp_port1_cb1",
++	};
++	struct device *attached[ARRAY_SIZE(ctxs)];
++	struct iommu_domain *dom;
++	unsigned int i, n = 0;
++	int rc;
++
++	if (q->iommu_ready)
++		return 0;
++	clkdev_add_table(q20_disp_smmu_clocks, ARRAY_SIZE(q20_disp_smmu_clocks));
++	rc = msm_iommu_register_mdp();
++	if (rc) {
++		pr_err("iommu: the MDP SMMUs were not registered: %d\n", rc);
++		return rc;
++	}
++	dom = iommu_domain_alloc(&platform_bus_type, 0);
++	if (!dom) {
++		pr_err("iommu: no domain\n");
++		return -ENOMEM;
++	}
++	for (i = 0; i < ARRAY_SIZE(ctxs); i++) {
++		struct device *d = msm_iommu_get_ctx(ctxs[i]);
++
++		if (!d) {
++			pr_err("iommu: no context %s\n", ctxs[i]);
++			rc = -ENODEV;
++			goto fail;
++		}
++		rc = iommu_attach_device(dom, d);
++		if (rc) {
++			pr_err("iommu: attach %s: %d\n", ctxs[i], rc);
++			goto fail;
++		}
++		attached[n++] = d;
++	}
++	rc = q20_fb_iommu_map(dom, "fb", q->fb.phys, PAGE_SIZE << Q20_BUF_ORDER);
++	if (!rc)
++		rc = q20_fb_iommu_map(dom, "shadow", q->shadow.phys, PAGE_SIZE << Q20_BUF_ORDER);
++	for (i = 0; !rc && i < q->n_scan; i++)
++		rc = q20_fb_iommu_map(dom, "scan", q->scan[i].phys, PAGE_SIZE << Q20_SCAN_ORDER);
++	if (rc)
++		goto fail;
++	q->iommu_dom = dom;
++	q->iommu_ready = true;
++	pr_info("iommu: on: MDP0/MDP1 context banks attached to one domain; MDP fetches are translated\n");
++	return 0;
++fail:
++	while (n--)
++		iommu_detach_device(dom, attached[n]);
++	iommu_domain_free(dom);
++	return rc;
++}
++
+ static int q20_fb_smmu(bool fix)
+ {
+ 	struct q20_fb_dev *q = &q20fb;
+@@ -1112,7 +1264,7 @@ static int q20_fb_smmu(bool fix)
+ 			if (bad || !(sctlr & SMMU_SCTLR_M))
+ 				continue;
+ 			on++;
+-			if (!fix)
++			if (!fix || q20_display_iommu_wanted())
+ 				continue;
+ 			q20_fb_guarded_write(sctlr & ~SMMU_SCTLR_M,
+ 					     b + SMMU_CTX(c) + SMMU_SCTLR, &bad);
+@@ -1126,6 +1278,14 @@ static int q20_fb_smmu(bool fix)
+ 		       q20_fb_aborted);
+ 		return -EACCES;
+ 	}
++	if (fix && q20_display_iommu_wanted()) {
++		int rc = q20_fb_iommu_setup();
++
++		if (rc)
++			return rc;
++		pr_info("smmu: %d context(s) had translation on; the MDP SMMUs are now driven by Linux\n", on);
++		return 0;
++	}
+ 	pr_info("smmu: %d context(s) had translation on%s\n", on,
+ 		on ? (fix ? ", now off" : ", left on (read only)") : ": frames are fetched by physical address");
+ 	return 0;
+diff --git a/arch/arm/mach-msm/board-q20-gpu.c b/arch/arm/mach-msm/board-q20-gpu.c
+index 7a43bea..ee9e1fa 100644
+--- a/arch/arm/mach-msm/board-q20-gpu.c
++++ b/arch/arm/mach-msm/board-q20-gpu.c
+@@ -366,6 +366,31 @@ static int __init q20_gpu_iommu_setup(char *p)
+ }
+ early_param("q20_gpu_iommu", q20_gpu_iommu_setup);
+ 
++/*
++ * q20_display_iommu=on: board-q20-display.c gives the MDP SMMUs to its
++ * display buffers (identity-mapped) instead of leaving them unused.  The
++ * switch lives here with the other SMMU plumbing; the display file only
++ * asks q20_display_iommu_wanted().
++ */
++static bool q20_display_iommu;
++
++int q20_display_iommu_wanted(void)
++{
++	return q20_display_iommu;
++}
++
++static int __init q20_display_iommu_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_display_iommu = true;
++	else if (p && !strcmp(p, "off"))
++		q20_display_iommu = false;
++	else
++		pr_warn("q20_display_iommu=%s ignored: on or off\n", p ? p : "");
++	return 0;
++}
++early_param("q20_display_iommu", q20_display_iommu_setup);
++
+ /* ---- state ---------------------------------------------------------------- */
+ 
+ struct q20_gpu_reg {
+diff --git a/arch/arm/mach-msm/devices-iommu.c b/arch/arm/mach-msm/devices-iommu.c
+index d8ed0bb..4e3d852 100644
+--- a/arch/arm/mach-msm/devices-iommu.c
++++ b/arch/arm/mach-msm/devices-iommu.c
+@@ -924,18 +924,34 @@ static struct platform_device msm_device_vcap_vp_ctx = {
+ };
+ 
+ /*
+- * Q20: register only the GFX3D SMMU (msm_iommu.9) and its two context
+- * banks (gfx3d_user, gfx3d_priv).  iommu_init() below leaves every SMMU of
+- * the Classic as BB10 programmed them; board-q20-gpu.c calls this after its
+- * smmu step when q20_gpu_iommu=on.  BB10's smmu_target_config_asic_8960.so
+- * has the same device (SMMU_GFX3D, 0x07C00000, IRQs 102/101) and its context
+- * banks (Command_Vertex_Texture_Render_Buf_Data and SMMU_Self_Program).
++ * Q20: register only the SMMUs a driver asks for.  iommu_init() below
++ * leaves every SMMU of the Classic as BB10 programmed them; board-q20-gpu.c
++ * calls these after its smmu step, when the block is clocked and readable.
++ * BB10's smmu_target_config_asic_8960.so has the same devices and context
++ * banks: SMMU_GFX3D (0x07C00000, IRQs 102/101) with
++ * Command_Vertex_Texture_Render_Buf_Data and SMMU_Self_Program, and
++ * SMMU_MDP4_0/1 (0x07500000/0x07600000, IRQs 96/95 and 94/93) with
++ * RD_YCbCr and RDWR_RGB_Contig_YCbCr.
+  */
+-int msm_iommu_register_gfx3d(void)
++static bool q20_iommu_root_registered;
++
++static int msm_iommu_register_root(void)
+ {
+ 	int ret;
+ 
++	if (q20_iommu_root_registered)
++		return 0;
+ 	ret = platform_device_register(&msm_root_iommu_dev);
++	if (!ret)
++		q20_iommu_root_registered = true;
++	return ret;
++}
++
++int msm_iommu_register_gfx3d(void)
++{
++	int ret;
++
++	ret = msm_iommu_register_root();
+ 	if (ret)
+ 		return ret;
+ 	ret = platform_device_register(&msm_device_iommu_gfx3d);
+@@ -947,6 +963,31 @@ int msm_iommu_register_gfx3d(void)
+ 	return platform_device_register(&msm_device_gfx3d_priv_ctx);
+ }
+ 
++int msm_iommu_register_mdp(void)
++{
++	int ret;
++
++	ret = msm_iommu_register_root();
++	if (ret)
++		return ret;
++	ret = platform_device_register(&msm_device_iommu_mdp0);
++	if (ret)
++		return ret;
++	ret = platform_device_register(&msm_device_iommu_mdp1);
++	if (ret)
++		return ret;
++	ret = platform_device_register(&msm_device_mdp_port0_cb0_ctx);
++	if (ret)
++		return ret;
++	ret = platform_device_register(&msm_device_mdp_port0_cb1_ctx);
++	if (ret)
++		return ret;
++	ret = platform_device_register(&msm_device_mdp_port1_cb0_ctx);
++	if (ret)
++		return ret;
++	return platform_device_register(&msm_device_mdp_port1_cb1_ctx);
++}
++
+ static struct platform_device *msm_iommu_common_devs[] = {
+ 	&msm_device_iommu_vpe,
+ 	&msm_device_iommu_mdp0,
+diff --git a/arch/arm/mach-msm/include/mach/q20_gpu.h b/arch/arm/mach-msm/include/mach/q20_gpu.h
+index b496629..5cc7041 100644
+--- a/arch/arm/mach-msm/include/mach/q20_gpu.h
++++ b/arch/arm/mach-msm/include/mach/q20_gpu.h
+@@ -26,21 +26,31 @@ int q20_gpu_kgsl_wanted(void);
+  */
+ #ifdef CONFIG_Q20_GPU
+ int q20_gpu_iommu_wanted(void);
++int q20_display_iommu_wanted(void);
+ #else
+ static inline int q20_gpu_iommu_wanted(void)
+ {
+ 	return 0;
+ }
++static inline int q20_display_iommu_wanted(void)
++{
++	return 0;
++}
+ #endif
+ 
+-/* devices-iommu.c: register the GFX3D SMMU and its two context banks only. */
++/* devices-iommu.c: register one SMMU group only (GFX3D, or the two MDPs). */
+ #ifdef CONFIG_MSM_IOMMU
+ int msm_iommu_register_gfx3d(void);
++int msm_iommu_register_mdp(void);
+ #else
+ static inline int msm_iommu_register_gfx3d(void)
+ {
+ 	return -ENODEV;
+ }
++static inline int msm_iommu_register_mdp(void)
++{
++	return -ENODEV;
++}
+ #endif
+ 
+ /*
+diff --git a/drivers/iommu/msm_iommu.c b/drivers/iommu/msm_iommu.c
+index ae65cef..5e435c1 100644
+--- a/drivers/iommu/msm_iommu.c
++++ b/drivers/iommu/msm_iommu.c
+@@ -1295,7 +1295,8 @@ static int __init msm_iommu_init(void)
+ 	 * q20_gpu_iommu=on asks for the GFX3D one (board-q20-gpu.c), which
+ 	 * needs this bus registration and the same lock words BB10 uses.
+ 	 */
+-	if (machine_is_bb_classic() && !q20_gpu_iommu_wanted())
++	if (machine_is_bb_classic() && !q20_gpu_iommu_wanted() &&
++	    !q20_display_iommu_wanted())
+ 		return -ENODEV;
+ 
+ 	if (!msm_soc_version_supports_iommu_v1())

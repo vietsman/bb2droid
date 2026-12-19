@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright The bb2droid Authors */
-/* Boot Chooser app - screens, layout and input. See ui.h.
+/* Android Switcher app - screens, layout and input. See ui.h.
  *
  * Screens: CONNECT (waiting for the boot chooser's first answer), NOSERVICE, HOME, PROGRESS, SETTINGS, DETAILS, HOW, CHOOSE
  * (boot choice when the boot chooser launched the app at boot), plus the CONFIRM overlay before a switch.
@@ -434,15 +434,15 @@ static void clock_of(char *o, size_t n, const char *c)
 /* ---------------------------------------------------------------- screens */
 static void scr_connect(const char *msg, const char *sub)
 {
-    topbar("Boot Chooser", NULL, 0);
+    topbar("Android Switcher", NULL, 0);
     gfx_wrap(cv, &F_TITLE, 48, 300, W - 96, 44, C_TEXT, msg, 3);
     if (sub) gfx_wrap(cv, &F_BODY, 48, 400, W - 96, 38, C_SUB, sub, 5);
 }
 
 static void scr_noservice(void)
 {
-    const char *msg = M.svc == SVC_DOWN ? "Boot Chooser is turned off." : M.svc == SVC_NOREPLY ? "Boot Chooser is not responding."
-                                                                                       : "Boot Chooser is still starting.";
+    const char *msg = M.svc == SVC_DOWN ? "The boot chooser is turned off." : M.svc == SVC_NOREPLY ? "The boot chooser is not responding."
+                                                                                       : "The boot chooser is still starting.";
     const char *sub = M.svc == SVC_DOWN ? "Turn it on from a root shell: boot-chooser.sh enable"
                     : "Right after a restart the service starts once BB10 is unlocked. Wait a moment and tap Retry.";
     scr_connect(msg, sub);
@@ -455,7 +455,7 @@ static void scr_home(void)
     char chip[24], a[160], b[200], l1[200];
     int run = running();
     snprintf(chip, sizeof chip, "%s", M.armed ? "Armed" : "Rehearsal mode");
-    topbar("Boot Chooser", chip, M.armed ? C_ACC : C_WARN);
+    topbar("Android Switcher", chip, M.armed ? C_ACC : C_WARN);
 
     /* status card */
     gfx_round(cv, 24, 104, W - 48, 212, 18, C_CARD, 0);
@@ -674,10 +674,10 @@ static void scr_how(void)
 {
     topbar("How it works", NULL, 0);
     static const char *items[] = {
-        "BB10 keeps running while Boot Chooser checks its tools and the Android kernel bundle.",
+        "BB10 keeps running while the boot chooser checks its tools and the Android kernel bundle.",
         "It waits for a safe moment right after BB10 feeds the TrustZone watchdog, so Linux gets a full 8-minute window. This wait is why a switch takes up to 8 minutes.",
         "It pauses the hardware watchdog and hands the phone to Linux. BB10 shuts down; Android starts from the SD card in 2-3 minutes.",
-        "To return to BB10, restart the phone. At boot Boot Chooser asks, counts down or stays on BB10 (see Settings).",
+        "To return to BB10, restart the phone. At boot the boot chooser asks, counts down or stays on BB10 (see Settings).",
         "Cancel any time before the handover: tap Cancel or hold the skip key for 2 s. Rehearsal mode stops before the handover.",
     };
     int y = 128;
@@ -697,7 +697,7 @@ static void scr_choose(void)
     char head[120], t[200];
     int l = M.ch_left < 0 ? -1 : M.ch_left - (int)((now_ms - ch_left_at_ms) / 1000);
     if (l < 0 && M.ch_left >= 0) l = 0;
-    topbar("Boot choice", "Boot Chooser", C_SUB);
+    topbar("Boot choice", "Android Switcher", C_SUB);
     gfx_round(cv, 24, 110, W - 48, 260, 18, C_CARD, 0);
     if (!M.ch_auto) snprintf(head, sizeof head, "Start Android?");
     else if (!strcmp(M.ch_def, "android")) snprintf(head, sizeof head, "Starting Android in %d s", l < 0 ? 0 : l);
@@ -754,7 +754,7 @@ void ui_draw(uint32_t *px, int stride)
     nbtn = 0;
     gfx_fill(cv, 0, 0, W, H, C_BG);
     switch (screen) {
-    case S_CONNECT: scr_connect("Connecting to Boot Chooser" ELL, NULL); break;
+    case S_CONNECT: scr_connect("Connecting to the boot chooser" ELL, NULL); break;
     case S_NOSERVICE: scr_noservice(); break;
     case S_HOME: scr_home(); break;
     case S_PROGRESS: scr_progress(); break;

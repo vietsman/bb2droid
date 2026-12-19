@@ -6,9 +6,9 @@
  *
  *   1. mounts a tmpfs on /dev, proc and sysfs for itself, and makes the three nodes it needs
  *      (/dev/kmsg, /dev/mmcblk0, /dev/mapper/control);
- *   2. waits for mmcblk0 and checks it is the eMMC (type MMC, the size of this phone's user area);
+ *   2. waits for mmcblk0, checks it is the eMMC (type MMC) and reads its size;
  *   3. reads /emmc.map, the map bb10/emmc-map printed and verified on BB10, and checks it: the
- *      format and its CRC-32, user0 where it is, the three files system, vendor and userdata, and
+ *      format and its CRC-32, user0 inside the device, the three files system, vendor and userdata, and
  *      optionally firmware (the 3 MiB firmware area: BB10's Wi-Fi, Bluetooth and GPU files), each
  *      covered by its extents from the first sector to the last, every extent inside user0, no two
  *      extents overlapping. A map slot the installer never filled is named as such;
@@ -36,9 +36,11 @@
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
-#define USER0_FIRST 2883584u
-#define USER0_SECTORS 27652096u
-#define EMMC_SECTORS 30535680u      /* the whole user area: /sys/block/mmcblk0/size */
+/* Defaults only: the phone reports user0 in the map's device line and the whole user area in
+ * /sys/block/mmcblk0/size, and those values are what is checked and used. */
+#define USER0_FIRST_DEFAULT 2883584u
+#define USER0_SECTORS_DEFAULT 27652096u
+#define EMMC_SECTORS_DEFAULT 30535680u
 #define MAX_EXTENTS 256
 #ifndef MAP_PATH
 #define MAP_PATH "/emmc.map"       /* hosttest/ gives its own */
@@ -62,6 +64,7 @@ struct extent {
 static struct extent extents[MAX_EXTENTS];
 static int n_extents;
 static uint64_t file_bytes[N_FILES];
+static unsigned long long emmc_sectors;   /* /sys/block/mmcblk0/size, 0 until it is read */
 static int kmsg = -1;
 
 static void say(const char *format, ...)
@@ -112,6 +115,7 @@ static int read_map(void)
     static char text[64 * 1024];
     char *line, *next;
     uint32_t crc = 0, want_crc = 0;
+    unsigned long long dev_first = USER0_FIRST_DEFAULT, dev_sectors = USER0_SECTORS_DEFAULT;
     int fd, len, header = 0, device = 0, have_crc = 0, i, j;
     int seen_file[N_FILES] = {0, 0, 0, 0};
 
@@ -161,10 +165,17 @@ static int read_map(void)
             }
             header = 1;
         } else if (sscanf(line, "device /dev/emmc/user0 offset %llu size %llu", &a, &b) == 2) {
-            if (a != USER0_FIRST || b != USER0_SECTORS) {
-                say("user0 in the map is %llu+%llu, not %u+%u", a, b, USER0_FIRST, USER0_SECTORS);
+            if (!a || !b) {
+                say("user0 in the map is %llu+%llu", a, b);
                 return -1;
             }
+            if (emmc_sectors && (a > emmc_sectors || b > emmc_sectors - a)) {
+                say("user0 in the map is %llu+%llu, outside the %llu sectors of mmcblk0", a, b,
+                    emmc_sectors);
+                return -1;
+            }
+            dev_first = a;
+            dev_sectors = b;
             device = 1;
         } else if (sscanf(line, "file %31s bytes %llu", name, &a) == 2) {
             i = file_index(name);
@@ -177,8 +188,8 @@ static int read_map(void)
         } else if (sscanf(line, "extent %31s %llu %llu %llu", name, &a, &b, &c) == 4) {
             i = file_index(name);
             if (i < 0 || !seen_file[i] || n_extents == MAX_EXTENTS || !c ||
-                b < USER0_FIRST || b >= USER0_FIRST + USER0_SECTORS ||
-                c > USER0_FIRST + USER0_SECTORS - b || a > 0xffffffffull) {
+                b < dev_first || b >= dev_first + dev_sectors ||
+                c > dev_first + dev_sectors - b || a > 0xffffffffull) {
                 say("extent line refused: %.60s", line);
                 return -1;
             }
@@ -265,10 +276,12 @@ static int wait_emmc(void)
         say("mmcblk0 did not appear in 10 s (q20_emmc=rw on the command line?)");
         return -1;
     }
-    if (strtoul(buf, NULL, 10) != EMMC_SECTORS) {
-        say("mmcblk0 has %lu sectors, not the %u of this eMMC", strtoul(buf, NULL, 10), EMMC_SECTORS);
+    emmc_sectors = strtoul(buf, NULL, 10);
+    if (!emmc_sectors) {
+        say("mmcblk0 has no readable size (\"%s\")", buf);
         return -1;
     }
+    say("mmcblk0: %llu sectors", emmc_sectors);
     if (read_text("/sys/block/mmcblk0/device/type", buf, sizeof(buf)) <= 0 || strncmp(buf, "MMC", 3)) {
         say("mmcblk0 is not an MMC card");
         return -1;

@@ -1,0 +1,367 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 01:00:55 +0000
+Subject: [PATCH] ARM: msm: Q20: map scan-out buffers through the MDP SMMU
+
+With q20_display_iommu=on the scan-out buffers no longer have to be
+carveouts.  board-q20-display.c makes no 4 MiB scan buffers then, so
+board-q20-gpu.c hands gralloc only the system heap; a flipped ION buffer
+is attached to the q20-fb device and mapped into the MDP IOMMU domain when
+it is first shown (fixed IOVA per slot, cached, least recently used evicted
+but never the one on screen, all dropped when the last /dev/fb0 user
+closes), and RGB1 gets the IOVA.  The frame buffer and the RGB888 copy stay
+identity-mapped kernel pages.  /proc stats show iova, maps, evictions and
+map failures.  Without the switch nothing changes: the carveout path and
+its fd-to-buffer check stay.
+
+Not run on a phone.
+---
+ arch/arm/mach-msm/board-q20-display.c | 218 +++++++++++++++++++++++++++++++---
+ 1 file changed, 201 insertions(+), 17 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-display.c b/arch/arm/mach-msm/board-q20-display.c
+index 4e643a5..fc5674e 100644
+--- a/arch/arm/mach-msm/board-q20-display.c
++++ b/arch/arm/mach-msm/board-q20-display.c
+@@ -188,6 +188,7 @@
+ #include <linux/ioctl.h>
+ #include <linux/string.h>
+ #include <linux/iommu.h>
++#include <linux/dma-buf.h>
+ 
+ #include <asm/cacheflush.h>
+ #include <asm/mach-types.h>
+@@ -574,11 +575,15 @@ MODULE_PARM_DESC(idle_ms, "push mode: refresh by timer after this long without a
+  * board_q20_display.flip=<n> (1..4, default 0) allocates n buffers of 4 MiB.
+  * board-q20-gpu.c hands each to ION as a carveout heap, gralloc allocates
+  * SurfaceFlinger's client target from them and the GPU renders into them.
++ * With q20_display_iommu=on no carveouts are made: gralloc falls back to
++ * the system heap and each buffer is mapped into the MDP SMMU domain when
++ * it is first shown (IOVA at Q20_IOMMU_BASE), so the fd may be any ION
++ * buffer of at least stride * 720 bytes.
+  *
+  *   Q20FB_IOC_FLIP  _IOW('Q', 0x22, struct q20fb_flip)
+- *       fd      an ION buffer (dma-buf).  It must start at one of the n
+- *               buffers; anything else is -EINVAL, and the caller copies as
+- *               before.  -1: back to fb0.
++ *       fd      an ION buffer (dma-buf).  Without the IOMMU it must start
++ *               at one of the n buffers; anything else is -EINVAL, and the
++ *               caller copies as before.  -1: back to fb0.
+  *       stride  bytes per row of that buffer (the GPU's aligned width * 4)
+  *       flags   Q20FB_FLIP_SYNC: return when this frame has been sent
+  *       The call waits until the frame before it has left (so the buffer it
+@@ -605,6 +610,29 @@ static const u16 q20_fb_flip_edge[Q20_FLIP_BUCKETS - 1] = {
+ #define Q20FB_FLIP_SYNC		1
+ #define Q20_SCAN_ORDER		10			/* 4 MiB each */
+ 
++/*
++ * q20_display_iommu=on: the scan-out buffers are not carveouts.  The system
++ * heap gives gralloc scattered pages and this file maps the dma-buf into the
++ * MDP IOMMU domain when it is first shown, at a fixed IOVA per slot.  The
++ * mapping stays cached until the slot is needed again (least recently used,
++ * never the one on screen) or /dev/fb0 is closed, so a flip of a buffer seen
++ * before costs nothing.  The MDP registers get the IOVA instead of a physical
++ * address; nothing else in the frame path changes.
++ */
++#define Q20_IOMMU_MAPS		8
++#define Q20_IOMMU_BASE		0x40000000UL		/* away from the 1:1 kernel buffers */
++#define Q20_IOMMU_SLOT		(16UL << 20)
++
++struct q20_fb_map {
++	struct dma_buf *dmabuf;		/* keeps the buffer alive while mapped */
++	struct dma_buf_attachment *att;
++	struct sg_table *sgt;
++	unsigned long iova;
++	size_t size;
++	unsigned int use;		/* last use; 0: free */
++	bool shown;			/* RGB1 reads it: never evicted */
++};
++
+ static int q20_fb_flip;
+ module_param_named(flip, q20_fb_flip, int, 0444);
+ MODULE_PARM_DESC(flip, "scan-out buffers of 4 MiB for Q20FB_IOC_FLIP, 0..4; 0 (default): none, every frame is copied to fb0");
+@@ -649,6 +677,12 @@ static struct q20_fb_dev {
+ 	int scan_cur;		/* which one RGB1 reads; -1: fb0 */
+ 	u32 scan_stride;
+ 	bool scan_dirty;	/* RGB1 has to be written before the next frame */
++	/* q20_display_iommu=on: mapped scan-out buffers (no carveouts) */
++	struct q20_fb_map map[Q20_IOMMU_MAPS];
++	unsigned int map_use;
++	struct q20_fb_map *scan_map;	/* shown now; NULL: fb0 */
++	unsigned long scan_iova;	/* what RGB1 reads; 0: fb0 */
++	unsigned int n_map_evict, n_map_fail;
+ 	unsigned int n_flip, n_flip_bad, n_flip_revert;
+ 	unsigned int flip_hist[Q20_FLIP_BUCKETS];
+ 	s64 flip_last_ns;
+@@ -2331,7 +2365,12 @@ static void q20_fb_scan_apply(void)
+ 
+ 	if (!q->scan_dirty || q->mdp_path)
+ 		return;
+-	if (q->scan_cur >= 0) {
++	if (q->scan_iova) {
++		mdp_w(q->scan_iova, rgb + MDP_PIPE_SRCP0_ADDR);
++		mdp_w(q->scan_stride, rgb + MDP_PIPE_SRC_YSTRIDE);
++		mdp_w(q20_fb_flip_bgr ? MDP_UNPACK_BGRX : MDP_UNPACK_RGBX,
++		      rgb + MDP_PIPE_SRC_UNPACK);
++	} else if (q->scan_cur >= 0) {
+ 		mdp_w(q->scan[q->scan_cur].phys, rgb + MDP_PIPE_SRCP0_ADDR);
+ 		mdp_w(q->scan_stride, rgb + MDP_PIPE_SRC_YSTRIDE);
+ 		mdp_w(q20_fb_flip_bgr ? MDP_UNPACK_BGRX : MDP_UNPACK_RGBX,
+@@ -2710,6 +2749,111 @@ static int q20_fb_scan_lookup(int fd, u32 stride)
+ #endif
+ }
+ 
++/* q20_display_iommu=on: drop one cached mapping.  q->lock held. */
++static void q20_fb_map_release(struct q20_fb_map *m)
++{
++	struct q20_fb_dev *q = &q20fb;
++
++	if (!m->dmabuf)
++		return;
++	if (m->sgt) {
++		iommu_unmap_range(q->iommu_dom, m->iova, m->size);
++		dma_buf_unmap_attachment(m->att, m->sgt, DMA_FROM_DEVICE);
++	}
++	if (m->att)
++		dma_buf_detach(m->dmabuf, m->att);
++	dma_buf_put(m->dmabuf);
++	memset(m, 0, sizeof(*m));
++}
++
++/*
++ * q20_display_iommu=on: find or make the mapping of the ION buffer behind
++ * @fd.  q->lock held.  Each slot has a fixed IOVA; the buffer is attached to
++ * the q20-fb device and mapped into the MDP domain.  A slot in use is never
++ * evicted while it is on screen.  Returns the mapping or an ERR_PTR.
++ */
++static struct q20_fb_map *q20_fb_map_get(int fd, u32 stride)
++{
++	struct q20_fb_dev *q = &q20fb;
++	struct q20_fb_map *m = NULL, *free = NULL, *lru = NULL;
++	struct dma_buf_attachment *att;
++	struct dma_buf *dmabuf;
++	struct sg_table *sgt;
++	struct scatterlist *sg;
++	size_t total = 0;
++	int i, n, rc;
++
++	dmabuf = dma_buf_get(fd);
++	if (IS_ERR(dmabuf))
++		return ERR_CAST(dmabuf);
++	for (i = 0; i < Q20_IOMMU_MAPS; i++) {
++		m = &q->map[i];
++		if (m->dmabuf == dmabuf) {
++			dma_buf_put(dmabuf);
++			if ((u64)stride * Q20_YRES > m->size)
++				return ERR_PTR(-EINVAL);
++			m->use = ++q->map_use;
++			return m;
++		}
++		if (!m->dmabuf)
++			free = m;
++		else if (!m->shown && (!lru || m->use < lru->use))
++			lru = m;
++	}
++	if (!free)
++		free = lru;
++	if (!free) {
++		dma_buf_put(dmabuf);
++		return ERR_PTR(-EBUSY);
++	}
++	if (free->dmabuf) {
++		q20_fb_map_release(free);
++		q->n_map_evict++;
++	}
++	m = free;
++	m->iova = Q20_IOMMU_BASE + (m - q->map) * Q20_IOMMU_SLOT;
++	att = dma_buf_attach(dmabuf, &q->pdev->dev);
++	if (IS_ERR(att)) {
++		rc = PTR_ERR(att);
++		dma_buf_put(dmabuf);
++		return ERR_PTR(rc);
++	}
++	sgt = dma_buf_map_attachment(att, DMA_FROM_DEVICE);
++	if (IS_ERR(sgt)) {
++		rc = PTR_ERR(sgt);
++		dma_buf_detach(dmabuf, att);
++		dma_buf_put(dmabuf);
++		return ERR_PTR(rc);
++	}
++	n = sgt->nents ? sgt->nents : sgt->orig_nents;
++	for_each_sg(sgt->sgl, sg, n, i)
++		total += sg->length;
++	if ((u64)stride * Q20_YRES > total) {
++		pr_err("iommu: buffer %d: %zu bytes for a %u-byte stride\n",
++		       fd, total, stride);
++		rc = -EINVAL;
++		goto fail;
++	}
++	m->dmabuf = dmabuf;
++	m->att = att;
++	m->sgt = sgt;
++	m->size = total;
++	rc = iommu_map_range(q->iommu_dom, m->iova, sgt->sgl, total, 0);
++	if (rc) {
++		pr_err("iommu: map %zu bytes at 0x%08lx: %d\n", total, m->iova, rc);
++		goto fail;
++	}
++	m->use = ++q->map_use;
++	pr_info("iommu: buffer %d: %zu bytes at 0x%08lx\n", fd, total, m->iova);
++	return m;
++fail:
++	dma_buf_unmap_attachment(att, sgt, DMA_FROM_DEVICE);
++	dma_buf_detach(dmabuf, att);
++	dma_buf_put(dmabuf);
++	memset(m, 0, sizeof(*m));
++	return ERR_PTR(rc);
++}
++
+ /*
+  * The gap between two flips, taken when the frame is handed to the worker
+  * (the frame before it has left by then).  At 60 Hz a frame in time comes
+@@ -2738,10 +2882,12 @@ static void q20_fb_flip_account(struct q20_fb_dev *q)
+ static int q20_fb_flip_ioctl(unsigned long arg)
+ {
+ 	struct q20_fb_dev *q = &q20fb;
++	struct q20_fb_map *m = NULL;
+ 	struct q20fb_flip f;
++	unsigned long addr;
+ 	int idx = -1, rc;
+ 
+-	if (!q->n_scan || !q20_fb_push || !q->push_wq)
++	if ((!q->n_scan && !q->iommu_ready) || !q20_fb_push || !q->push_wq)
+ 		return -ENOTTY;
+ 	if (copy_from_user(&f, (void __user *)arg, sizeof(f)))
+ 		return -EFAULT;
+@@ -2752,22 +2898,49 @@ static int q20_fb_flip_ioctl(unsigned long arg)
+ 	if (f.fd >= 0) {
+ 		if (f.stride < Q20_FB_STRIDE || f.stride > 8192 || (f.stride & 3))
+ 			return -EINVAL;
+-		idx = q20_fb_scan_lookup(f.fd, f.stride);
+-		if (idx < 0) {
+-			q->n_flip_bad++;
+-			return idx;
++		if (!q->iommu_ready) {
++			idx = q20_fb_scan_lookup(f.fd, f.stride);
++			if (idx < 0) {
++				q->n_flip_bad++;
++				return idx;
++			}
+ 		}
+ 	}
+ 	/* The frame before this one has left when this returns. */
+ 	flush_work(&q->push_work);
+ 	mutex_lock(&q->lock);
++	if (q->iommu_ready) {
++		q->scan_cur = -1;
++		if (f.fd >= 0) {
++			m = q20_fb_map_get(f.fd, f.stride);
++			if (IS_ERR(m)) {
++				rc = PTR_ERR(m);
++				q->n_flip_bad++;
++				q->n_map_fail++;
++				mutex_unlock(&q->lock);
++				return rc;
++			}
++		}
++		if (q->scan_map && q->scan_map != m)
++			q->scan_map->shown = false;
++		q->scan_map = m;
++		if (m) {
++			m->shown = true;
++			q->scan_iova = m->iova;
++		} else {
++			q->scan_iova = 0;
++		}
++		addr = q->scan_iova;
++	} else {
++		q->scan_cur = idx;
++		addr = idx < 0 ? q->fb.phys : q->scan[idx].phys;
++	}
+ 	if (!q->push_mode) {
+ 		q->push_mode = true;
+ 		pr_info("flip: frames by Q20FB_IOC_FLIP from now on (pid %d): buffer %d at 0x%08lx, stride %u, %s; the timer only after %d ms without one\n",
+-			task_tgid_nr(current), idx, idx < 0 ? q->fb.phys : q->scan[idx].phys,
++			task_tgid_nr(current), idx, addr,
+ 			f.stride, q20_fb_flip_bgr ? "B G R x" : "R G B x", q20_fb_idle_ms);
+ 	}
+-	q->scan_cur = idx;
+ 	q->scan_stride = f.stride;
+ 	q->scan_dirty = true;
+ 	q->n_flip++;
+@@ -2795,16 +2968,21 @@ static int q20_fb_open(struct fb_info *info, int user)
+ static int q20_fb_release(struct fb_info *info, int user)
+ {
+ 	struct q20_fb_dev *q = &q20fb;
++	int i;
+ 
+ 	if (!user || !atomic_dec_and_test(&q->users))
+ 		return 0;
+-	if (q->scan_cur < 0)
++	if (q->scan_cur < 0 && !q->iommu_ready)
+ 		return 0;
+ 	flush_work(&q->push_work);
+ 	mutex_lock(&q->lock);
+ 	q->scan_cur = -1;
++	q->scan_map = NULL;
++	q->scan_iova = 0;
+ 	q->scan_dirty = true;
+ 	q->n_flip_revert++;
++	for (i = 0; i < Q20_IOMMU_MAPS; i++)
++		q20_fb_map_release(&q->map[i]);
+ 	mutex_unlock(&q->lock);
+ 	pr_info("flip: the last user closed /dev/fb0: RGB1 reads fb0 again from the next frame\n");
+ 	return 0;
+@@ -2843,9 +3021,13 @@ static int q20_fb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long ar
+ 			task_tgid_nr(current), q20_fb_idle_ms);
+ 	}
+ 	q->last_push = jiffies;
+-	if (q->scan_cur >= 0) {
++	if (q->scan_cur >= 0 || q->scan_iova) {
+ 		mutex_lock(&q->lock);
+ 		q->scan_cur = -1;
++		if (q->scan_map)
++			q->scan_map->shown = false;
++		q->scan_map = NULL;
++		q->scan_iova = 0;
+ 		q->scan_dirty = true;
+ 		q->n_flip_revert++;
+ 		mutex_unlock(&q->lock);
+@@ -3167,7 +3349,7 @@ static ssize_t q20_fb_stats_show(struct device *dev, struct device_attribute *at
+ 		mutex_unlock(&q->lock);
+ 	}
+ 	return scnprintf(buf, PAGE_SIZE,
+-		"step=%s rc=%d clk=%d dsi=%d mdp=%d fb=%d auto=%d path=%s frames=%u ok=%u fail=%u mdp_irq=%u ov_done=%u dmap_done=%u underrun=%u dsi_irq=%u dsi_dma=%u dsi_mdp=%u dsi_err=%u cmd_ok=%u cmd_fail=%u last_mdp=0x%x last_dsi=0x%x err=0x%x/0x%x/0x%x/0x%x/0x%x rddpm=%d id=%d/%d storm=%d aborts=%d mdp_ver=0x%x stray=%u gfs=0x%x rst=0x%x lane=%s ulps_exit=%u/%u rehost=%u push=%u async=%u push_fail=%u/%u push_us=%u/%u/%u auto_skip=%u pushmode=%d swap=%d scan=%d cur=%d flip=%u flip_bad=%u flip_revert=%u\n",
++		"step=%s rc=%d clk=%d dsi=%d mdp=%d fb=%d auto=%d path=%s frames=%u ok=%u fail=%u mdp_irq=%u ov_done=%u dmap_done=%u underrun=%u dsi_irq=%u dsi_dma=%u dsi_mdp=%u dsi_err=%u cmd_ok=%u cmd_fail=%u last_mdp=0x%x last_dsi=0x%x err=0x%x/0x%x/0x%x/0x%x/0x%x rddpm=%d id=%d/%d storm=%d aborts=%d mdp_ver=0x%x stray=%u gfs=0x%x rst=0x%x lane=%s ulps_exit=%u/%u rehost=%u push=%u async=%u push_fail=%u/%u push_us=%u/%u/%u auto_skip=%u pushmode=%d swap=%d scan=%d cur=%d flip=%u flip_bad=%u flip_revert=%u iova=0x%lx maps=%u evict=%u mapfail=%u\n",
+ 		q->last_step[0] ? q->last_step : "none", q->last_rc,
+ 		q->clk_ready, q->dsi_ready, q->mdp_ready, q->fb_registered,
+ 		q->auto_refresh, q->mdp_path ? "dma" : "ov",
+@@ -3184,7 +3366,8 @@ static ssize_t q20_fb_stats_show(struct device *dev, struct device_attribute *at
+ 		q->n_push > q->n_push_fail ?
+ 			(unsigned int)div_u64(q->push_us_sum, q->n_push - q->n_push_fail) : 0,
+ 		q->push_us_max, q->n_auto_skip, q->push_mode, q->mdp_swap,
+-		q->n_scan, q->scan_cur, q->n_flip, q->n_flip_bad, q->n_flip_revert);
++		q->n_scan, q->scan_cur, q->n_flip, q->n_flip_bad, q->n_flip_revert,
++		q->scan_iova, q->map_use, q->n_map_evict, q->n_map_fail);
+ }
+ 
+ static DEVICE_ATTR(cmd, S_IWUSR, NULL, q20_fb_cmd_store);
+@@ -3277,7 +3460,8 @@ static int __init q20_fb_init(void)
+ 	}
+ 	q->scan_cur = -1;
+ #ifdef CONFIG_ION
+-	while (q->n_scan < q20_fb_flip && q->n_scan < Q20_FB_SCAN_MAX) {
++	/* q20_display_iommu=on: no carveouts; flip buffers are mapped when shown */
++	while (!q20_display_iommu_wanted() && q->n_scan < q20_fb_flip && q->n_scan < Q20_FB_SCAN_MAX) {
+ 		struct q20_fb_buf *b = &q->scan[q->n_scan];
+ 
+ 		if (q20_fb_buf_alloc(b, Q20_SCAN_ORDER))
+@@ -3288,7 +3472,7 @@ static int __init q20_fb_init(void)
+ 		pr_info("flip: scan-out buffer %d: 4 MiB at 0x%08lx\n", q->n_scan, b->phys);
+ 		q->n_scan++;
+ 	}
+-	if (q20_fb_flip > 0 && q->n_scan < q20_fb_flip)
++	if (!q20_display_iommu_wanted() && q20_fb_flip > 0 && q->n_scan < q20_fb_flip)
+ 		pr_warn("flip: %d of %d scan-out buffers (no 4 MiB block left, or more than %d asked for)\n",
+ 			q->n_scan, q20_fb_flip, Q20_FB_SCAN_MAX);
+ #endif

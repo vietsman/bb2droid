@@ -117,6 +117,7 @@ is acted on by init (`devices/classic/android/device/rootdir/etc/init.classic*.r
 | Switch | What it does | What it weakens |
 |---|---|---|
 | `androidboot.q20.usb=acm` (only in `development.json`) | The USB port becomes a serial port (CDC ACM) instead of adb/MTP, and init runs a shell on it as root, restarted whenever it exits. `dev` images only; a `standard` image ignores the switch | **Root shell without any authentication** for whoever connects a USB cable, also before `/data` is mounted and while the screen is locked |
+| `q20_usb_host=on` | Test kernel only (needs `CONFIG_USB_EHCI_MSM`): USB host support. The port starts in peripheral mode as before; `/sys/kernel/debug/msm_otg/mode` switches to host and back. VBUS is switched on TLMM 98 only (BB10 also toggles a PMIC LDO that has no Linux driver here), and no ID pin is used, so it is the same on every board revision. On by default in the kernel (the port still starts in peripheral mode; `=off` turns it off); not run on a phone, and no OTG adapter was available |
 | `androidboot.selinux=permissive` | SELinux logs denials and blocks nothing (honoured on userdebug builds) | Mandatory access control is off |
 | `androidboot.verifiedbootstate=orange` | Reports the device as unlocked. Nothing verifies the images on this phone. Init then also accepts the debug properties of a debug ramdisk (`android/ramdisk/mk-q20-ramdisk.py`) | No verified boot; enables the debug ramdisk's weakenings |
 | `androidboot.q20.data=sd` | `/data` is partition 4 of the microSD card (formatted on first use when its first 4 KiB are zero). `ram` would use a tmpfs | User data is **not encrypted**, on a removable card |
@@ -165,11 +166,15 @@ the HAL in the build record) while the last `q20_bt=` word of the command line i
 | `q20_fb=takeover` | Takes over the panel as BB10 left it (no panel reset), draws the boot picture and creates the framebuffer device. Accepted: `off`, `takeover`, `reinit`, `snap`, `manual` |
 | `fbcon=map:9` | Standard kernel switch: maps the text console to a framebuffer that does not exist, so that it never draws over the screen |
 | `q20_gpu=kgsl` | Brings up the Adreno 225 and registers the kgsl and ION devices. Accepted: `off`, `probe`, `kgsl`, `manual` |
-| `q20_gpu_mhz=192` | GPU core clock of 192 MHz instead of 128 MHz, only when the core voltage reads high enough |
-| `kgsl.mmutype=gpummu` | The GPU uses its own MMU instead of the IOMMU |
+| `q20_gpu_mhz=192` | Fixed GPU core clock of 192 MHz instead of 128 MHz, only when the core voltage reads high enough |
+| `q20_gpu_scale=on` | BB10 GPU clock scaling instead of the fixed rate: PLL2 levels 266.667/200 MHz at VDD_DIG nominal and 400/266.667/200 MHz at high, starting at 266 MHz; kgsl's `q20` policy steps a level at a time from GPU busy, and the clock returns to 27 MHz PXO when kgsl sleeps. The multimedia fabric vote follows the programmed level (143750 kHz for 2300 MB/s at 200/266.667 MHz, 168750 kHz for 2700 MB/s at 400 MHz; `q20_mmfab=` is the floor and the 27 MHz sleep vote). Falls back to the fixed rate when VDD_DIG is below 1.05 V or unknown; it takes precedence over `q20_gpu_mhz=`. Not run on a phone yet |
+| `kgsl.mmutype=` | `gpummu`: the GPU uses its own MMU instead of the IOMMU. `iommu` (every boot configuration, with `q20_gpu_iommu=on`): the GPU goes through the GFX3D SMMU |
+| `q20_gpu_iommu=on` | With `kgsl.mmutype=iommu`: gives kgsl the GFX3D SMMU (0x07C00000) that BB10 uses, with per-process page tables. Needs a kernel with `CONFIG_MSM_IOMMU_GPU_SYNC`. On by default in the kernel (`=off` turns it off); not run on a phone yet |
+| `q20_display_iommu=on` | Registers the two MDP SMMUs, drops the four 4 MiB scan-out carveouts (gralloc uses the system heap) and maps each flipped ION buffer into the MDP domain; the frame buffer and the RGB888 copy are identity-mapped. Needs a kernel with `CONFIG_Q20_GPU` (where the SMMU plumbing is built). On by default in the kernel (`=off` keeps the carveouts); not run on a phone yet |
+| `q20_camera_iommu=` | Test kernel: `on` (the default there) makes the camera's capture buffers scattered pages mapped through the VFE SMMU instead of contiguous CMA blocks, and the VFE gets I/O virtual addresses (the full-resolution rear still no longer depends on the CMA area); `off` keeps the CMA path. Needs `CONFIG_Q20_GPU` and `q20_cam=v4l2`; not run on a phone yet |
 | `kgsl.perprocess=1` | One GPU page table per process instead of one shared by all (stronger isolation) |
-| `board_q20_display.flip=4` | Reserves four scan-out buffers so that the composer can page-flip instead of copying |
-| `q20_mmfab=76800` | Requests 76.8 MHz for the multimedia bus clock at boot; without it the display and the GPU reach memory through a bus at 3.375 MHz. It also makes the root-only `/proc/q20_clk`, with which clocks can be measured (`q20_clkmeas=on` makes that file alone) |
+| `board_q20_display.flip=4` | Reserves four scan-out buffers so that the composer can page-flip instead of copying. Ignored when `q20_display_iommu` is on (the default): no scan-out carveouts are made then, and the flipped buffers are mapped into the MDP SMMU |
+| `q20_mmfab=76800` | Requests 76.8 MHz as the baseline for the multimedia bus clock at boot; without it the display and the GPU reach memory through a bus at 3.375 MHz. With `q20_gpu_scale=on` the GPU bandwidth vote raises it to 143750 kHz at 200/266.667 MHz and 168750 kHz at 400 MHz (patch 0149), back to the baseline at 27 MHz sleep. It also makes the root-only `/proc/q20_clk`, with which clocks can be measured (`q20_clkmeas=on` makes that file alone) |
 | `q20_bl=on` | Display backlight control |
 | `androidboot.q20.gfx=adreno` | Renderer: `sw` (software, the default), `sw-ion`, or `adreno` (GPU; needs the driver described in `devices/classic/android/graphics`). Use `sw` with an image built without that driver |
 | `androidboot.q20.fps=60` | Refresh rate the graphics HAL reports (10 to 60) |
@@ -311,23 +316,26 @@ Still pictures at full resolution need more contiguous memory than the default 1
 `cma=64M` on the command line. [`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md),
 "Camera capture", says what the kernel reads and writes.
 
-### CPU clock and screen-off polls (test kernel only)
+### CPU clock, DVFS and screen-off polls (test kernel only)
 
-The words need `CONFIG_Q20_CPUFREQ_MUX` and `CONFIG_Q20_SCREENOFF` (test configuration);
-`make-atags.py` refuses `on` for another kernel. Not run on a phone yet. `development.json` carries
-`q20_cpufreq=on q20_screenoff=on` (and `q20_cam=on`, above): they only prepare at boot; the clock
-switch and the camera power-up happen only when written to their `/proc` files.
+The words need `CONFIG_Q20_DVFS`, `CONFIG_Q20_CPUFREQ_MUX` and `CONFIG_Q20_SCREENOFF` (test
+configuration); `make-atags.py` refuses `on` for another kernel. Not run on a phone yet.
+`development.json` carries `q20_dvfs=on q20_screenoff=on` (and `q20_cam=pll2`, above); with
+`q20_dvfs=on` the cpufreq driver scales the cores automatically (interactive is the default
+governor in the test configuration), while the manual clock switch is interlocked off and only
+run when asked for instead of the driver.
 
 | Switch | What it does |
 |---|---|
-| `q20_cpufreq=off`, `q20_screenoff=off` | The defaults: nothing is read, written or changed |
+| `q20_dvfs=off`, `q20_cpufreq=off`, `q20_screenoff=off` | The defaults: nothing is read, written or changed |
+| `q20_dvfs=on` | Validates the clock/rail handoff state and registers the `q20-krait` cpufreq driver (22 BB10 frequencies 384..1512 MHz, fast PVS core voltages, BB10's L2 plan; SAW2 VCTL core voltage changes, no RPM/VDD_DIG/MEM/HFPLL-rail/SPM/bus write) and the read-only `/proc/q20_dvfs` (root only). The Linux cpufreq governors scale normally; `/proc/q20_dvfs` shows the state. With it on, `q20_cpufreq=` stays off |
 | `q20_cpufreq=on` | Creates `/proc/q20_cpufreq`; the cores stay at 1512 MHz. `echo 384`, `756` or `1512` to that file moves both cores to that clock by their clock multiplexers alone (no voltage change), after checking that the clock sources are as BB10 left them |
 | `q20_screenoff=on` | While the screen is off (backlight 0): the keypad, display refresh, holster, USB watch, temperature and battery polls run less often; the power key is still read every 40 ms and wakes the screen as before. `/proc/q20_screenoff` shows the state |
-| `q20_standby=mmfab` (or `panel`, `on` for both, comma separated) | Needs `q20_screenoff=on` and `CONFIG_Q20_STANDBY`. While the screen is off: `mmfab` sets the multimedia bus request of `q20_mmfab=` to 0 while the GPU sleeps and no camera is held, and restores it before the GPU wakes, before a camera powers up and when the screen comes on; `panel` sends Display Off and, when the screen comes on, one frame and Display On. The development line has `mmfab` only. A part that fails switches itself off; `echo mmfab=off > /proc/q20_standby` does it by hand, `echo panel=on` switches the panel part on for a test. The `gpu` part of the first version is gone (it hung the GPU on the phone): a value that names it is refused |
+| `q20_standby=mmfab` (or `panel`, `on` for both, comma separated) | Needs `q20_screenoff=on` and `CONFIG_Q20_STANDBY`. While the screen is off: `mmfab` sets the multimedia bus request (the `q20_mmfab=` baseline and the GPU bandwidth vote) to 0 while the GPU sleeps and no camera is held, and restores it before the GPU wakes, before a camera powers up and when the screen comes on; `panel` sends Display Off and, when the screen comes on, one frame and Display On. The development line has `mmfab` only. A part that fails switches itself off; `echo mmfab=off > /proc/q20_standby` does it by hand, `echo panel=on` switches the panel part on for a test. The `gpu` part of the first version is gone (it hung the GPU on the phone): a value that names it is refused |
 
-[`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "Krait clock switch", "Slower
-polls while the screen is blanked" and "Standby while blanked", say what the kernel reads and
-writes.
+[`kernel/msm8960/README.md`](../../../kernel/msm8960/README.md), "Krait CPU frequency and voltage
+scaling", "Krait clock switch", "Slower polls while the screen is blanked" and "Standby while
+blanked", say what the kernel reads and writes.
 
 ### Modem (test kernel only)
 
@@ -355,7 +363,7 @@ lists the conditions and the writes.
 | `q20_sensors=on` | Accelerometer, gyroscope, magnetometer, light and proximity sensors, holster switch. Accepted: `off`, `probe`, `on` |
 | `q20_batt=on,rt` | Battery gauge and charger status (read-only), with a shutdown request when the cell stays below its low-voltage limit; `rt` adds the charger's live status |
 | `q20_thermal=on` | Shutdown and emergency restart on over-temperature of the SoC or the battery |
-| `q20_rail_pmic=on` | Reads one PMIC regulator setting, used for the 192 MHz GPU clock check |
+| `q20_rail_pmic=on` | Reads one PMIC regulator setting, used for the GPU VDD_DIG check (fixed 192 MHz and scaling) |
 | `androidboot.q20.pwrkey=sleep` | The power key turns the screen off and locks; without it the key only wakes the screen |
 | `androidboot.q20.stayon=0` | Normal screen time-out. Without the switch a `dev` image keeps the screen on while powered (`1`) and a `standard` image leaves the user's setting alone (`keep`) |
 

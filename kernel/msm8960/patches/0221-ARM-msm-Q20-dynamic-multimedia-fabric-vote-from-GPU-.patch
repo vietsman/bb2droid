@@ -1,0 +1,486 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 23:49:43 +0000
+Subject: [PATCH] ARM: msm: Q20: dynamic multimedia fabric vote from GPU
+ bandwidth
+
+BB10 does not leave the multimedia fabric at one rate.  GSLKernel-A225.so
+gpu3d_perf_level gives 2300 MB/s at 200 and 266.667 MHz and 2700 MB/s at
+400 MHz; libmmpm2_asic_8960.so gBusEfficiency has factors 0 for the 3D
+client mmpm_3dgrp_port0_ebi (group 2), and with the 16-byte MM fabric bus
+those requests are 143750 and 168750 kHz (the RPM limit stays 177780 kHz).
+libmmpm2_asic_8960.so also creates /clk/bus/mmfab and starts it at 27000 kHz.
+
+q20_gpu_scale=on now reports the BB10 bandwidth of each level actually
+programmed (2300 MB/s for the PLL8 192 MHz fallback, 0 at 27 MHz sleep)
+through q20_clk_mmfab_gpu_bw().  board-q20-clkmeas.c keeps the maximum of
+the q20_mmfab= baseline and that vote, or 0 while q20_standby=mmfab rests
+the fabric, and sends one coalesced MM_FABRIC_CLK request from a workqueue:
+clk_set_rate() only records the vote and never sleeps.  echo mmfab and the
+synchronous standby calls share the same manager.  No new RPM, TZ, PMIC or
+SPM write; without q20_mmfab= the vote is a no-op.  Not run on a phone yet.
+---
+ arch/arm/mach-msm/board-q20-clkmeas.c      | 249 +++++++++++++++++++++++++++--
+ arch/arm/mach-msm/board-q20-gpu.c          |  31 +++-
+ arch/arm/mach-msm/include/mach/q20_mmfab.h |  18 +++
+ 3 files changed, 282 insertions(+), 16 deletions(-)
+ create mode 100644 arch/arm/mach-msm/include/mach/q20_mmfab.h
+
+diff --git a/arch/arm/mach-msm/board-q20-clkmeas.c b/arch/arm/mach-msm/board-q20-clkmeas.c
+index e560cb5..927c21b 100644
+--- a/arch/arm/mach-msm/board-q20-clkmeas.c
++++ b/arch/arm/mach-msm/board-q20-clkmeas.c
+@@ -90,6 +90,18 @@
+  * is refused: nothing in this file asks for voltage.  0 withdraws the
+  * request (the fabric goes back to 27 MHz / 8).
+  *
++ * Dynamic fabric vote.  With q20_gpu_scale=on board-q20-gpu.c reports the
++ * BB10 gpu3d_perf_level bandwidth of the new GPU level (2300 MB/s at 200 and
++ * 266.667 MHz, 2700 MB/s at 400 MHz; GSLKernel-A225.so) through
++ * q20_clk_mmfab_gpu_bw().  BB10's fabric client mmpm_3dgrp_port0_ebi has no
++ * efficiency factor (libmmpm2_asic_8960.so gBusEfficiency 0/0) and the
++ * 16-byte MM fabric takes BW / 16 = 143750 or 168750 kHz.  The vote is
++ * coalesced and sent from a workqueue (q20_clk_mmfab_work_fn), never from
++ * clk_set_rate(); the rate is the maximum of the q20_mmfab= baseline and the
++ * GPU vote, and 0 while q20_standby=mmfab rests the fabric.  The GPU's 27 MHz
++ * sleep withdraws its vote, leaving the baseline.  The standby calls stay
++ * synchronous.
++ *
+  * The CPUs, read only.
+  *
+  * No clock driver is registered for the two Kraits; they run on whatever
+@@ -141,6 +153,8 @@
+ #include <linux/uaccess.h>
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
++#include <linux/workqueue.h>
++#include <linux/spinlock.h>
+ 
+ #include <asm/mach-types.h>
+ #include <mach/msm-krait-l2-accessors.h>
+@@ -172,6 +186,7 @@
+ #define RPM_CTX_NOTIFICATION	BIT(30)
+ #define RPM_CTX_REJECTED	BIT(31)
+ #define Q20_MMFAB_MAX_KHZ	177780
++#define Q20_MMFAB_WIDTH_BYTES	16
+ 
+ #define GCC_PDM_CLK_NS		0x2CC0
+ #define GCC_RINGOSC_NS		0x2DC0
+@@ -230,6 +245,33 @@ static struct {
+ 	u32 rpm_last_khz;
+ } q20clk;
+ 
++/*
++ * The multimedia fabric votes: the q20_mmfab= baseline (also set by echo
++ * mmfab), the GPU bandwidth vote of board-q20-gpu.c, and whether
++ * q20_standby=mmfab has the fabric at rest.  q20_mmfab_lock serialises the
++ * RPM requests from the workqueue and the synchronous callers; the spinlock
++ * only protects the numbers, so a GPU rate change never sleeps.
++ */
++static DEFINE_MUTEX(q20_mmfab_lock);
++static DEFINE_SPINLOCK(q20_mmfab_votes_lock);
++static struct {
++	u32 base_khz;
++	u32 gpu_khz;
++	bool rest;
++	u32 applied_khz;
++	bool applied_valid;
++	u32 last_rc;
++} q20_mmfab_votes;
++static void q20_clk_mmfab_work_fn(struct work_struct *work);
++static DECLARE_WORK(q20_mmfab_work, q20_clk_mmfab_work_fn);
++
++static u32 q20_clk_mmfab_target_locked(void)
++{
++	if (q20_mmfab_votes.rest)
++		return 0;
++	return max(q20_mmfab_votes.base_khz, q20_mmfab_votes.gpu_khz);
++}
++
+ /* Wait for bit 25 of RINGOSC_STATUS to be @set.  false: 100 ms passed. */
+ static bool q20_clk_wait(bool set)
+ {
+@@ -441,9 +483,17 @@ static int q20_rpm_take_stale_ack(void)
+ 	return 0;
+ }
+ 
+-static int q20_rpm_mmfab(u32 khz)
++/*
++ * One MM_FABRIC_CLK request.  verbose is the q20_mmfab= / echo mmfab /
++ * standby form: control pages before and after, measurement and the long
++ * line.  The dynamic vote from the workqueue is quiet: no measurement
++ * sleep and only a line when something fails, so a GPU level change costs
++ * one short request and not 20 ms plus dmesg spam.
++ */
++static int q20_rpm_mmfab(u32 khz, bool verbose)
+ {
+-	u32 st0, seq0, hz0, ack_ctx = 0, ack_sel[RPM_SEL_WORDS], ack_val = 0;
++	u32 st0 = 0, seq0 = 0, hz0 = 0;
++	u32 ack_ctx = 0, ack_sel[RPM_SEL_WORDS], ack_val = 0;
+ 	u32 ver[3];
+ 	ktime_t t0, end;
+ 	s64 us = 0;
+@@ -458,13 +508,15 @@ static int q20_rpm_mmfab(u32 khz)
+ 	}
+ 	mutex_lock(&q20clk.lock);
+ 	if (q20clk.rpm_dead) {
+-		pr_err("rpm: an earlier request went wrong; none until the next boot\n");
++		if (verbose)
++			pr_err("rpm: an earlier request went wrong; none until the next boot\n");
+ 		rc = -EIO;
+ 		goto out;
+ 	}
+ 	for (i = 0; i < 3; i++)
+ 		ver[i] = rpm_r(0, i);
+-	q20_rpm_log_ctrl("before");
++	if (verbose)
++		q20_rpm_log_ctrl("before");
+ 	if (ver[0] != 3) {
+ 		pr_err("rpm: version %u.%u.%u, not 3.x: nothing sent\n", ver[0], ver[1], ver[2]);
+ 		rc = -ENODEV;
+@@ -475,10 +527,12 @@ static int q20_rpm_mmfab(u32 khz)
+ 		rc = -EBUSY;
+ 		goto out;
+ 	}
+-	st0 = rpm_r(0, RPM_STATUS_MM_FABRIC);
+-	seq0 = rpm_r(0, RPM_STATUS_SEQUENCE);
+-	q20_clk_measure_locked("mmfab");
+-	hz0 = q20_clk_hz("mmfab");
++	if (verbose) {
++		st0 = rpm_r(0, RPM_STATUS_MM_FABRIC);
++		seq0 = rpm_r(0, RPM_STATUS_SEQUENCE);
++		q20_clk_measure_locked("mmfab");
++		hz0 = q20_clk_hz("mmfab");
++	}
+ 
+ 	q20clk.rpm_requests++;
+ 	q20clk.rpm_last_khz = khz;
+@@ -505,7 +559,8 @@ static int q20_rpm_mmfab(u32 khz)
+ 	if (!ack_ctx) {
+ 		q20clk.rpm_dead = true;
+ 		rc = -ETIMEDOUT;
+-		q20_rpm_log_ctrl("NO ANSWER in 500 ms");
++		if (verbose)
++			q20_rpm_log_ctrl("NO ANSWER in 500 ms");
+ 		goto measure;
+ 	}
+ 	for (i = 0; i < RPM_SEL_WORDS; i++)
+@@ -516,7 +571,8 @@ static int q20_rpm_mmfab(u32 khz)
+ 		/* not the answer to this request: leave it where it is */
+ 		q20clk.rpm_dead = true;
+ 		rc = -EPROTO;
+-		q20_rpm_log_ctrl("UNEXPECTED ANSWER (left in place)");
++		if (verbose)
++			q20_rpm_log_ctrl("UNEXPECTED ANSWER (left in place)");
+ 		goto measure;
+ 	}
+ 	q20_rpm_ack_clear();
+@@ -524,6 +580,11 @@ static int q20_rpm_mmfab(u32 khz)
+ 		rc = -ENOSPC;
+ 
+ measure:
++	if (!verbose) {
++		if (rc)
++			pr_err("rpm: dynamic mmfab %u kHz failed (%d)\n", khz, rc);
++		goto out;
++	}
+ 	msleep(20);
+ 	q20_clk_measure_locked("mmfab");
+ 	pr_info("rpm: mmfab request %u kHz: %s after %lld us (ACK_CTX_0 0x%08x ack value %u); status MM_FABRIC_CLK %u -> %u kHz, SEQUENCE 0x%x -> 0x%x, mmfab measured %u -> %u Hz%s\n",
+@@ -538,6 +599,131 @@ out:
+ 	return rc;
+ }
+ 
++/* q20_mmfab_lock held. */
++static int q20_clk_mmfab_flush_locked(bool verbose)
++{
++	unsigned long flags;
++	u32 target;
++	int rc;
++
++	spin_lock_irqsave(&q20_mmfab_votes_lock, flags);
++	target = q20_clk_mmfab_target_locked();
++	spin_unlock_irqrestore(&q20_mmfab_votes_lock, flags);
++	if (q20clk.rpm_dead) {
++		if (verbose)
++			pr_err("rpm: an earlier request went wrong; none until the next boot\n");
++		return -EIO;
++	}
++	if (q20_mmfab_votes.applied_valid && q20_mmfab_votes.applied_khz == target)
++		return 0;
++	rc = q20_rpm_mmfab(target, verbose);
++	spin_lock_irqsave(&q20_mmfab_votes_lock, flags);
++	q20_mmfab_votes.applied_khz = target;
++	q20_mmfab_votes.applied_valid = true;
++	q20_mmfab_votes.last_rc = rc;
++	spin_unlock_irqrestore(&q20_mmfab_votes_lock, flags);
++	return rc;
++}
++
++/* Synchronous form: q20_mmfab= at boot, q20_standby=mmfab and echo mmfab. */
++static int q20_clk_mmfab_apply_sync(bool verbose)
++{
++	int rc;
++
++	if (!q20clk.rpm_rw)
++		return -EPERM;
++	mutex_lock(&q20_mmfab_lock);
++	rc = q20_clk_mmfab_flush_locked(verbose);
++	mutex_unlock(&q20_mmfab_lock);
++	return rc;
++}
++
++/* echo mmfab <kHz>: a new baseline; the GPU vote, if any, still applies. */
++static int q20_clk_mmfab_manual(u32 khz)
++{
++	unsigned long flags;
++	int rc;
++
++	if (!q20clk.rpm_rw)
++		return -EPERM;
++	if (khz > Q20_MMFAB_MAX_KHZ) {
++		pr_err("rpm: mmfab %u kHz refused: above %u\n", khz, Q20_MMFAB_MAX_KHZ);
++		return -ERANGE;
++	}
++	mutex_lock(&q20_mmfab_lock);
++	spin_lock_irqsave(&q20_mmfab_votes_lock, flags);
++	q20_mmfab_votes.base_khz = khz;
++	q20_mmfab_votes.rest = false;
++	q20_mmfab_votes.applied_valid = false;
++	spin_unlock_irqrestore(&q20_mmfab_votes_lock, flags);
++	rc = q20_clk_mmfab_flush_locked(true);
++	mutex_unlock(&q20_mmfab_lock);
++	return rc;
++}
++
++static void q20_clk_mmfab_work_fn(struct work_struct *work)
++{
++	unsigned long flags;
++	u32 target;
++	int rc;
++
++	for (;;) {
++		mutex_lock(&q20_mmfab_lock);
++		spin_lock_irqsave(&q20_mmfab_votes_lock, flags);
++		target = q20_clk_mmfab_target_locked();
++		if (q20_mmfab_votes.applied_valid &&
++		    q20_mmfab_votes.applied_khz == target) {
++			spin_unlock_irqrestore(&q20_mmfab_votes_lock, flags);
++			mutex_unlock(&q20_mmfab_lock);
++			return;
++		}
++		spin_unlock_irqrestore(&q20_mmfab_votes_lock, flags);
++		if (q20clk.rpm_dead) {
++			mutex_unlock(&q20_mmfab_lock);
++			return;
++		}
++		rc = q20_rpm_mmfab(target, false);
++		spin_lock_irqsave(&q20_mmfab_votes_lock, flags);
++		q20_mmfab_votes.applied_khz = target;
++		q20_mmfab_votes.applied_valid = true;
++		q20_mmfab_votes.last_rc = rc;
++		spin_unlock_irqrestore(&q20_mmfab_votes_lock, flags);
++		mutex_unlock(&q20_mmfab_lock);
++		if (rc)
++			return;
++	}
++}
++
++/*
++ * board-q20-gpu.c: the BB10 GPU bandwidth of the active level in MB/s, 0
++ * when the GPU sleeps.  BW / 16 bytes, rounded up to kHz: 2300 MB/s ->
++ * 143750 kHz, 2700 MB/s -> 168750 kHz.  Atomic context safe: only records
++ * the vote and wakes the workqueue.
++ */
++void q20_clk_mmfab_gpu_bw(unsigned int mbps)
++{
++	unsigned long flags;
++	u64 n, d;
++	u32 khz = 0;
++	bool changed;
++
++	if (!q20clk.rpm_rw)
++		return;
++	if (mbps) {
++		n = (u64)mbps * 1000000ULL;
++		d = (u64)Q20_MMFAB_WIDTH_BYTES * 1000ULL;
++		khz = (u32)div_u64(n + d - 1, d);
++		if (khz > Q20_MMFAB_MAX_KHZ)
++			khz = Q20_MMFAB_MAX_KHZ;
++	}
++	spin_lock_irqsave(&q20_mmfab_votes_lock, flags);
++	changed = q20_mmfab_votes.gpu_khz != khz;
++	q20_mmfab_votes.gpu_khz = khz;
++	spin_unlock_irqrestore(&q20_mmfab_votes_lock, flags);
++	if (changed)
++		schedule_work(&q20_mmfab_work);
++}
++
+ /* ---- /proc/q20_clk ----------------------------------------------------------- */
+ 
+ /* ---- the CPUs' clocks and supplies as BB10 left them (echo cpu) ---------------- */
+@@ -951,6 +1137,24 @@ static int q20_clk_show(struct seq_file *m, void *v)
+ 		   q20clk.rpm_rw ? "allowed (echo mmfab <kHz>)" : "off (q20_mmfab=manual|<kHz>)",
+ 		   q20clk.rpm_requests, q20clk.rpm_last_khz, q20clk.rpm_last_rc,
+ 		   q20clk.rpm_dead ? " DEAD: no further requests until the next boot" : "");
++	{
++		unsigned long flags;
++		u32 base, gpu, applied;
++		bool rest, valid;
++		int last_rc;
++
++		spin_lock_irqsave(&q20_mmfab_votes_lock, flags);
++		base = q20_mmfab_votes.base_khz;
++		gpu = q20_mmfab_votes.gpu_khz;
++		rest = q20_mmfab_votes.rest;
++		applied = q20_mmfab_votes.applied_khz;
++		valid = q20_mmfab_votes.applied_valid;
++		last_rc = q20_mmfab_votes.last_rc;
++		spin_unlock_irqrestore(&q20_mmfab_votes_lock, flags);
++		seq_printf(m, "mmfab votes: base %u kHz, gpu %u kHz, rest %s, applied %u kHz%s, last rc %d\n",
++			   base, gpu, rest ? "yes" : "no", applied,
++			   valid ? "" : " (none yet)", last_rc);
++	}
+ 	if (!q20clk.ran)
+ 		seq_puts(m, "measured: nothing yet (echo all > /proc/q20_clk)\n");
+ 	else
+@@ -1008,7 +1212,7 @@ static ssize_t q20_clk_write(struct file *file, const char __user *buf,
+ 
+ 		if (kstrtoul(strim(name + 6), 10, &khz))
+ 			return -EINVAL;
+-		rc = q20_rpm_mmfab(khz);
++		rc = q20_clk_mmfab_manual(khz);
+ 		return rc ? rc : count;
+ 	}
+ 	if (!strcmp(name, "cpu")) {
+@@ -1099,10 +1303,18 @@ static int __init q20_clk_init(void)
+ 		"read at echo cpu (q20_rail_pmic=on: SSBI, read only)" :
+ 		"not read (q20_rail_pmic=on)");
+ 	pr_info("rpm: mmfab requests %s\n", q20clk.rpm_rw ?
+-		(q20_mmfab_boot_khz ? "allowed, one now" : "allowed (echo mmfab <kHz> > /proc/q20_clk)") :
++		(q20_mmfab_boot_khz ? "allowed, one now, then GPU bus votes" :
++		 "allowed (echo mmfab <kHz> > /proc/q20_clk), then GPU bus votes") :
+ 		"off: request, control pages and the IPC register are not mapped");
+-	if (q20clk.rpm_rw && q20_mmfab_boot_khz)
+-		q20_rpm_mmfab(q20_mmfab_boot_khz);
++	if (q20clk.rpm_rw) {
++		unsigned long flags;
++
++		spin_lock_irqsave(&q20_mmfab_votes_lock, flags);
++		q20_mmfab_votes.base_khz = q20_mmfab_boot_khz;
++		spin_unlock_irqrestore(&q20_mmfab_votes_lock, flags);
++		if (q20_mmfab_boot_khz)
++			q20_clk_mmfab_apply_sync(true);
++	}
+ 	return 0;
+ }
+ late_initcall(q20_clk_init);
+@@ -1119,7 +1331,14 @@ late_initcall(q20_clk_init);
+  */
+ int q20_clk_sb_mmfab(u32 khz)
+ {
+-	return q20_rpm_mmfab(khz);
++	unsigned long flags;
++
++	if (!q20clk.rpm_rw)
++		return -EPERM;
++	spin_lock_irqsave(&q20_mmfab_votes_lock, flags);
++	q20_mmfab_votes.rest = (khz == 0);
++	spin_unlock_irqrestore(&q20_mmfab_votes_lock, flags);
++	return q20_clk_mmfab_apply_sync(true);
+ }
+ 
+ /* The last value asked for (0: none yet); -EPERM without q20_mmfab=, -EIO after a failure. */
+diff --git a/arch/arm/mach-msm/board-q20-gpu.c b/arch/arm/mach-msm/board-q20-gpu.c
+index 4cfe525..3454b45 100644
+--- a/arch/arm/mach-msm/board-q20-gpu.c
++++ b/arch/arm/mach-msm/board-q20-gpu.c
+@@ -161,6 +161,7 @@
+ #include <mach/clk-provider.h>
+ #include <mach/q20_gpu.h>
+ #include <mach/q20_rails.h>
++#include <mach/q20_mmfab.h>
+ #include <mach/q20_standby.h>
+ /* ---- physical addresses (msm_iomap-8960.h, devices-8960.c, devices-iommu.c) */
+ #define Q20_MMCC_PHYS		0x04000000
+@@ -986,11 +987,36 @@ static noinline void q20_gpu_rate_decide(void)
+ }
+ 
+ /*
++ * BB10's gpu3d_perf_level bandwidth (GSLKernel-A225.so): 2300 MB/s at 200
++ * and 266 MHz, 2700 MB/s at 400 MHz.  libmmpm2_asic_8960.so's fabric client
++ * mmpm_3dgrp_port0_ebi (group 2) has bus and memory efficiency factors 0
++ * (gBusEfficiency), and the 16-byte MM fabric takes BW / 16.  A PLL8 192 MHz
++ * fallback runs the 266/400 MHz level's traffic at 2300 MB/s; the 27 MHz
++ * sleep level withdraws the vote and q20_mmfab= stays the floor.
++ */
++static unsigned int q20_gpu_bus_mbps(unsigned long hz)
++{
++	switch (hz) {
++	case Q20_GPU_HZ_400:
++		return 2700;
++	case Q20_GPU_HZ_266:
++	case Q20_GPU_HZ_200:
++	case Q20_GPU_HZ_192:
++		return 2300;
++	default:
++		return 0;
++	}
++}
++
++/*
+  * Runtime GPU clock change from kgsl (its core_clk set_rate).  The caller
+  * holds the kgsl device mutex.  The switch repurposes the other bank while
+  * the clock runs, the same bank swap as clock-8960.c's set_rate_mnd_banked().
+  * If PLL2 is held by another user (the camera) or does not match the
+  * handoff, 192 MHz on PLL8 is used instead and the error is counted.
++ * The fabric bandwidth vote is updated for the rate actually programmed;
++ * q20_clk_mmfab_gpu_bw() only records it and wakes a workqueue, because
++ * this runs under clk_set_rate().
+  */
+ static int q20_gpu_set_runtime_rate(unsigned long hz)
+ {
+@@ -1014,8 +1040,10 @@ static int q20_gpu_set_runtime_rate(unsigned long hz)
+ 	}
+ 	if (q20_gpu_core_running() && q20_gpu_core_at_rate() &&
+ 	    q20_gpu_hz == target->hz && q20_gpu_src == target->src &&
+-	    q20_gpu_md == target->md && q20_gpu_ns_n == target->ns_n)
++	    q20_gpu_md == target->md && q20_gpu_ns_n == target->ns_n) {
++		q20_clk_mmfab_gpu_bw(q20_gpu_bus_mbps(target->hz));
+ 		return 0;
++	}
+ 	q20_gpu_hz = target->hz;
+ 	q20_gpu_src = target->src;
+ 	q20_gpu_md = target->md;
+@@ -1029,6 +1057,7 @@ static int q20_gpu_set_runtime_rate(unsigned long hz)
+ 			pr_err("scale: gfx3d_clk change to %s failed (%d)\n", target->name, rc);
+ 		return rc;
+ 	}
++	q20_clk_mmfab_gpu_bw(q20_gpu_bus_mbps(target->hz));
+ 	q->scale_changes++;
+ 	return 0;
+ }
+diff --git a/arch/arm/mach-msm/include/mach/q20_mmfab.h b/arch/arm/mach-msm/include/mach/q20_mmfab.h
+new file mode 100644
+index 0000000..9585b16
+--- /dev/null
++++ b/arch/arm/mach-msm/include/mach/q20_mmfab.h
+@@ -0,0 +1,18 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Copyright The bb2droid Authors */
++/*
++ * BlackBerry Classic (Q20): the Adreno 225's multimedia fabric bandwidth
++ * vote (board-q20-gpu.c -> board-q20-clkmeas.c's MM_FABRIC_CLK manager).
++ * Without CONFIG_Q20_CLK_MEASURE the vote is a no-op.
++ */
++#ifndef __ARCH_ARM_MACH_MSM_Q20_MMFAB_H
++#define __ARCH_ARM_MACH_MSM_Q20_MMFAB_H
++
++#ifdef CONFIG_Q20_CLK_MEASURE
++/* mbps: BB10 gpu3d_perf_level bandwidth of the active GPU level, 0 asleep. */
++void q20_clk_mmfab_gpu_bw(unsigned int mbps);
++#else
++#define q20_clk_mmfab_gpu_bw(mbps)	((void)0)
++#endif
++
++#endif

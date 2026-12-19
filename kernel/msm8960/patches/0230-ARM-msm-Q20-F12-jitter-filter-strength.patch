@@ -1,0 +1,201 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 23:55:00 +0000
+Subject: [PATCH] ARM: msm: Q20: set the F12 firmware jitter filter strength
+
+The S2716 reports raw coordinates at the rate BB10 left it; Android
+samples them at the display rate and has no touch filter of its own.
+Jitter at rest therefore reaches the applications unchanged.
+
+BB10's libmtouch configures an F12 firmware jitter filter through the
+9-byte F12 control 11 register at control_base + 3: it reads the
+register, replaces byte 8 with its firmware_jitter setting and writes it
+back.  Its default setting is 1, which still leaves visible wobble at
+rest on the Classic.  On the 58807 controller setting 4 suppresses the
+wobble while slow drags still pass through.
+
+The driver now does the same read-modify-write after F01 has woken the
+controller, with a default strength of 4.  The strength can be read and
+changed at run time under /sys/devices/platform/q20-touch/:
+
+  f12_jitter       0..255 (default 4; 0 disables the filter; 1 is BB10's default)
+
+The setting is written again if the chip reports a reset.  There is no
+software coordinate filter; with f12_jitter set to 0 the driver reports
+the controller's coordinates unchanged.
+
+Tests: q20_android_test_defconfig build, check-image.py --android --test,
+check-android-config.py --test, make-atags.py selftest.
+---
+ arch/arm/mach-msm/board-q20-input.c | 110 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++---------
+ 1 file changed, 108 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-input.c b/arch/arm/mach-msm/board-q20-input.c
+--- a/arch/arm/mach-msm/board-q20-input.c
++++ b/arch/arm/mach-msm/board-q20-input.c
+@@ -1904,6 +1904,18 @@
+ static char q20_touch_product[11];
+ static void q20_touch_work_fn(struct work_struct *work);
+ static DECLARE_DELAYED_WORK(q20_touch_work, q20_touch_work_fn);
++
++/*
++ * Controller jitter filter.  BB10's libmtouch programs the 9-byte F12
++ * control 11 register at control_base + 3: it reads the register, replaces
++ * byte 8 with its firmware_jitter setting and writes it back.  On the
++ * Classic's 58807 controller controls 8, 9 and 10 precede control 11, so its
++ * register offset is 3; byte 8 is the jitter filter strength.  The strength
++ * is applied after F01 has woken the controller and is written again if the
++ * chip reports a reset.  0 disables the filter; 1 is BB10's default.
++ */
++static int q20_touch_f12_jitter = 4;
++static int q20_touch_ctrl11_off = -1;
+ 
+ static int __init q20_touch_setup(char *p)
+ {
+@@ -1938,8 +1950,39 @@
+ 	u8 buf[2] = { reg, val };
+ 
+ 	return q20_in_i2c_write(&q20_in_gsbi11, Q20_TOUCH_ADDR, buf, 2);
++}
++
++static int q20_rmi_write_block(u8 reg, const u8 *buf, int len)
++{
++	u8 tmp[16];
++
++	if (len < 0 || len > sizeof(tmp) - 1)
++		return -EINVAL;
++	tmp[0] = reg;
++	memcpy(tmp + 1, buf, len);
++	return q20_in_i2c_write(&q20_in_gsbi11, Q20_TOUCH_ADDR, tmp, len + 1);
+ }
+ 
++/*
++ * Read-modify-write the F12 control 11 register the way BB10's configure
++ * does, changing only byte 8 (the jitter filter strength).
++ */
++static int q20_touch_f12_jitter_set(u8 strength)
++{
++	u8 b[9];
++	int rc;
++
++	if (!q20_touch_f12.present || q20_touch_ctrl11_off < 0)
++		return -ENODEV;
++	rc = q20_rmi_read(q20_touch_f12.ctrl + q20_touch_ctrl11_off, b,
++			  sizeof(b));
++	if (rc)
++		return rc;
++	b[8] = strength;
++	return q20_rmi_write_block(q20_touch_f12.ctrl + q20_touch_ctrl11_off,
++				   b, sizeof(b));
++}
++
+ static void q20_touch_report(int slot, bool down, int x, int y, int z, int w)
+ {
+ 	input_mt_slot(q20_touch_input, slot);
+@@ -2064,12 +2107,19 @@
+ static void q20_touch_f01_event(void)
+ {
+ 	u8 st = 0;
+-	int rc = q20_rmi_read(q20_touch_f01.data, &st, 1), rc2 = 0;
++	int rc = q20_rmi_read(q20_touch_f01.data, &st, 1), rc2 = 0, jrc = 0;
+ 	bool reset = !rc && (st & BIT(7)) && q20_touch_f01_ctrl;
+ 
+ 	q20_touch_f01_events++;
+-	if (reset)
++	if (reset) {
+ 		rc2 = q20_rmi_write(q20_touch_f01.ctrl, q20_touch_f01_ctrl);
++		if (!rc2 && q20_touch_ctrl11_off >= 0) {
++			jrc = q20_touch_f12_jitter_set(q20_touch_f12_jitter);
++			if (jrc)
++				pr_warn("q20: touch: F12 jitter strength %d could not be restored after a reset: %d\n",
++					q20_touch_f12_jitter, jrc);
++		}
++	}
+ 	q20_in_trace("touch F01 status %02x rc %d%s", st, rc,
+ 		     reset ? " (reset seen, configured again)" : "");
+ 	if (q20_touch_log_f01) {
+@@ -2278,6 +2328,14 @@
+ 		return rc;
+ 	off8 = hweight8(q5[1]);
+ 	off23 = off8 + hweight8(q5[2]) + hweight8(q5[3] & 0x7f);
++	/*
++	 * Control registers are addressed by their position among the
++	 * present controls.  Control 11 lies between controls 8 and 15; its
++	 * 9-byte register holds the jitter strength in byte 8.
++	 */
++	q20_touch_ctrl11_off = -1;
++	if (q5[2] & BIT(3))
++		q20_touch_ctrl11_off = off8 + hweight8(q5[2] & 0x07);
+ 	q20_touch_data1_off = q8[1] & 1;
+ 	rc = q20_rmi_read(q20_touch_f12.ctrl + off8, c8, sizeof(c8));
+ 	if (rc)
+@@ -2379,7 +2437,44 @@
+ 		       q20_touch_nopressure ? "not declared (nopressure)" :
+ 		       q20_touch_rawz ? "as the chip gives it (rawz)" :
+ 		       "1 at least while touching", q20_touch_zero_z);
++	len += sprintf(buf + len, "f12_jitter %d\n", q20_touch_f12_jitter);
+ 	return len;
++}
++
++static ssize_t q20_touch_f12_jitter_show(struct device *dev,
++					 struct device_attribute *attr,
++					 char *buf)
++{
++	u8 b[9];
++	int rc;
++
++	if (!q20_touch_f12.present || q20_touch_ctrl11_off < 0)
++		return -ENODEV;
++	mutex_lock(&q20_touch_lock);
++	rc = q20_rmi_read(q20_touch_f12.ctrl + q20_touch_ctrl11_off, b,
++			  sizeof(b));
++	mutex_unlock(&q20_touch_lock);
++	if (rc)
++		return rc;
++	return sprintf(buf, "%u\n", b[8]);
++}
++
++static ssize_t q20_touch_f12_jitter_store(struct device *dev,
++					  struct device_attribute *attr,
++					  const char *buf, size_t count)
++{
++	int v, rc;
++
++	if (kstrtoint(buf, 0, &v) || v < 0 || v > 255)
++		return -EINVAL;
++	mutex_lock(&q20_touch_lock);
++	rc = q20_touch_f12_jitter_set(v);
++	if (!rc)
++		q20_touch_f12_jitter = v;
++	mutex_unlock(&q20_touch_lock);
++	if (rc)
++		return rc;
++	return count;
+ }
+ 
+ /* "x", "y", "xy" or "none": which axes are mirrored from now on. */
+@@ -2395,6 +2490,8 @@
+ static struct device_attribute q20_touch_attrs[] = {
+ 	__ATTR(info, S_IRUGO, q20_touch_info_show, NULL),
+ 	__ATTR(flip, S_IWUSR, NULL, q20_touch_flip_store),
++	__ATTR(f12_jitter, S_IRUGO | S_IWUSR, q20_touch_f12_jitter_show,
++	       q20_touch_f12_jitter_store),
+ };
+ 
+ static struct platform_device q20_touch_device = {
+@@ -2481,6 +2578,15 @@
+ 		pr_err("q20: touch: setting up F01 and the 2D function failed: %d\n",
+ 		       rc);
+ 		return;
++	}
++	if (q20_touch_f12.present && q20_touch_ctrl11_off >= 0) {
++		rc = q20_touch_f12_jitter_set(q20_touch_f12_jitter);
++		if (rc)
++			pr_warn("q20: touch: F12 jitter filter strength %d failed: %d\n",
++				q20_touch_f12_jitter, rc);
++		else
++			pr_info("q20: touch: F12 jitter filter strength %d\n",
++				q20_touch_f12_jitter);
+ 	}
+ 	if (q20_touch_fingers > Q20_TOUCH_FINGERS)
+ 		q20_touch_fingers = Q20_TOUCH_FINGERS;

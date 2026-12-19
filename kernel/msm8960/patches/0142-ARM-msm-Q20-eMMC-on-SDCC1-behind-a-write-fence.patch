@@ -79,7 +79,7 @@ new file mode 100644
 index 00000000..05985f1a
 --- /dev/null
 +++ b/arch/arm/mach-msm/board-q20-emmc.c
-@@ -0,0 +1,762 @@
+@@ -0,0 +1,768 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Copyright The bb2droid Authors */
 +/*
@@ -227,11 +227,15 @@ index 00000000..05985f1a
 +static bool q20_emmc_sealed;
 +static unsigned long q20_emmc_refused, q20_emmc_writes_passed;
 +static u32 q20_emmc_last_refused_op, q20_emmc_last_refused_arg;
++/* The host, for the card's own capacity: the surveyed bound when the card is up. */
++static struct mmc_host *q20_emmc_host;
 +
 +static bool q20_emmc_in_user0(u32 first, u32 count)
 +{
-+	return count && first >= Q20_USER0_FIRST && first < Q20_USER0_END &&
-+	       count <= Q20_USER0_END - first;
++	u32 end = q20_emmc_host && q20_emmc_host->card ?
++		  q20_emmc_host->card->ext_csd.sectors : Q20_USER0_END;
++
++	return count && first >= Q20_USER0_FIRST && first < end && count <= end - first;
 +}
 +
 +/* Called with q20_emmc_lock held. */
@@ -384,6 +388,7 @@ index 00000000..05985f1a
 +	q20_emmc_ops.request = q20_emmc_request;
 +	q20_emmc_orig_ops = mmc->ops;
 +	mmc->ops = &q20_emmc_ops;
++	q20_emmc_host = mmc;
 +	q20_emmc_fenced = true;
 +	pr_info("q20: emmc: %s: write fence in place (caps 0x%lx caps2 0x%lx)\n",
 +		mmc_hostname(mmc), (unsigned long)mmc->caps,
@@ -420,7 +425,8 @@ index 00000000..05985f1a
 +		   q20_emmc_fenced ? "in" : "out", q20_emmc_sealed,
 +		   q20_emmc_allow_n, q20_emmc_refused, q20_emmc_writes_passed,
 +		   q20_emmc_last_refused_op, q20_emmc_last_refused_arg);
-+	seq_printf(m, "user0 %u %u\n", Q20_USER0_FIRST, Q20_USER0_SECTORS);
++	seq_printf(m, "user0 %u %u capacity %u\n", Q20_USER0_FIRST, Q20_USER0_SECTORS,
++		   q20_emmc_host && q20_emmc_host->card ? q20_emmc_host->card->ext_csd.sectors : 0);
 +	for (i = 0; i < q20_emmc_allow_n; i++)
 +		seq_printf(m, "allow %u %u\n", q20_emmc_allow[i].first,
 +			   q20_emmc_allow[i].count);

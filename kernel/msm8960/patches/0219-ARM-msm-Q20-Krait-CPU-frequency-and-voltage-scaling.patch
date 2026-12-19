@@ -1,0 +1,1283 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 09:30:00 +0000
+Subject: [PATCH] ARM: msm: Q20: Krait CPU frequency and voltage scaling (test
+ configuration only)
+
+BB10 scales the Classic with an NPA CPU node: its clock code carries 22 Krait
+frequencies (384..1512 MHz), the fast-PVS core voltage column of
+acpuclock-8960.c for this phone (PVS 3, PTE fuse 0x00030c00, 850 mV at
+384 MHz to 1150 mV at 1512 MHz), an L2 plan of 384 MHz at 384 MHz, 702 MHz
+for 432-810, 810 MHz for 864-972 and 1350 MHz for 1026-1512 MHz, and changes
+the core rail through each core's SAW2 VCTL.  The Linux board has no cpufreq
+driver and stays at the 1512 MHz HFPLLs BB10 left.
+
+Add board-q20-dvfs.c (CONFIG_Q20_DVFS, test configuration only): with
+q20_dvfs=on it first checks the handoff state (AUX_CLK_SEL 3 on both cores
+and the L2, PLL8 running, every online core on its 1512 MHz HFPLL with
+1150 mV or more on SAW2 VCTL, the L2 on its HFPLL) and then registers the
+q20-krait cpufreq driver with those 22 frequencies and BB10's L2 plan, plus
+the read-only /proc/q20_dvfs (root).  Raising a frequency writes the core's
+new SAW2 VCTL first and waits for the PMIC and rail; the core is parked on
+PLL8, its HFPLL L value is written and the PLL enabled (MODE 2, 6, 7) with
+HFPLL/2 selected for 432/486/540 MHz, and the L2 HFPLL is parked and
+reprogrammed to the highest online demand; lowering writes VCTL after the
+clocks.  AVS is stopped before the first VCTL write and the core voltage is
+static from the fast-PVS table.  A read-back that differs stops all changes
+until the next boot; reboot restores 1512 MHz at 1150 mV.  Only SAW2
+VCTL/AVS_CTL, HFPLL MODE/L and L2CPMR are written: no RPM, VDD_DIG/VDD_MEM,
+HFPLL rail, SPM, PLL8 vote or bus vote change.  The test configuration makes
+interactive the default governor; the manual q20_cpufreq= aid stays off while
+q20_dvfs=on.
+
+Not run on a phone yet.  Update check-image.py, check-android-config.py,
+make-atags.py, the boot README, the development command lines and the host
+tests.
+
+Signed-off-by: meowingwhitey <34893750+meowingwhitey@users.noreply.github.com>
+---
+ arch/arm/configs/q20_android_test_defconfig |    3 +
+ arch/arm/mach-msm/Kconfig                   |   15 +
+ arch/arm/mach-msm/Makefile                  |    1 +
+ arch/arm/mach-msm/board-q20-cpufreq.c       |   10 +
+ arch/arm/mach-msm/board-q20-dvfs.c          | 1139 +++++++++++++++++++++++++++
+ 5 files changed, 1168 insertions(+)
+ create mode 100644 arch/arm/mach-msm/board-q20-dvfs.c
+
+diff --git a/arch/arm/configs/q20_android_test_defconfig b/arch/arm/configs/q20_android_test_defconfig
+index f326a72..b664652 100644
+--- a/arch/arm/configs/q20_android_test_defconfig
++++ b/arch/arm/configs/q20_android_test_defconfig
+@@ -70,8 +70,10 @@ CONFIG_SECCOMP=y
+ CONFIG_CC_STACKPROTECTOR=y
+ # CONFIG_CP_ACCESS is not set
+ CONFIG_CPU_FREQ=y
++CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
+ CONFIG_CPU_FREQ_GOV_POWERSAVE=y
+ CONFIG_CPU_FREQ_GOV_INTERACTIVE=y
++CONFIG_CPU_FREQ_DEFAULT_GOV_INTERACTIVE=y
+ CONFIG_CPU_IDLE=y
+ CONFIG_VFP=y
+ CONFIG_NEON=y
+@@ -483,6 +485,7 @@ CONFIG_Q20_TORCH=y
+ CONFIG_Q20_CAMERA_PROBE=y
+ CONFIG_Q20_CAMERA_CAPTURE=y
+ CONFIG_Q20_CPUFREQ_MUX=y
++CONFIG_Q20_DVFS=y
+ CONFIG_Q20_SCREENOFF=y
+ CONFIG_Q20_CHARGE=y
+ CONFIG_Q20_STANDBY=y
+diff --git a/arch/arm/mach-msm/Kconfig b/arch/arm/mach-msm/Kconfig
+index 233592b..3e4969f 100644
+--- a/arch/arm/mach-msm/Kconfig
++++ b/arch/arm/mach-msm/Kconfig
+@@ -1633,6 +1633,21 @@ config Q20_CPUFREQ_MUX
+ 	  CPU clock scaling only: visible only with the test initramfs built
+ 	  in.  See arch/arm/mach-msm/board-q20-cpufreq.c.
+ 
++config Q20_DVFS
++	bool "Q20: Krait CPU frequency and voltage scaling (test aid)"
++	depends on INITRAMFS_SOURCE="/src/q20-initramfs-test/initramfs.list"
++	depends on MACH_BB_CLASSIC && ARCH_MSM8960 && ARCH_MSM_KRAIT && CPU_FREQ
++	help
++	  Builds board-q20-dvfs.c, a cpufreq driver for the Classic's two
++	  Kraits with BB10's 22 frequencies (384..1512 MHz), the fast PVS
++	  core voltages of acpuclock-8960.c, BB10's L2 plan (384, 702, 810
++	  and 1350 MHz) and SAW2 VCTL core voltage changes.  With
++	  q20_dvfs=on on the command line the handoff state is checked and
++	  the driver is registered; /proc/q20_dvfs (root, read only) shows
++	  the state.  No RPM, VDD_DIG/MEM, HFPLL rail, SPM or bus vote is
++	  written.  Visible only with the test initramfs built in.  See
++	  arch/arm/mach-msm/board-q20-dvfs.c.
++
+ config Q20_SCREENOFF
+ 	bool "Q20: slower polls while the screen is blanked (test aid)"
+ 	depends on INITRAMFS_SOURCE="/src/q20-initramfs-test/initramfs.list"
+diff --git a/arch/arm/mach-msm/Makefile b/arch/arm/mach-msm/Makefile
+index 9cfc258..1ecf930 100644
+--- a/arch/arm/mach-msm/Makefile
++++ b/arch/arm/mach-msm/Makefile
+@@ -365,6 +365,7 @@ obj-$(CONFIG_Q20_TORCH) += board-q20-torch.o
+ obj-$(CONFIG_Q20_CAMERA_PROBE) += board-q20-camera.o
+ obj-$(CONFIG_Q20_CAMERA_CAPTURE) += board-q20-camera-capture.o
+ obj-$(CONFIG_Q20_CPUFREQ_MUX) += board-q20-cpufreq.o
++obj-$(CONFIG_Q20_DVFS) += board-q20-dvfs.o
+ obj-$(CONFIG_Q20_SCREENOFF) += board-q20-screenoff.o
+ obj-$(CONFIG_Q20_STANDBY) += board-q20-standby.o
+ obj-$(CONFIG_Q20_MODEM) += board-q20-modem.o board-q20-bamdmux.o
+diff --git a/arch/arm/mach-msm/board-q20-cpufreq.c b/arch/arm/mach-msm/board-q20-cpufreq.c
+index d5cff6a..89f9162 100644
+--- a/arch/arm/mach-msm/board-q20-cpufreq.c
++++ b/arch/arm/mach-msm/board-q20-cpufreq.c
+@@ -84,6 +84,10 @@
+ #include <mach/msm_iomap.h>
+ #include <mach/msm-krait-l2-accessors.h>
+ 
++#ifdef CONFIG_Q20_DVFS
++extern bool q20_dvfs_active;
++#endif
++
+ #define Q20_CF_NCPU		2
+ #define Q20_CF_PRI_SEC		0	/* primary mux: the secondary source */
+ #define Q20_CF_PRI_HFPLL	1
+@@ -573,6 +577,12 @@ static int __init q20_cf_init(void)
+ 
+ 	if (!machine_is_bb_classic())
+ 		return 0;
++#ifdef CONFIG_Q20_DVFS
++	if (q20_dvfs_active) {
++		pr_info("q20: cpufreq: manual mux off: automatic scaling is on (q20_dvfs=on)\n");
++		return 0;
++	}
++#endif
+ 	if (!q20_cf_enabled) {
+ 		pr_info("q20: cpufreq: off (q20_cpufreq=on for the 384/756/1512 MHz switch)\n");
+ 		return 0;
+diff --git a/arch/arm/mach-msm/board-q20-dvfs.c b/arch/arm/mach-msm/board-q20-dvfs.c
+new file mode 100644
+index 0000000..ee05d76
+--- /dev/null
++++ b/arch/arm/mach-msm/board-q20-dvfs.c
+@@ -0,0 +1,1139 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Copyright The bb2droid Authors */
++/*
++ * BlackBerry Classic (Q20): Krait CPU frequency and voltage scaling
++ * (CONFIG_Q20_DVFS, test configuration only).
++ *
++ * BB10 leaves both Kraits at 1512 MHz on their HFPLLs and the L2 at
++ * 1350 MHz, with the core rails at 1150 mV, and scales them from its NPA
++ * CPU policy.  Linux has had no cpufreq driver on this board, so the cores
++ * stayed there.  This file registers a cpufreq driver with BB10's 22 Krait
++ * frequencies (384..1512 MHz in 54 MHz steps) and the fast-PVS core
++ * voltages of acpuclock-8960.c, measured on this phone (PTE fuse
++ * 0x00030c00, PVS 3) and matching BB10's clock table.
++ *
++ *   q20_dvfs=off  (default) nothing is read or written
++ *   q20_dvfs=on   validate the handoff state, register the cpufreq driver
++ *                 and /proc/q20_dvfs (root, read only)
++ *
++ * What a change does, all on the core being changed (smp call):
++ *   1. raising the frequency: write the core's new SAW2 VCTL first and wait
++ *      for the PMIC to report it and for the rail to settle;
++ *   2. park the core on PLL8 (the secondary source, selected by its L2CPMR
++ *      with the secondary mux on AUX: AUX_CLK_SEL 3), program its HFPLL L
++ *      value, enable the HFPLL (MODE 2, 6, 7; L = 0x16..0x38 for 594..1512
++ *      MHz or L = 0x20/0x24/0x28 with HFPLL/2 for 432/486/540 MHz) and
++ *      select the HFPLL or HFPLL/2 on the primary mux; 384 MHz stays on
++ *      PLL8 with the HFPLL off; a change between two HFPLL rates always
++ *      goes through PLL8 first, as acpuclock-krait.c and BB10 do;
++ *   3. L2: the same park/program/enable sequence on the L2 HFPLL, with
++ *      BB10's L2 plan: 384 -> 384 MHz (PLL8), 432-810 -> 702 MHz,
++ *      864-972 -> 810 MHz, 1026-1512 -> 1350 MHz (the highest demand of
++ *      the online cores);
++ *   4. lowering the frequency: write the new VCTL after the clock and L2
++ *      are at their new rates.
++ *
++ * Core voltage is the SAW2 VCTL of that core (the PM8922 S5/S6 FTSMPS,
++ * band 2, 12.5 mV steps: 850 mV = 0x8c .. 1150 mV = 0xa4).  Before the
++ * first write the SAW2 AVS control bit and the core's AVS feedback are
++ * turned off and the voltage is then static from the table: the voltage
++ * column is conservative and CAF supports the same table with hardware
++ * AVS disabled.  The PMIC's other rails (VDD_DIG on SM3, VDD_MEM on L24,
++ * the HFPLL supplies on S8/L23) are left exactly as BB10 set them for the
++ * highest frequency; only lower frequencies are entered, so leaving them
++ * at their 1512 MHz settings is safe.  The bus vote, the RPM, the SPM
++ * sequences, the L2 SPM and the PLL8 vote are not touched; VDD_DIG,
++ * VDD_MEM and the HFPLL rails stay at BB10's maximum-frequency values.
++ *
++ * Nothing is changed unless every handoff check passes:
++ *   - AUX_CLK_SEL of CPU0 (ACC0 0x02088014), CPU1 (ACC1 0x02098014) and
++ *     the L2 (APCS 0x02011028) is 3 (PLL8), and PLL8 is running
++ *     (BB_PLL8_STATUS bit 16; the apps vote in BB_PLL_ENA_SC0 bit 8 is
++ *     read and logged);
++ *   - each online core's L2CPMR primary mux is 1 (HFPLL), the HFPLL/2
++ *     divider bits 7:6 are 0, HFPLL MODE is 7 and L is 0x38 (1512 MHz);
++ *   - its SAW2 VCTL holds a valid FTSMPS band 2 code at 1150 mV or more;
++ *   - the L2's L2CPMR primary mux is 1, its divider bits are 0 and its
++ *     HFPLL MODE is 7.
++ * A CPU that comes online later is checked the same way when its cpufreq
++ * policy is created; if it does not pass, it gets no policy and the driver
++ * stops scaling the other core too.  A read-back that differs stops all
++ * further changes until the next boot, leaving the affected clock parked
++ * on PLL8 at the voltage it had.
++ *
++ * Reboot and power off put every online core back on the 1512 MHz HFPLL
++ * at 1150 mV first.  The cpufreq driver uses CPUFREQ_CONST_LOOPS: udelay,
++ * sched_clock and the clock events run from the TMR block, not the CPU
++ * clock.  The files of board-q20-cpufreq.c (the mux-only test aid) are
++ * only usable with q20_dvfs=off.
++ */
++#define pr_fmt(fmt) "q20: dvfs: " fmt
++
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/module.h>
++#include <linux/cpufreq.h>
++#include <linux/cpu.h>
++#include <linux/cpumask.h>
++#include <linux/smp.h>
++#include <linux/delay.h>
++#include <linux/io.h>
++#include <linux/mutex.h>
++#include <linux/string.h>
++#include <linux/notifier.h>
++#include <linux/reboot.h>
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/sched.h>
++
++#include <asm/mach-types.h>
++#include <mach/msm_iomap.h>
++#include <mach/msm-krait-l2-accessors.h>
++
++#define Q20_DV_NCPU		2
++#define Q20_DV_SC_L2		2
++#define Q20_DV_NSC		3
++
++#define Q20_DV_PRI_SEC		0
++#define Q20_DV_PRI_HFPLL	1
++#define Q20_DV_PRI_HFPLL_DIV2	2
++#define Q20_DV_PRI_MASK		0x3
++#define Q20_DV_SEC_SHIFT	2
++#define Q20_DV_SEC_MASK		(0x3 << Q20_DV_SEC_SHIFT)
++#define Q20_DV_SEC_AUX		2
++#define Q20_DV_SECCLKAGD	BIT(4)
++#define Q20_DV_DIV2_MASK	(0x3 << 6)
++#define Q20_DV_AUX_PLL8		3
++#define Q20_DV_HFPLL_MODE_ON	7
++#define Q20_DV_PLL8_ACTIVE	BIT(16)
++#define Q20_DV_PLL8_VOTE	BIT(8)
++
++#define Q20_DV_SAW_ID		0x04
++#define Q20_DV_SAW_STS0		0x0c
++#define Q20_DV_SAW_STS1		0x10
++#define Q20_DV_SAW_VCTL		0x14
++#define Q20_DV_SAW_AVS_CTL	0x18
++#define Q20_DV_SAW_AVS_EN	BIT(27)
++
++#define Q20_DV_HFPLL_MODE	0x00
++#define Q20_DV_HFPLL_CONFIG	0x04
++#define Q20_DV_HFPLL_L		0x08
++#define Q20_DV_HFPLL_M		0x0c
++#define Q20_DV_HFPLL_N		0x10
++#define Q20_DV_HFPLL_DROOP	0x14
++#define Q20_DV_HFPLL_STATUS	0x1c
++
++#define Q20_DV_L2_AUX_ADDR	(MSM_APCS_GCC_BASE + 0x28)	/* 0x02011028 */
++#define Q20_DV_PLL8_STATUS	(MSM_CLK_CTL_BASE + 0x3158)	/* BB_PLL8_STATUS */
++#define Q20_DV_PLL8_ENA		(MSM_CLK_CTL_BASE + 0x34c0)	/* BB_PLL_ENA_SC0 */
++
++#define Q20_DV_TRANSITION_US	600
++#define Q20_DV_VCTL_TIMEOUT_US	500
++
++struct q20_dv_level {
++	u32 khz;
++	u32 uv;
++	u8 l;
++	u8 pri;		/* 0 = PLL8, 1 = HFPLL, 2 = HFPLL/2 */
++	u8 l2;		/* index in q20_dv_l2 */
++};
++
++/* BB10's 22 CPU frequencies and the fast PVS voltages (acpuclock-8960.c). */
++static const struct q20_dv_level q20_dv_levels[] = {
++	{  384000,  850000, 0x00, Q20_DV_PRI_SEC,       0 },
++	{  432000,  875000, 0x20, Q20_DV_PRI_HFPLL_DIV2, 1 },
++	{  486000,  875000, 0x24, Q20_DV_PRI_HFPLL_DIV2, 1 },
++	{  540000,  900000, 0x28, Q20_DV_PRI_HFPLL_DIV2, 1 },
++	{  594000,  900000, 0x16, Q20_DV_PRI_HFPLL,      1 },
++	{  648000,  925000, 0x18, Q20_DV_PRI_HFPLL,      1 },
++	{  702000,  925000, 0x1a, Q20_DV_PRI_HFPLL,      1 },
++	{  756000,  975000, 0x1c, Q20_DV_PRI_HFPLL,      1 },
++	{  810000,  975000, 0x1e, Q20_DV_PRI_HFPLL,      1 },
++	{  864000, 1000000, 0x20, Q20_DV_PRI_HFPLL,      2 },
++	{  918000, 1000000, 0x22, Q20_DV_PRI_HFPLL,      2 },
++	{  972000, 1025000, 0x24, Q20_DV_PRI_HFPLL,      2 },
++	{ 1026000, 1025000, 0x26, Q20_DV_PRI_HFPLL,      3 },
++	{ 1080000, 1075000, 0x28, Q20_DV_PRI_HFPLL,      3 },
++	{ 1134000, 1075000, 0x2a, Q20_DV_PRI_HFPLL,      3 },
++	{ 1188000, 1100000, 0x2c, Q20_DV_PRI_HFPLL,      3 },
++	{ 1242000, 1100000, 0x2e, Q20_DV_PRI_HFPLL,      3 },
++	{ 1296000, 1125000, 0x30, Q20_DV_PRI_HFPLL,      3 },
++	{ 1350000, 1125000, 0x32, Q20_DV_PRI_HFPLL,      3 },
++	{ 1404000, 1137500, 0x34, Q20_DV_PRI_HFPLL,      3 },
++	{ 1458000, 1137500, 0x36, Q20_DV_PRI_HFPLL,      3 },
++	{ 1512000, 1150000, 0x38, Q20_DV_PRI_HFPLL,      3 },
++};
++#define Q20_DV_NLEVELS	ARRAY_SIZE(q20_dv_levels)
++
++struct q20_dv_l2_level {
++	u32 khz;
++	u8 l;
++	u8 pri;
++};
++
++/* BB10's L2 plan (ClockAppsBSPConfigL2 / coreCpuPlan). */
++static const struct q20_dv_l2_level q20_dv_l2[] = {
++	{  384000, 0x00, Q20_DV_PRI_SEC },
++	{  702000, 0x1a, Q20_DV_PRI_HFPLL },
++	{  810000, 0x1e, Q20_DV_PRI_HFPLL },
++	{ 1350000, 0x32, Q20_DV_PRI_HFPLL },
++};
++#define Q20_DV_NL2	ARRAY_SIZE(q20_dv_l2)
++
++static struct cpufreq_frequency_table q20_dv_freqs[Q20_DV_NLEVELS + 1];
++
++/* The L2 indirect CPMR register of CPU0, CPU1 and the L2. */
++static const u32 q20_dv_cpmr[Q20_DV_NSC] = { 0x4501, 0x5501, 0x0500 };
++
++static bool q20_dvfs_on;
++bool q20_dvfs_active;
++
++static DEFINE_MUTEX(q20_dv_lock);
++
++struct q20_dv_scaler {
++	int pri;
++	u8 l;
++	bool hfpll_on;
++	bool sec_aux;
++};
++
++struct q20_dv_snap {
++	u32 cpmr;
++	u32 aux;
++	u32 hfpll_mode;
++	u32 hfpll_l;
++	u32 hfpll_config;
++	u32 hfpll_m;
++	u32 hfpll_n;
++	u32 hfpll_droop;
++	u32 hfpll_status;
++	u32 saw_id;
++	u32 saw_sts0;
++	u32 saw_sts1;
++	u32 saw_vctl;
++	u32 saw_avs;
++};
++
++static struct {
++	bool dead;
++	bool down;
++	char why[160];
++	unsigned long changes;
++	unsigned long errors;
++	unsigned long rejected;
++	bool cpu_ok[Q20_DV_NCPU];
++	struct q20_dv_scaler sc[Q20_DV_NSC];
++	u32 cur_khz[Q20_DV_NCPU];
++	u32 cur_uv[Q20_DV_NCPU];
++	int l2_idx;		/* index in q20_dv_l2, -1 if unknown */
++	u32 l2_khz;
++} q20_dv;
++
++/* ------------------------------------------------------------------ */
++/* Registers                                                          */
++/* ------------------------------------------------------------------ */
++
++static inline void __iomem *q20_dv_saw(int cpu)
++{
++	return cpu ? MSM_SAW1_BASE : MSM_SAW0_BASE;
++}
++
++static inline void __iomem *q20_dv_hfpll(int id)
++{
++	return MSM_HFPLL_BASE + 0x200 + id * 0x100;
++}
++
++static inline void __iomem *q20_dv_aux_addr(int id)
++{
++	if (id == 0)
++		return MSM_ACC0_BASE + 0x14;
++	if (id == 1)
++		return MSM_ACC1_BASE + 0x14;
++	return Q20_DV_L2_AUX_ADDR;
++}
++
++static inline u8 q20_dv_uv_to_vctl(u32 uv)
++{
++	u32 p;
++
++	if (uv < 700000 || uv > 1400000)
++		return 0;
++	p = (uv - 700000) / 12500;
++	if (p > 0x3f || 700000 + p * 12500 != uv)
++		return 0;
++	return 0x80 | (u8)p;
++}
++
++static inline u32 q20_dv_vctl_to_uv(u32 vctl)
++{
++	u32 p = vctl & 0x3f;
++
++	switch (vctl & 0xc0) {
++	case 0x40:
++		return 350000 + p * 6250;
++	case 0x80:
++		return 700000 + p * 12500;
++	case 0xc0:
++		return 1400000 + p * 50000;
++	default:
++		return 0;
++	}
++}
++
++static int __init q20_dv_setup(char *p)
++{
++	if (p && !strcmp(p, "on"))
++		q20_dvfs_on = true;
++	else if (p && !strcmp(p, "off"))
++		q20_dvfs_on = false;
++	else
++		pr_warn("q20_dvfs=%s ignored: off or on\n", p ? p : "");
++	return 0;
++}
++early_param("q20_dvfs", q20_dv_setup);
++
++/* The only L2 switch writes of this file: the CPMR of one scaler. */
++static noinline void q20_dv_cpmr_set(int id, u32 v)
++{
++	set_l2_indirect_reg(q20_dv_cpmr[id], v);
++}
++
++static noinline u32 q20_dv_cpmr_get(int id)
++{
++	return get_l2_indirect_reg(q20_dv_cpmr[id]);
++}
++
++static void q20_dv_snap_on_cpu(int id, struct q20_dv_snap *s)
++{
++	void __iomem *h = q20_dv_hfpll(id);
++
++	memset(s, 0, sizeof(*s));
++	s->cpmr = q20_dv_cpmr_get(id);
++	s->aux = readl_relaxed(q20_dv_aux_addr(id));
++	s->hfpll_mode = readl_relaxed(h + Q20_DV_HFPLL_MODE);
++	s->hfpll_l = readl_relaxed(h + Q20_DV_HFPLL_L);
++	s->hfpll_config = readl_relaxed(h + Q20_DV_HFPLL_CONFIG);
++	s->hfpll_m = readl_relaxed(h + Q20_DV_HFPLL_M);
++	s->hfpll_n = readl_relaxed(h + Q20_DV_HFPLL_N);
++	s->hfpll_droop = readl_relaxed(h + Q20_DV_HFPLL_DROOP);
++	s->hfpll_status = readl_relaxed(h + Q20_DV_HFPLL_STATUS);
++	if (id < Q20_DV_NCPU) {
++		void __iomem *saw = q20_dv_saw(id);
++
++		s->saw_id = readl_relaxed(saw + Q20_DV_SAW_ID);
++		s->saw_sts0 = readl_relaxed(saw + Q20_DV_SAW_STS0);
++		s->saw_sts1 = readl_relaxed(saw + Q20_DV_SAW_STS1);
++		s->saw_vctl = readl_relaxed(saw + Q20_DV_SAW_VCTL);
++		s->saw_avs = readl_relaxed(saw + Q20_DV_SAW_AVS_CTL);
++	}
++}
++
++struct q20_dv_cpu_op {
++	int id;			/* 0, 1 or 2 (L2) */
++	int cpu;
++	int tgt_index;		/* CPU level index, or L2 index for id 2 */
++	int old_l2;
++	struct q20_dv_snap snap;
++	int rc;
++};
++
++static void q20_dv_snap_ipi(void *arg)
++{
++	struct q20_dv_cpu_op *op = arg;
++
++	if (op->cpu >= 0 && smp_processor_id() != op->cpu) {
++		op->rc = -EXDEV;
++		return;
++	}
++	q20_dv_snap_on_cpu(op->id, &op->snap);
++	op->rc = 0;
++}
++
++static int q20_dv_run_on(int cpu, int id, struct q20_dv_snap *s)
++{
++	struct q20_dv_cpu_op op;
++
++	memset(&op, 0, sizeof(op));
++	op.id = id;
++	op.cpu = cpu;
++	op.rc = -ENODEV;
++	if (smp_call_function_single(cpu, q20_dv_snap_ipi, &op, 1))
++		return -EIO;
++	if (s)
++		*s = op.snap;
++	return op.rc;
++}
++
++static int q20_dv_cpmr_pri(int id, int pri)
++{
++	u32 v = q20_dv_cpmr_get(id);
++
++	v = (v & ~Q20_DV_PRI_MASK) | (pri & Q20_DV_PRI_MASK);
++	q20_dv_cpmr_set(id, v);
++	mb();
++	udelay(1);
++	if ((q20_dv_cpmr_get(id) & Q20_DV_PRI_MASK) != pri)
++		return -EIO;
++	return 0;
++}
++
++static int q20_dv_cpmr_sec_aux(int id)
++{
++	u32 v = q20_dv_cpmr_get(id);
++
++	if (((v >> Q20_DV_SEC_SHIFT) & 0x3) == Q20_DV_SEC_AUX) {
++		q20_dv.sc[id].sec_aux = true;
++		return 0;
++	}
++	if ((v & Q20_DV_PRI_MASK) == Q20_DV_PRI_SEC)
++		return -EBUSY;
++	v |= Q20_DV_SECCLKAGD;
++	q20_dv_cpmr_set(id, v);
++	v = (v & ~Q20_DV_SEC_MASK) | (Q20_DV_SEC_AUX << Q20_DV_SEC_SHIFT);
++	q20_dv_cpmr_set(id, v);
++	v &= ~Q20_DV_SECCLKAGD;
++	q20_dv_cpmr_set(id, v);
++	mb();
++	udelay(1);
++	v = q20_dv_cpmr_get(id);
++	if (((v >> Q20_DV_SEC_SHIFT) & 0x3) != Q20_DV_SEC_AUX ||
++	    (v & Q20_DV_SECCLKAGD))
++		return -EIO;
++	q20_dv.sc[id].sec_aux = true;
++	return 0;
++}
++
++static int q20_dv_hfpll_off(int id)
++{
++	void __iomem *h = q20_dv_hfpll(id);
++
++	writel_relaxed(0, h + Q20_DV_HFPLL_MODE);
++	mb();
++	if ((readl_relaxed(h + Q20_DV_HFPLL_MODE) & 0x7) != 0)
++		return -EIO;
++	q20_dv.sc[id].hfpll_on = false;
++	return 0;
++}
++
++static int q20_dv_hfpll_on(int id, u8 l)
++{
++	void __iomem *h = q20_dv_hfpll(id);
++
++	writel_relaxed(l & 0x7f, h + Q20_DV_HFPLL_L);
++	mb();
++	/* Same sequence as hfpll_enable() in acpuclock-krait.c. */
++	writel_relaxed(0x2, h + Q20_DV_HFPLL_MODE);
++	mb();
++	udelay(10);
++	writel_relaxed(0x6, h + Q20_DV_HFPLL_MODE);
++	mb();
++	udelay(60);
++	writel_relaxed(0x7, h + Q20_DV_HFPLL_MODE);
++	mb();
++	if ((readl_relaxed(h + Q20_DV_HFPLL_MODE) & 0x7) != Q20_DV_HFPLL_MODE_ON)
++		return -EIO;
++	if ((readl_relaxed(h + Q20_DV_HFPLL_L) & 0x7f) != (l & 0x7f))
++		return -EIO;
++	q20_dv.sc[id].hfpll_on = true;
++	q20_dv.sc[id].l = l & 0x7f;
++	return 0;
++}
++
++/* Change one scaler's clock; runs on its core (CPU0 for the L2). */
++static int q20_dv_switch_scaler(int id, int tgt_pri, u8 tgt_l)
++{
++	struct q20_dv_scaler *s = &q20_dv.sc[id];
++	int rc;
++
++	if (tgt_pri == Q20_DV_PRI_SEC) {
++		if (s->pri == Q20_DV_PRI_SEC && !s->hfpll_on) {
++			s->l = 0;
++			return 0;
++		}
++		rc = q20_dv_cpmr_sec_aux(id);
++		if (rc)
++			return rc;
++		if (s->pri != Q20_DV_PRI_SEC) {
++			rc = q20_dv_cpmr_pri(id, Q20_DV_PRI_SEC);
++			if (rc)
++				return rc;
++			s->pri = Q20_DV_PRI_SEC;
++		}
++		if (s->hfpll_on)
++			return q20_dv_hfpll_off(id);
++		s->l = 0;
++		return 0;
++	}
++
++	if (s->pri == tgt_pri && s->hfpll_on && s->l == (tgt_l & 0x7f))
++		return 0;
++
++	if (s->pri != Q20_DV_PRI_SEC) {
++		rc = q20_dv_cpmr_sec_aux(id);
++		if (rc)
++			return rc;
++		rc = q20_dv_cpmr_pri(id, Q20_DV_PRI_SEC);
++		if (rc)
++			return rc;
++		s->pri = Q20_DV_PRI_SEC;
++	}
++	if (s->hfpll_on) {
++		rc = q20_dv_hfpll_off(id);
++		if (rc)
++			return rc;
++	}
++	s->pri = Q20_DV_PRI_SEC;
++	rc = q20_dv_hfpll_on(id, tgt_l);
++	if (rc)
++		return rc;
++	rc = q20_dv_cpmr_pri(id, tgt_pri);
++	if (rc) {
++		/* Back to the always-on source; the caller marks the driver dead. */
++		q20_dv_cpmr_pri(id, Q20_DV_PRI_SEC);
++		s->pri = Q20_DV_PRI_SEC;
++		return rc;
++	}
++	s->pri = tgt_pri;
++	return 0;
++}
++
++/* Stop AVS and set one core's SAW2 VCTL; runs on that core. */
++static int q20_dv_set_core_voltage(int cpu, u32 uv, u32 *old_uv)
++{
++	void __iomem *saw = q20_dv_saw(cpu);
++	u32 vctl = readl_relaxed(saw + Q20_DV_SAW_VCTL);
++	u32 avs = readl_relaxed(saw + Q20_DV_SAW_AVS_CTL);
++	u8 code = q20_dv_uv_to_vctl(uv);
++	u32 cur_uv = q20_dv_vctl_to_uv(vctl);
++	u32 timeout;
++	int i;
++
++	if (!code)
++		return -EINVAL;
++	if (old_uv)
++		*old_uv = cur_uv;
++
++	/* Same as avs_disable_local(): clear AVSCSR and stop the SAW AVS FSM. */
++	asm volatile("mcr p15, 7, %0, c15, c1, 7\n\tisb" : : "r" (0));
++	if (avs & Q20_DV_SAW_AVS_EN) {
++		writel_relaxed(avs & ~Q20_DV_SAW_AVS_EN,
++			       saw + Q20_DV_SAW_AVS_CTL);
++		mb();
++	}
++
++	if ((vctl & 0xff) == code)
++		return 0;
++
++	writel_relaxed((vctl & ~0xff) | code, saw + Q20_DV_SAW_VCTL);
++	mb();
++	timeout = Q20_DV_VCTL_TIMEOUT_US;
++	for (i = 0; i < (int)timeout; i++) {
++		u32 sts0 = readl_relaxed(saw + Q20_DV_SAW_STS0);
++		u32 sts1 = readl_relaxed(saw + Q20_DV_SAW_STS1);
++
++		if (((sts0 >> 10) & 0x3) == 0 && (sts1 & 0xff) == code)
++			break;
++		udelay(1);
++	}
++	if (i == (int)timeout)
++		return -ETIMEDOUT;
++	if ((readl_relaxed(saw + Q20_DV_SAW_VCTL) & 0xff) != code)
++		return -EIO;
++
++	if (cur_uv && uv > cur_uv)
++		udelay((uv - cur_uv) / 1000 + 100);
++	return 0;
++}
++
++static int q20_dv_find_level(u32 khz)
++{
++	int i;
++
++	for (i = 0; i < (int)Q20_DV_NLEVELS; i++)
++		if (q20_dv_levels[i].khz == khz)
++			return i;
++	return -EINVAL;
++}
++
++
++/* Highest L2 demand of the online, validated cores; runs on a target core. */
++static int q20_dv_update_l2(void)
++{
++	int i, want = 0;
++
++	for (i = 0; i < Q20_DV_NCPU; i++) {
++		int idx;
++
++		if (!q20_dv.cpu_ok[i] || !cpu_online(i))
++			continue;
++		idx = q20_dv_find_level(q20_dv.cur_khz[i]);
++		if (idx >= 0 && q20_dv_levels[idx].l2 > want)
++			want = q20_dv_levels[idx].l2;
++	}
++	if (q20_dv.l2_idx == want && q20_dv.sc[Q20_DV_SC_L2].pri ==
++	    q20_dv_l2[want].pri &&
++	    (q20_dv_l2[want].pri == Q20_DV_PRI_SEC ||
++	     q20_dv.sc[Q20_DV_SC_L2].l == q20_dv_l2[want].l))
++		return 0;
++
++	if (!(readl_relaxed(Q20_DV_PLL8_STATUS) & Q20_DV_PLL8_ACTIVE))
++		return -EPERM;
++	{
++		int rc = q20_dv_switch_scaler(Q20_DV_SC_L2,
++					      q20_dv_l2[want].pri,
++					      q20_dv_l2[want].l);
++		if (rc)
++			return rc;
++	}
++	q20_dv.l2_idx = want;
++	q20_dv.l2_khz = q20_dv_l2[want].khz;
++	return 0;
++}
++
++/* One CPU frequency change; runs on that CPU with interrupts off. */
++static void q20_dv_set_rate_ipi(void *arg)
++{
++	struct q20_dv_cpu_op *op = arg;
++	int cpu = op->cpu;
++	const struct q20_dv_level *tgt = &q20_dv_levels[op->tgt_index];
++	int rc;
++
++	if (smp_processor_id() != cpu) {
++		op->rc = -EXDEV;
++		return;
++	}
++
++	if (tgt->uv > q20_dv.cur_uv[cpu]) {
++		rc = q20_dv_set_core_voltage(cpu, tgt->uv, NULL);
++		if (rc) {
++			op->rc = rc;
++			return;
++		}
++		q20_dv.cur_uv[cpu] = tgt->uv;
++	}
++
++	rc = q20_dv_switch_scaler(cpu, tgt->pri, tgt->l);
++	if (rc) {
++		op->rc = rc;
++		return;
++	}
++	{
++		u32 old_khz = q20_dv.cur_khz[cpu];
++
++		q20_dv.cur_khz[cpu] = tgt->khz;
++		rc = q20_dv_update_l2();
++		if (rc) {
++			q20_dv.cur_khz[cpu] = old_khz;
++			op->rc = rc;
++			return;
++		}
++	}
++
++	if (tgt->uv < q20_dv.cur_uv[cpu]) {
++		rc = q20_dv_set_core_voltage(cpu, tgt->uv, NULL);
++		if (rc) {
++			op->rc = rc;
++			return;
++		}
++		q20_dv.cur_uv[cpu] = tgt->uv;
++	}
++	op->rc = 0;
++}
++
++static int q20_dv_set_rate_locked(int cpu, u32 khz)
++{
++	struct q20_dv_cpu_op op;
++	int idx = q20_dv_find_level(khz);
++	int rc;
++
++	if (idx < 0)
++		return -EINVAL;
++	if (!q20_dvfs_active || q20_dv.dead || q20_dv.down) {
++		q20_dv.rejected++;
++		return -EIO;
++	}
++	if (cpu < 0 || cpu >= Q20_DV_NCPU || !q20_dv.cpu_ok[cpu] ||
++	    !cpu_online(cpu)) {
++		q20_dv.rejected++;
++		return -EINVAL;
++	}
++	if (khz == q20_dv.cur_khz[cpu])
++		return 0;
++
++	memset(&op, 0, sizeof(op));
++	op.id = cpu;
++	op.cpu = cpu;
++	op.tgt_index = idx;
++	op.rc = -ENODEV;
++	rc = smp_call_function_single(cpu, q20_dv_set_rate_ipi, &op, 1);
++	if (!rc)
++		rc = op.rc;
++	if (rc) {
++		if (rc != -EXDEV) {
++			q20_dv.dead = true;
++			q20_dv.errors++;
++			snprintf(q20_dv.why, sizeof(q20_dv.why),
++				 "cpu%d %u -> %u kHz: error %d; no change until the next boot",
++				 cpu, q20_dv.cur_khz[cpu], khz, rc);
++			pr_err("q20: %s\n", q20_dv.why);
++		}
++		return rc;
++	}
++	q20_dv.changes++;
++	return 0;
++}
++
++/* ------------------------------------------------------------------ */
++/* Handoff validation                                                 */
++/* ------------------------------------------------------------------ */
++
++static int q20_dv_check_scaler_snap(int id, const struct q20_dv_snap *s,
++				    bool check_core)
++{
++	u32 pri = s->cpmr & Q20_DV_PRI_MASK;
++	u32 mode = s->hfpll_mode & 0x7;
++	u32 l = s->hfpll_l & 0x7f;
++
++	if ((s->aux & 0x3) != Q20_DV_AUX_PLL8) {
++		snprintf(q20_dv.why, sizeof(q20_dv.why),
++			 "%s AUX_CLK_SEL 0x%x, not 3 (PLL8)",
++			 id == Q20_DV_SC_L2 ? "l2" : (id ? "cpu1" : "cpu0"),
++			 s->aux);
++		return -EPERM;
++	}
++	if (pri != Q20_DV_PRI_HFPLL) {
++		snprintf(q20_dv.why, sizeof(q20_dv.why),
++			 "%s CPMR 0x%08x primary %u, not 1 (HFPLL)",
++			 id == Q20_DV_SC_L2 ? "l2" : (id ? "cpu1" : "cpu0"),
++			 s->cpmr, pri);
++		return -EPERM;
++	}
++	if (s->cpmr & Q20_DV_DIV2_MASK) {
++		snprintf(q20_dv.why, sizeof(q20_dv.why),
++			 "%s CPMR 0x%08x HFPLL/2 divider bits not 0",
++			 id == Q20_DV_SC_L2 ? "l2" : (id ? "cpu1" : "cpu0"),
++			 s->cpmr);
++		return -EPERM;
++	}
++	if (mode != Q20_DV_HFPLL_MODE_ON) {
++		snprintf(q20_dv.why, sizeof(q20_dv.why),
++			 "%s HFPLL MODE 0x%x, not 7",
++			 id == Q20_DV_SC_L2 ? "l2" : (id ? "cpu1" : "cpu0"),
++			 s->hfpll_mode);
++		return -EPERM;
++	}
++	if (check_core) {
++		u32 uv = q20_dv_vctl_to_uv(s->saw_vctl);
++
++		if (l != 0x38) {
++			snprintf(q20_dv.why, sizeof(q20_dv.why),
++				 "cpu%d HFPLL L 0x%x, not 0x38 (1512 MHz)",
++				 id, l);
++			return -EPERM;
++		}
++		if ((s->saw_vctl & 0xc0) != 0x80 || uv < 1150000) {
++			snprintf(q20_dv.why, sizeof(q20_dv.why),
++				 "cpu%d SAW2 VCTL 0x%02x (%u uV), not band 2 at 1150 mV or more",
++				 id, s->saw_vctl & 0xff, uv);
++			return -EPERM;
++		}
++	}
++	return 0;
++}
++
++static int q20_dv_validate_cpu_locked(int cpu)
++{
++	struct q20_dv_snap s;
++	int rc;
++
++	if (cpu < 0 || cpu >= Q20_DV_NCPU || !cpu_online(cpu))
++		return -ENODEV;
++	rc = q20_dv_run_on(cpu, cpu, &s);
++	if (rc)
++		return rc;
++	rc = q20_dv_check_scaler_snap(cpu, &s, true);
++	if (rc)
++		return rc;
++	q20_dv.cpu_ok[cpu] = true;
++	q20_dv.sc[cpu].pri = s.cpmr & Q20_DV_PRI_MASK;
++	q20_dv.sc[cpu].l = s.hfpll_l & 0x7f;
++	q20_dv.sc[cpu].hfpll_on = true;
++	q20_dv.sc[cpu].sec_aux =
++		(((s.cpmr >> Q20_DV_SEC_SHIFT) & 0x3) == Q20_DV_SEC_AUX);
++	q20_dv.cur_khz[cpu] = 1512000;
++	q20_dv.cur_uv[cpu] = q20_dv_vctl_to_uv(s.saw_vctl);
++	pr_info("cpu%d: 1512000 kHz, VCTL 0x%x (%u uV), HFPLL L 0x%x config 0x%x M %u N %u droop 0x%x, CPMR 0x%x\n",
++		cpu, s.saw_vctl & 0xff, q20_dv.cur_uv[cpu], s.hfpll_l & 0x7f,
++		s.hfpll_config, s.hfpll_m, s.hfpll_n, s.hfpll_droop,
++		s.cpmr);
++	return 0;
++}
++
++static int q20_dv_validate_l2_locked(void)
++{
++	struct q20_dv_snap s;
++	u8 l;
++	int rc, pri, idx;
++
++	rc = q20_dv_run_on(0, Q20_DV_SC_L2, &s);
++	if (rc)
++		return rc;
++	rc = q20_dv_check_scaler_snap(Q20_DV_SC_L2, &s, false);
++	if (rc)
++		return rc;
++	q20_dv.sc[Q20_DV_SC_L2].pri = s.cpmr & Q20_DV_PRI_MASK;
++	q20_dv.sc[Q20_DV_SC_L2].l = s.hfpll_l & 0x7f;
++	q20_dv.sc[Q20_DV_SC_L2].hfpll_on = true;
++	q20_dv.sc[Q20_DV_SC_L2].sec_aux =
++		(((s.cpmr >> Q20_DV_SEC_SHIFT) & 0x3) == Q20_DV_SEC_AUX);
++	l = s.hfpll_l & 0x7f;
++	pri = s.cpmr & Q20_DV_PRI_MASK;
++	idx = -1;
++	if (pri == Q20_DV_PRI_HFPLL && l == 0x32)
++		idx = 3;
++	else if (pri == Q20_DV_PRI_HFPLL && l == 0x1e)
++		idx = 2;
++	else if (pri == Q20_DV_PRI_HFPLL && l == 0x1a)
++		idx = 1;
++	else if (pri == Q20_DV_PRI_SEC)
++		idx = 0;
++	q20_dv.l2_idx = idx;
++	q20_dv.l2_khz = idx >= 0 ? q20_dv_l2[idx].khz : 0;
++	pr_info("l2: L2CPMR 0x%x primary %u HFPLL MODE 0x%x L 0x%x config 0x%x M %u N %u droop 0x%x, %u kHz\n",
++		s.cpmr, pri, s.hfpll_mode, l, s.hfpll_config, s.hfpll_m,
++		s.hfpll_n, s.hfpll_droop, q20_dv.l2_khz);
++	return 0;
++}
++
++/* ------------------------------------------------------------------ */
++/* cpufreq driver                                                     */
++/* ------------------------------------------------------------------ */
++
++static unsigned int q20_dv_cpufreq_get(unsigned int cpu)
++{
++	if (cpu >= Q20_DV_NCPU || !q20_dv.cpu_ok[cpu])
++		return 0;
++	return q20_dv.cur_khz[cpu];
++}
++
++static int q20_dv_cpufreq_verify(struct cpufreq_policy *policy)
++{
++	cpufreq_verify_within_limits(policy, policy->cpuinfo.min_freq,
++				     policy->cpuinfo.max_freq);
++	return 0;
++}
++
++static int q20_dv_cpufreq_target(struct cpufreq_policy *policy,
++				 unsigned int target_freq,
++				 unsigned int relation)
++{
++	struct cpufreq_frequency_table *table = q20_dv_freqs;
++	struct cpufreq_freqs freqs;
++	struct sched_param param = { .sched_priority = MAX_RT_PRIO - 1 };
++	unsigned int index;
++	u32 new_khz, old_khz;
++	int cpu = policy->cpu;
++	int rc, saved_policy = -EINVAL, saved_prio = 0;
++
++	if (cpu < 0 || cpu >= Q20_DV_NCPU)
++		return -EINVAL;
++	mutex_lock(&q20_dv_lock);
++	if (q20_dv.dead || q20_dv.down) {
++		q20_dv.rejected++;
++		mutex_unlock(&q20_dv_lock);
++		return -EIO;
++	}
++	rc = cpufreq_frequency_table_target(policy, table, target_freq,
++					    relation, &index);
++	if (rc) {
++		mutex_unlock(&q20_dv_lock);
++		return rc;
++	}
++	new_khz = table[index].frequency;
++	old_khz = q20_dv.cur_khz[cpu];
++	if (new_khz == old_khz) {
++		mutex_unlock(&q20_dv_lock);
++		return 0;
++	}
++	freqs.old = old_khz;
++	freqs.new = new_khz;
++	freqs.cpu = cpu;
++
++	/*
++	 * Keep the caller from being preempted while the clock rises
++	 * (the same reason as set_cpu_freq() in cpufreq.c).
++	 */
++	if (new_khz > old_khz && current->policy != SCHED_FIFO) {
++		saved_policy = current->policy;
++		saved_prio = current->rt_priority;
++		sched_setscheduler_nocheck(current, SCHED_FIFO, &param);
++	}
++	cpufreq_notify_transition(&freqs, CPUFREQ_PRECHANGE);
++	rc = q20_dv_set_rate_locked(cpu, new_khz);
++	if (!rc)
++		cpufreq_notify_transition(&freqs, CPUFREQ_POSTCHANGE);
++	if (new_khz > old_khz && saved_policy >= 0) {
++		param.sched_priority = saved_prio;
++		sched_setscheduler_nocheck(current, saved_policy, &param);
++	}
++	mutex_unlock(&q20_dv_lock);
++	return rc;
++}
++
++static int q20_dv_cpufreq_init(struct cpufreq_policy *policy)
++{
++	int cpu = policy->cpu;
++	int rc = 0;
++
++	if (cpu < 0 || cpu >= Q20_DV_NCPU || !q20_dvfs_active)
++		return -ENODEV;
++	mutex_lock(&q20_dv_lock);
++	if (!q20_dv.cpu_ok[cpu]) {
++		rc = q20_dv_validate_cpu_locked(cpu);
++		if (rc) {
++			/* Stop scaling the other core: its L2 vote would miss this one. */
++			if (!q20_dv.dead) {
++				char oldwhy[sizeof(q20_dv.why)];
++
++				strlcpy(oldwhy, q20_dv.why, sizeof(oldwhy));
++				q20_dv.dead = true;
++				snprintf(q20_dv.why, sizeof(q20_dv.why),
++					 "cpu%d came online with an unexpected handoff state: %s",
++					 cpu, oldwhy);
++				pr_err("q20: %s\n", q20_dv.why);
++			}
++			mutex_unlock(&q20_dv_lock);
++			return -ENODEV;
++		}
++		rc = q20_dv_update_l2();
++		if (rc) {
++			q20_dv.dead = true;
++			snprintf(q20_dv.why, sizeof(q20_dv.why),
++				 "cpu%d L2 update failed: %d", cpu, rc);
++			mutex_unlock(&q20_dv_lock);
++			return -ENODEV;
++		}
++	}
++	rc = cpufreq_frequency_table_cpuinfo(policy, q20_dv_freqs);
++	if (rc) {
++		mutex_unlock(&q20_dv_lock);
++		return rc;
++	}
++	policy->cur = q20_dv.cur_khz[cpu];
++	policy->cpuinfo.transition_latency =
++		Q20_DV_TRANSITION_US * NSEC_PER_USEC;
++	mutex_unlock(&q20_dv_lock);
++	return 0;
++}
++
++static int q20_dv_cpufreq_suspend(struct cpufreq_policy *policy)
++{
++	return 0;
++}
++
++static int q20_dv_cpufreq_resume(struct cpufreq_policy *policy)
++{
++	return 0;
++}
++
++static struct freq_attr *q20_dv_freq_attr[] = {
++	&cpufreq_freq_attr_scaling_available_freqs,
++	NULL,
++};
++
++static struct cpufreq_driver q20_dv_cpufreq_driver = {
++	.owner		= THIS_MODULE,
++	.name		= "q20-krait",
++	.flags		= CPUFREQ_STICKY | CPUFREQ_CONST_LOOPS,
++	.init		= q20_dv_cpufreq_init,
++	.verify		= q20_dv_cpufreq_verify,
++	.target		= q20_dv_cpufreq_target,
++	.get		= q20_dv_cpufreq_get,
++	.suspend	= q20_dv_cpufreq_suspend,
++	.resume		= q20_dv_cpufreq_resume,
++	.attr		= q20_dv_freq_attr,
++};
++
++/* ------------------------------------------------------------------ */
++/* Reboot                                                             */
++/* ------------------------------------------------------------------ */
++
++static int q20_dv_reboot_event(struct notifier_block *nb, unsigned long ev,
++			       void *p)
++{
++	int cpu;
++
++	mutex_lock(&q20_dv_lock);
++	if (q20_dvfs_active && !q20_dv.dead) {
++		for (cpu = 0; cpu < Q20_DV_NCPU; cpu++) {
++			if (q20_dv.cpu_ok[cpu] && cpu_online(cpu) &&
++			    q20_dv.cur_khz[cpu] != 1512000)
++				q20_dv_set_rate_locked(cpu, 1512000);
++		}
++	}
++	q20_dv.down = true;
++	mutex_unlock(&q20_dv_lock);
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block q20_dv_reboot_nb = {
++	.notifier_call = q20_dv_reboot_event,
++	.priority = INT_MAX,
++};
++
++/* ------------------------------------------------------------------ */
++/* /proc/q20_dvfs (root, read only)                                   */
++/* ------------------------------------------------------------------ */
++
++static int q20_dv_proc_show(struct seq_file *m, void *v)
++{
++	int cpu;
++
++	mutex_lock(&q20_dv_lock);
++	seq_printf(m, "state: %s\n",
++		   !q20_dvfs_active ? "off" :
++		   q20_dv.dead ? "stopped until the next boot" :
++		   q20_dv.down ? "reboot or power off under way" :
++		   "scaling");
++	seq_printf(m, "last: %s\n", q20_dv.why[0] ? q20_dv.why : "-");
++	seq_printf(m, "changes %lu errors %lu refused %lu\n",
++		   q20_dv.changes, q20_dv.errors, q20_dv.rejected);
++	for (cpu = 0; cpu < Q20_DV_NCPU; cpu++) {
++		struct q20_dv_snap s;
++		int rc;
++
++		if (!q20_dv.cpu_ok[cpu]) {
++			seq_printf(m, "cpu%d: not validated (%s)\n", cpu,
++				   cpu_online(cpu) ? "online" : "offline");
++			continue;
++		}
++		if (!cpu_online(cpu)) {
++			seq_printf(m, "cpu%d: offline, last %u kHz %u uV\n",
++				   cpu, q20_dv.cur_khz[cpu],
++				   q20_dv.cur_uv[cpu]);
++			continue;
++		}
++		rc = q20_dv_run_on(cpu, cpu, &s);
++		if (rc) {
++			seq_printf(m, "cpu%d: %u kHz, snapshot failed (%d)\n",
++				   cpu, q20_dv.cur_khz[cpu], rc);
++			continue;
++		}
++		seq_printf(m, "cpu%d: %u kHz %u uV (VCTL 0x%02x, STS1 0x%02x, AVS 0x%08x), L2CPMR 0x%08x, HFPLL mode 0x%x L 0x%x, AUX 0x%x\n",
++			   cpu, q20_dv.cur_khz[cpu], q20_dv.cur_uv[cpu],
++			   s.saw_vctl & 0xff, s.saw_sts1 & 0xff, s.saw_avs,
++			   s.cpmr, s.hfpll_mode & 0x7, s.hfpll_l & 0x7f,
++			   s.aux);
++	}
++	{
++		struct q20_dv_snap s;
++		int rc = cpu_online(0) ? q20_dv_run_on(0, Q20_DV_SC_L2, &s) : -ENODEV;
++
++		if (rc)
++			seq_printf(m, "l2: snapshot failed (%d)\n", rc);
++		else
++			seq_printf(m, "l2: %u kHz, L2CPMR 0x%08x, HFPLL mode 0x%x L 0x%x, AUX 0x%x\n",
++				   q20_dv.l2_khz, s.cpmr, s.hfpll_mode & 0x7,
++				   s.hfpll_l & 0x7f, s.aux);
++	}
++	seq_printf(m, "pll8: BB_PLL8_STATUS 0x%08x, BB_PLL_ENA_SC0 0x%08x\n",
++		   readl_relaxed(Q20_DV_PLL8_STATUS),
++		   readl_relaxed(Q20_DV_PLL8_ENA));
++	mutex_unlock(&q20_dv_lock);
++	return 0;
++}
++
++static int q20_dv_proc_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, q20_dv_proc_show, NULL);
++}
++
++static const struct file_operations q20_dv_proc_fops = {
++	.owner = THIS_MODULE,
++	.open = q20_dv_proc_open,
++	.read = seq_read,
++	.llseek = seq_lseek,
++	.release = single_release,
++};
++
++/* ------------------------------------------------------------------ */
++/* Init                                                               */
++/* ------------------------------------------------------------------ */
++
++static int __init q20_dv_init(void)
++{
++	u32 pll8;
++	int cpu, i, rc;
++
++	if (!machine_is_bb_classic())
++		return 0;
++
++	if (!q20_dvfs_on) {
++		pr_info("off (q20_dvfs=on for automatic Krait frequency and voltage scaling)\n");
++		return 0;
++	}
++
++	if (num_possible_cpus() > Q20_DV_NCPU)
++		return 0;
++
++	for (i = 0; i < (int)Q20_DV_NLEVELS; i++) {
++		q20_dv_freqs[i].index = i;
++		q20_dv_freqs[i].frequency = q20_dv_levels[i].khz;
++	}
++	q20_dv_freqs[Q20_DV_NLEVELS].index = Q20_DV_NLEVELS;
++	q20_dv_freqs[Q20_DV_NLEVELS].frequency = CPUFREQ_TABLE_END;
++
++	mutex_lock(&q20_dv_lock);
++	pll8 = readl_relaxed(Q20_DV_PLL8_STATUS);
++	if (!(pll8 & Q20_DV_PLL8_ACTIVE)) {
++		snprintf(q20_dv.why, sizeof(q20_dv.why),
++			 "PLL8 not running (BB_PLL8_STATUS 0x%08x, BB_PLL_ENA_SC0 0x%08x)",
++			 pll8, readl_relaxed(Q20_DV_PLL8_ENA));
++		pr_err("refused: %s\n", q20_dv.why);
++		mutex_unlock(&q20_dv_lock);
++		return 0;
++	}
++	rc = q20_dv_validate_l2_locked();
++	if (rc) {
++		pr_err("refused: %s (%d)\n", q20_dv.why, rc);
++		mutex_unlock(&q20_dv_lock);
++		return 0;
++	}
++	for_each_online_cpu(cpu) {
++		rc = q20_dv_validate_cpu_locked(cpu);
++		if (rc) {
++			pr_err("refused: %s (%d)\n", q20_dv.why, rc);
++			mutex_unlock(&q20_dv_lock);
++			return 0;
++		}
++	}
++	if (!q20_dv.cpu_ok[0]) {
++		pr_err("refused: CPU0 was not validated\n");
++		mutex_unlock(&q20_dv_lock);
++		return 0;
++	}
++	q20_dv.why[0] = 0;
++	for_each_possible_cpu(cpu)
++		cpufreq_frequency_table_get_attr(q20_dv_freqs, cpu);
++	q20_dvfs_active = true;
++	mutex_unlock(&q20_dv_lock);
++
++	rc = cpufreq_register_driver(&q20_dv_cpufreq_driver);
++	if (rc) {
++		mutex_lock(&q20_dv_lock);
++		q20_dvfs_active = false;
++		snprintf(q20_dv.why, sizeof(q20_dv.why),
++			 "cpufreq_register_driver failed: %d", rc);
++		pr_err("%s\n", q20_dv.why);
++		mutex_unlock(&q20_dv_lock);
++		return 0;
++	}
++
++	register_reboot_notifier(&q20_dv_reboot_nb);
++	if (!proc_create("q20_dvfs", S_IRUSR, NULL, &q20_dv_proc_fops))
++		pr_err("no /proc/q20_dvfs\n");
++	pr_info("on: %u frequencies 384000..1512000 kHz, fast PVS; cpufreq driver q20-krait registered\n",
++		(unsigned int)Q20_DV_NLEVELS);
++	return 0;
++}
++device_initcall(q20_dv_init);
+-- 
+2.7.4
+

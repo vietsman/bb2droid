@@ -10,7 +10,8 @@
 // With Q20_HARNESS_INTERACTIVE set, the fixed list is replaced by commands read from standard input, one
 // a line, once the radio is up (the SMS and call tests drive the simulated modem's indications and the
 // requests in turn): calls, dial <number> [clir], answer, hangup <id>, hangup_waiting,
-// hangup_foreground, last_fail, dtmf <c>, dtmf_start <c>, dtmf_stop, mute, set_mute <n>,
+// hangup_foreground, last_fail, dtmf <c>, dtmf_start <c>, dtmf_stop, setup <apn>, deactivate <cid>,
+// ims_reg, mute, set_mute <n>,
 // send_sms <smsc hex or -> <pdu hex>, send_sms_more <smsc or -> <pdu>, ack <1|0> [cause], smsc,
 // set_smsc <address>, end. Each command prints its RESP line, then "DONE <command>"; "end" shuts the
 // library down and exits.
@@ -90,9 +91,9 @@ static void on_complete(RIL_Token t, RIL_Errno e, void *r, size_t len)
         case RIL_REQUEST_DATA_CALL_LIST: {
             RIL_Data_Call_Response_v11 *d = r;
             for (size_t i = 0; i < len / sizeof(*d); i++)
-                printf(" status=%d retry=%d cid=%d active=%d type=%s ifname=%s addresses=%s dnses=%s gateways=%s mtu=%d",
+                printf(" status=%d retry=%d cid=%d active=%d type=%s ifname=%s addresses=%s dnses=%s gateways=%s pcscf=%s mtu=%d",
                        d[i].status, d[i].suggestedRetryTime, d[i].cid, d[i].active, d[i].type, d[i].ifname,
-                       d[i].addresses, d[i].dnses, d[i].gateways, d[i].mtu);
+                       d[i].addresses, d[i].dnses, d[i].gateways, d[i].pcscf, d[i].mtu);
             break;
         }
         case RIL_REQUEST_QUERY_NETWORK_SELECTION_MODE:
@@ -101,6 +102,9 @@ static void on_complete(RIL_Token t, RIL_Errno e, void *r, size_t len)
         case RIL_REQUEST_VOICE_RADIO_TECH:
         case RIL_REQUEST_GET_MUTE:
             printf(" int=%d", *(int *)r);
+            break;
+        case RIL_REQUEST_IMS_REGISTRATION_STATE:
+            printf(" reg=%d tech=%d", ((int *)r)[0], ((int *)r)[1]);
             break;
         case RIL_REQUEST_GET_SMSC_ADDRESS:
             printf(" value=%s", (char *)r);
@@ -211,6 +215,14 @@ static void interactive(void)
             req("dtmf_start", RIL_REQUEST_DTMF_START, a, sizeof(char *));
         } else if (strcmp(cmd, "dtmf_stop") == 0) {
             req("dtmf_stop", RIL_REQUEST_DTMF_STOP, NULL, 0);
+        } else if (strcmp(cmd, "setup") == 0) {
+            char *setup[7] = { (char *)"16", (char *)"0", a, (char *)"", (char *)"", (char *)"0", (char *)"IP" };
+            req("setup", RIL_REQUEST_SETUP_DATA_CALL, setup, sizeof(setup));
+        } else if (strcmp(cmd, "deactivate") == 0) {
+            char *deact[2] = { a, (char *)"0" };
+            req("deactivate", RIL_REQUEST_DEACTIVATE_DATA_CALL, deact, sizeof(deact));
+        } else if (strcmp(cmd, "ims_reg") == 0) {
+            req("ims_registration", RIL_REQUEST_IMS_REGISTRATION_STATE, NULL, 0);
         } else if (strcmp(cmd, "mute") == 0) {
             req("mute", RIL_REQUEST_GET_MUTE, NULL, 0);
         } else if (strcmp(cmd, "set_mute") == 0) {
@@ -325,8 +337,11 @@ int main(int argc, char **argv)
     char *other[7] = { (char *)"16", (char *)"1", (char *)"other.example", (char *)"", (char *)"", (char *)"0",
                        (char *)"IP" };
     req("setup_data_call_other_apn", RIL_REQUEST_SETUP_DATA_CALL, other, sizeof(other));
+    req("data_call_list_two", RIL_REQUEST_DATA_CALL_LIST, NULL, 0);
     char *deact[2] = { (char *)"1", (char *)"0" };
     req("deactivate", RIL_REQUEST_DEACTIVATE_DATA_CALL, deact, sizeof(deact));
+    char *deact2[2] = { (char *)"2", (char *)"0" };
+    req("deactivate_second", RIL_REQUEST_DEACTIVATE_DATA_CALL, deact2, sizeof(deact2));
     req("data_call_list_after", RIL_REQUEST_DATA_CALL_LIST, NULL, 0);
     // Q20_HARNESS_RELEASE: the library's properties file (Q20_RIL_PROPS); "setprop vendor.q20.ril.data on"
     // happens here, between the first setups and the concurrent ones.

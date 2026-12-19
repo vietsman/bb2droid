@@ -2,7 +2,7 @@
 <!-- Copyright The bb2droid Authors -->
 # Boot chooser app
 
-The BB10 app of the boot chooser: the **Boot Chooser** icon on the BB10 home screen. It is a full-screen
+The BB10 app of the boot chooser: the **Android Switcher** icon on the BB10 home screen. It is a full-screen
 native app that shows what the boot chooser is doing and lets the user start Android, run a rehearsal,
 cancel, change the boot settings and pick a system when the boot chooser asks at boot.
 

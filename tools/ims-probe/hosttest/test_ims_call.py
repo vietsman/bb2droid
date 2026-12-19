@@ -12,9 +12,11 @@ WORKDIR receives the host build and the scratch files (under call/). No phone, n
 import os
 import re
 import signal
+import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import unittest
 
@@ -691,6 +693,60 @@ class CallTest(unittest.TestCase):
         blocks, good, median, ms = self.compare('speech', 16000, self.played_wav())
         self.assertGreaterEqual(good, 5)
         self.assertGreater(median, 0.85)
+
+    def pcm_socket(self, rate, codec):
+        # pcm_socket: the sound goes to the Android side over a Unix socket, not to the card - the
+        # header line first, then S16 mono 20 ms frames both ways; no control is touched.
+        path = '/tmp/pcm-%d.sock' % os.getpid()       # short: a Unix socket path is limited to ~100 bytes
+        if os.path.exists(path):
+            os.unlink(path)
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(path)
+        srv.listen(1)
+        got = {'head': None, 'down': 0}
+        frame = sound('speech', rate)[:rate // 50 * 2]     # 20 ms
+
+        def peer():
+            srv.settimeout(30)
+            conn, _ = srv.accept()
+            f = conn.makefile('rwb', buffering=0)
+            got['head'] = f.readline().decode()
+            for _ in range(60):
+                f.write(frame)                      # what the microphone would give
+                data = f.read(rate // 50 * 2)        # 20 ms of the other side
+                if not data:
+                    break
+                got['down'] += len(data)
+            conn.close()
+
+        t = threading.Thread(target=peer, daemon=True)
+        t.start()
+        try:
+            out = self.call('-l', '5', '-a', '-f', self.settings('pcm_socket=' + path, rate=rate), codec=codec)
+        finally:
+            t.join(5)
+            srv.close()
+            os.unlink(path)
+        self.lines_in(out, 'IMSC audio pcm=connected rate=%d' % rate, 'IMSC RESULT rc=0 ok')
+        self.assertEqual(got['head'], 'pcm rate=%d channels=1 frame_ms=20 format=s16le\n' % rate)
+        self.assertGreater(got['down'], 0)
+        self.assertGreater(self.numbers(out, 'audio capture=pcm frames')['frames'], 0)
+        self.assertFalse(os.path.exists(self.ctl_log))          # the card was never opened
+
+    def test_outgoing_preconditions(self):
+        # The network asks for preconditions in its reliable 183: after the PRACK the caller sends
+        # an UPDATE saying its local resources are there; the callee then alerts and answers.
+        out = self.call('-l', '5', call='precond')
+        self.assertRegex(out, r'IMSC preconditions update=sent bytes=\d+\n')
+        self.lines_in(out, 'IMSC preconditions status=200 word=ok', 'IMSC preconditions update=ok',
+                      'IMSC RESULT rc=0 ok')
+        self.assertEqual(self.pcscf.updates, 1)          # the precondition one only: no timer refresh
+
+    def test_pcm_socket_instead_of_the_card(self):
+        self.pcm_socket(16000, 'wb')
+
+    def test_pcm_socket_narrowband(self):
+        self.pcm_socket(8000, 'nb')
 
     def test_live_48_khz_two_channels_and_a_control_changed_by_another_program(self):
         conf = self.settings('playback_rate=48000', 'capture_rate=48000', 'playback_channels=2', 'capture_channels=2',

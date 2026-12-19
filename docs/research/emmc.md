@@ -6,10 +6,11 @@
 > tools and raw results point to that repository at that commit. Where bb2droid's own
 > documentation says otherwise, bb2droid's is the newer finding.
 
-> **CLASSICNA note (this fork's phone).** The phone this fork runs on reports **30535680**
-> sectors and user0 at **2883584+27652096**. The code, installer and tests use those values.
-> The layout below is the original CLASSICROW research; the CLASSICROW chip has 30777344
-> sectors and user0 27893760.
+> **The geometry is read from the phone.** `bb10/emmc-map` asks the QNX block driver for
+> user0's first sector and size, and on Android `q20-emmc-init` reads the whole user area from
+> `/sys/block/mmcblk0/size`; the tools use those values, not a board constant. The layout below
+> is one measured example (CLASSICROW: 30777344 sectors, user0 27893760); a CLASSICNA phone
+> reports 30535680 and user0 27652096. Nothing in the code is tied to either.
 
 # eMMC
 

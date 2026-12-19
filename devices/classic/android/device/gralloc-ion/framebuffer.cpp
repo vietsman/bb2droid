@@ -43,12 +43,12 @@
  *                       it off until the composer service restarts.
  *
  *   debug.q20.fb.flip   -1 (default): 1 when androidboot.q20.gfx=adreno, else 0
- *                        1: a buffer from one of q20fb's scan-out heaps (gralloc.cpp; the handle
- *                          has no PRIV_FLAGS_NONCONTIGUOUS_MEM) is not copied: Q20FB_IOC_FLIP makes
- *                          MDP read it in place. The ioctl returns when the frame before it has
- *                          left the panel link, so the buffer that frame showed is free again by
- *                          the time SurfaceFlinger draws the next one. Any other buffer, and any
- *                          buffer the kernel refuses, is copied as described above.
+ *                        1: an ION buffer (gralloc.cpp) is not copied: Q20FB_IOC_FLIP makes MDP
+ *                          read it in place; with q20_display_iommu=on on the kernel command
+ *                          line even a scattered system-heap buffer. The ioctl returns when the
+ *                          frame before it has left the panel link, so the buffer that frame
+ *                          showed is free again by the time SurfaceFlinger draws the next one.
+ *                          A buffer the kernel refuses with EINVAL is copied as described above.
  *                        0: always copy
  *                       ENOTTY (a kernel without the ioctl, or board_q20_display.flip=0) switches
  *                       it off until the composer service restarts.
@@ -99,8 +99,9 @@ struct fb_context_t {
     bool invalidate;
     int push;            // 0 off, 1 synchronous, 2 asynchronous
     int pushFailRun;
-    bool flip;           // try Q20FB_IOC_FLIP for scan-out buffers
+    bool flip;           // try Q20FB_IOC_FLIP for ION buffers
     int flipFailRun;
+    uint32_t flipRefused;   // buffers the kernel refused with EINVAL (copied)
     uint32_t posts;
     uint64_t waitUs, copyUs, pushUs;   // since the last statistics line
     uint64_t flipUs;
@@ -169,7 +170,6 @@ static int fb_post(struct framebuffer_device_t* dev, buffer_handle_t buffer)
     bool flipped = false;
     if (ctx->flip && ctx->push &&
         (hnd->flags & private_handle_t::PRIV_FLAGS_USES_ION) &&
-        !(hnd->flags & private_handle_t::PRIV_FLAGS_NONCONTIGUOUS_MEM) &&
         hnd->format != HAL_PIXEL_FORMAT_BGRA_8888) {
         struct q20fb_flip f;
         f.fd = hnd->fd;
@@ -183,6 +183,12 @@ static int fb_post(struct framebuffer_device_t* dev, buffer_handle_t buffer)
             ALOGW("fb_post: q20fb has no Q20FB_IOC_FLIP (older kernel or board_q20_display.flip=0). "
                   "Frames are copied");
             ctx->flip = false;
+        } else if (errno == EINVAL) {
+            // Not a buffer the kernel can show in place (no display IOMMU for
+            // a scattered one): copy this frame, but keep flipping the others.
+            if (ctx->flipRefused++ == 0)
+                ALOGW("fb_post: Q20FB_IOC_FLIP refused this buffer (scattered, and no "
+                      "q20_display_iommu=on?); it is copied");
         } else if (++ctx->flipFailRun >= 5) {
             ALOGE("fb_post: Q20FB_IOC_FLIP failed five times in a row (%s). Frames are copied "
                   "until this service restarts", strerror(errno));

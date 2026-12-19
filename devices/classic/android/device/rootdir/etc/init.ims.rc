@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The bb2droid Authors
+#
+# IMS (dev telephony flavour): imsd is the IMS stack the Q20 IMS service
+# (org.bb2droid.ims, devices/classic/android/ims-service) drives over its control
+# socket. This file defines the service; it is disabled because one input it
+# needs is not in the image yet:
+#   - /vendor/bin/imsd comes from local/imsd when it exists (tools/ims-probe/build.sh
+#     builds it with the NDK; install-device-tree.sh copies it, the module imsd
+#     installs it).
+#   - /data/misc/radio/qmi-ims.env: the IMS data call's settings.  The RIL
+#     writes them when Android's IMS PDN (its second data call, on
+#     /dev/smdcntl1 and rmnet1) comes up - STATE, IFACE, IPV4, MTU, DNS4,
+#     GATEWAY4, PCSCF4 - and STATE=down when it goes; qmi-query can write
+#     the same file with the carrier's IMS APN instead.
+# With both in place: setprop ctl.start imsd
+#
+# root: it opens the modem's QMUX device (root 0600 for smdcntl2), the sound
+# card and its own socket. SELinux domains are for when SELinux enforces.
+
+service imsd /vendor/bin/imsd -d /dev/smdcntl2 -e /data/misc/radio/qmi-ims.env -i rmnet1 -u /dev/socket/imsd
+    class late_start
+    user root
+    group root radio inet audio net_bt_admin
+    socket imsd stream 660 radio radio
+    disabled

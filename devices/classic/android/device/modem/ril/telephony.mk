@@ -13,5 +13,18 @@
 PRODUCT_PACKAGES += \
     libq20-ril
 
+# Q20 IMS (devices/classic/android/ims-service): the ImsService telephony binds to for VoLTE,
+# pointed at by config_ims_mmtel_package in the dev overlay (overlay-telephony-dev). Platform
+# signed and privileged: /system/priv-app.
+PRODUCT_PACKAGES += \
+    Q20ImsService
+
+# The IMS daemon (tools/ims-probe builds it with the NDK; install-device-tree.sh copies it to
+# imsd/ when local/imsd exists). Its init service is disabled until its settings file is there.
+ifneq ($(wildcard $(LOCAL_PATH)/imsd/imsd),)
+PRODUCT_PACKAGES += \
+    imsd
+endif
+
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.telephony.gsm.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.gsm.xml

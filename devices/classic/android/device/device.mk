@@ -554,6 +554,10 @@ endif
 # ---------------------------------------------------------------------------
 ifeq ($(Q20_WITH_TELEPHONY),true)
 $(call inherit-product, $(LOCAL_PATH)/modem/ril/telephony.mk)
+# The IMS daemon's service definition (rootdir/etc/init.ims.rc: disabled until its binary and
+# settings file are in the image; see the file).
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/rootdir/etc/init.ims.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.ims.rc
 endif
 # The dev flavour with telephony: config_voice_capable and config_sms_capable true
 # (overlay-telephony-dev/), put first so that it wins over overlay/ (false). Here, not in telephony.mk:

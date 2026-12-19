@@ -31,7 +31,8 @@ It checks three things.
   C. Are the test aids of q20_android_test_defconfig off: the built-in initramfs (its /init opens a
      root shell on the USB serial port), /dev/mem, the input event log, user.* attributes on tmpfs, the
      codec probe over SLIMbus, WFI after the SPM check (q20_idle=), the torch on GSBI8 (q20_torch=), the
-     camera power and ID probe (q20_cam=), the Krait clock switch (q20_cpufreq=), slower polls while
+     camera power and ID probe (q20_cam=), the Krait CPU DVFS driver (q20_dvfs=), the Krait clock
+     switch (q20_cpufreq=), slower polls while
      blanked (q20_screenoff=); and
      is the kernel log restricted. With --test these items are only listed, as the differences the
      test configuration has on purpose.
@@ -209,10 +210,10 @@ REQUIRED = [
     (REQ, 'cfg', 'Q20_INPUT', 'y', 'keyboard, touch screen, trackpad, backlights (board-q20-input.c)'),
     (REQ, 'cfg', 'I2C_QUP', 'y', 'the I2C buses of the touch screen, trackpad, gauge and sensors'),
     (REC, 'cfg', 'Q20_SMP', 'y', 'the second core (platsmp-q20.c, q20_smp=boot)'),
-    (REC, 'cfg', 'Q20_GPU', 'y', 'Adreno 225 (board-q20-gpu.c, q20_gpu=kgsl). Without it only androidboot.q20.gfx=sw works'),
+    (REC, 'cfg', 'Q20_GPU', 'y', 'Adreno 225 (board-q20-gpu.c, q20_gpu=kgsl, q20_gpu_scale=on levels). Without it only androidboot.q20.gfx=sw works'),
     (REC, 'cfg', 'MSM_KGSL', 'y', '/dev/kgsl-3d0 for the Adreno user-space driver'),
     (REC, 'cfg', 'EXTRA_FIRMWARE', r'^".*a225_pm4\.fw.*"$', 'the GPU microcode is built in (the Android images do not carry it)'),
-    (REC, 'cfg', 'Q20_CLK_MEASURE', 'y', 'q20_mmfab=: the multimedia fabric clock the display and the GPU need'),
+    (REC, 'cfg', 'Q20_CLK_MEASURE', 'y', 'q20_mmfab=: the multimedia fabric clock the display and the GPU need, with the dynamic GPU bandwidth vote (patch 0149)'),
     (REC, 'cfg', 'Q20_BATT', 'y', 'battery gauge, charger state, thermal shutdown (board-q20-batt.c)'),
     (REC, 'cfg', 'Q20_VIB', 'y', 'vibrator (board-q20-vib.c)'),
     (REC, 'cfg', 'Q20_SENSORS', 'y', 'accelerometer, gyroscope, magnetometer, light, proximity, holster (board-q20-sensors.c)'),
@@ -292,6 +293,9 @@ TEST_AIDS = [
     ('Q20_CPUFREQ_MUX', 'n', 'y', 'the Krait clock switch (q20_cpufreq=, board-q20-cpufreq.c, patch 0102): with q20_cpufreq=on, "echo 384|756|1512" '
                                   'to /proc/q20_cpufreq moves every core between PLL8, HFPLL/2 and the HFPLL with its L2CPMR mux fields alone '
                                   '(no voltage, PLL, RPM or SPM write). Not run on a phone yet'),
+    ('Q20_DVFS', 'n', 'y', 'the Krait CPU frequency and voltage scaling driver (q20_dvfs=, board-q20-dvfs.c): with q20_dvfs=on, all 22 BB10 '
+                       'frequencies (384..1512 MHz) with the fast PVS core voltages, BB10\'s L2 plan and SAW2 VCTL core voltage writes; '
+                       'no RPM, VDD_DIG/MEM, HFPLL rail, SPM or bus vote write. Not run on a phone yet'),
     ('Q20_SCREENOFF', 'n', 'y', 'slower polls while the backlight is at 0 (q20_screenoff=, board-q20-screenoff.c, patch 0103): keypad 40 ms with '
                                 'the matrix every 200 ms, no display refresh frame, holster 500 ms, USB watch and TSENS 10 s, gauge 60 s; '
                                 'the watchdog pets unchanged. Not run on a phone yet'),
@@ -377,9 +381,19 @@ def main():
     print('\n== B. Forbidden items')
     for name, note in FORBIDDEN_CFG:
         val = cfg.get('CONFIG_' + name, 'n')
+        if test and name == 'USB_EHCI_MSM':
+            # q20_usb_host=on (patch 0153) builds the host controller; the host
+            # role is off at run time unless switched.
+            row('note', 'OK' if val == 'n' else 'enabled', 'CONFIG_%s=%s' % (name, val),
+                'built for q20_usb_host=on; host role off by default')
+            continue
         row(FORBID, 'OK' if val == 'n' else 'enabled', 'CONFIG_%s=%s' % (name, val), note)
     for pat, note in FORBIDDEN_SYM + ([] if test else FORBIDDEN_SYM_RELEASE):
         found = sorted(s for s in syms if re.match(pat, s))
+        if test and note == 'USB host drivers':
+            row('note', 'OK' if not found else 'present', note,
+                'no symbol' if not found else ', '.join(found[:6]) + ' (built for q20_usb_host=on)')
+            continue
         row(FORBID, 'OK' if not found else 'present', note, 'no symbol' if not found else ', '.join(found[:6]))
     # CXO vote: msm_xo.c is built in because other drivers need it (MSM_XO=y), but USB must not call it.
     # Whether it does is checked by the call graph of check-image.py --android. Here only the presence

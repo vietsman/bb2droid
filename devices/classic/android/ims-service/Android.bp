@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The bb2droid Authors
+//
+// Q20 IMS: the ImsService of the Classic (org.bb2droid.ims). Platform APIs (ImsService and
+// MmTelFeature are @SystemApi), platform-signed, privileged. No image carries it yet: it is
+// installed as a system app first (build.sh makes the APK).
+
+android_app {
+    name: "Q20ImsService",
+    srcs: ["src/**/*.java"],
+    manifest: "AndroidManifest.xml",
+    platform_apis: true,
+    certificate: "platform",
+    privileged: true,
+    optimize: {
+        enabled: false,
+    },
+}

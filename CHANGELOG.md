@@ -20,6 +20,49 @@ are in UTC.
   BB10 mode inventory (13 LPRs, 21 modes, 16 recipes) with host tests for each module, and the
   `q20pmd` daemon (dry run by default). The reconstruction and port plan are in
   `docs/powermgr-port.md`.
+- Q20 touch jitter (`f12_jitter`): the F12 firmware jitter filter strength is set to 4
+  after the controller is configured, and again after a chip reset, instead of the 1
+  BB10 leaves; `/sys/devices/platform/q20-touch/f12_jitter` shows and changes it
+  (0 disables the filter). Measured on a Classic: a held finger's residual wobble is
+  about 0.7 px RMS at 1 and 0 at 4 and 8 (720 px screen); the F12 control 20 report
+  thresholds only lower the report rate. See `docs/research/touch-f12-jitter.md`; the
+  kernel patch is 0158.
+- Q20 IMS service (`org.bb2droid.ims`, `devices/classic/android/ims-service`): the Android
+  ImsService that reads imsd's registration over its control socket, offers voice over LTE
+  while registered and places its calls through imsd; with it, the RIL's second data call
+  (the IMS PDN: a second WDS client and rmnet interface, `-j`) and its IMS registration
+  state from the same socket. No image carries the app yet (its README has the wiring);
+  host-tested only, not run on a phone.
+- Q20 camera through the VFE SMMU (`q20_camera_iommu`, test kernel): capture buffers become
+  scattered pages mapped at I/O virtual addresses instead of contiguous CMA blocks, so
+  full-resolution rear stills are no longer limited by the CMA area. On by default where the
+  capture driver is built; `q20_camera_iommu=off` keeps the CMA path. Host-built only, not run
+  on a phone.
+- Q20 camera ISP (`isp` variant of the capture driver, test kernel): the VFE's demosaic,
+  white balance, colour correction and RGB-to-YUV blocks are programmed from the register
+  values BB10 uses (read from the VFE on a Classic) and write YUV422, instead of the CPU
+  converting the Bayer frames. On by default; `echo var isp 0` turns it off. Host-built only,
+  not run on a phone.
+- Q20 Camera Test video recording (`V`/`5`): silent H.264 MP4 clips into the app's own Movies
+  folder, recorded through a MediaRecorder surface next to the preview. Host-built only, not
+  run on a phone.
+- Q20 USB host mode (`q20_usb_host`, test kernel): the OTG transceiver can switch to host
+  from debugfs, the EHCI host controller is registered and VBUS is switched on TLMM 98 (no ID
+  pin, so all board revisions). The PMIC LDO of BB10's path is not driven. On by default there
+  (`=off` turns it off); not yet run on a phone.
+- Q20 GPU IOMMU (`q20_gpu_iommu`): with `kgsl.mmutype=iommu` the Adreno 225 runs behind the
+  GFX3D SMMU that BB10 uses, with per-process page tables. On by default (`=off` turns it
+  off); not yet run on a phone.
+- Q20 display IOMMU (`q20_display_iommu`): the MDP SMMUs are registered, the four 4 MiB
+  scan-out carveouts are dropped (gralloc uses the system heap) and flipped buffers are mapped
+  into the MDP domain. On by default (`=off` keeps the carveouts); not yet run on a phone.
+- Q20 GPU frequency scaling (`q20_gpu_scale=on`): the Adreno 225 runs BB10's 200, 266.667 and
+  400 MHz PLL2 levels (266.667/200 at VDD_DIG nominal, plus 400 at high), starting at 266 MHz,
+  with a kgsl busy/idle policy and a 27 MHz PXO sleep rate; the boot configurations carry the
+  switch instead of the fixed 192 MHz `q20_gpu_mhz=192`.  The multimedia fabric rate follows the
+  GPU level from BB10's 2300/2300/2700 MB/s bandwidths (143750/168750 kHz on the 16-byte bus,
+  coalesced on a workqueue; `q20_mmfab=` stays the floor and `q20_standby=mmfab` can still rest
+  it).  Not yet run on a phone.
 
 - Q20 Camera Test (`tools/camera-test-app`, `org.bb2droid.camtest`), in every image as
   `/vendor/app/Q20CamTest`: a camera test app for the square screen and the keyboard. It shows
@@ -257,6 +300,17 @@ are in UTC.
 
 ### Changed
 
+- One release is for one storage. `assemble.py --storage sd|emmc` replaces the four `--emmc-*`
+  options, and the roles are the same for both: `boot.bundle`, `vendor.img` and the shared
+  `system.img`. An eMMC release carries `emmc-map` as its only extra role
+  (`installer/lib/release.py`), and the installer refuses a release of the other storage.
+- Hardware values come from the phone instead of a compiled-in board variant: `emmc-map` uses
+  the partition entry of the driver (`--offset` is only a default for a driver that reports
+  none), `q20-emmc-init` checks the map against the device size it reads, the kernel's write
+  fence is bounded by the card capacity, and the installer records the Wi-Fi calibration file
+  that BB10 itself links in `/var/wlan` (its hash goes into the firmware area). The known
+  values stay as defaults for a phone that reports nothing. A Classic of another hardware
+  variant needs no new constants.
 - The BB10-side programs are linked with the project's own start-up code
   (`bb10/common/start.S`, `start-libc.c`) instead of start-up objects of the BlackBerry SDK.
   Every build checks its link map and fails when SDK code is linked in.
