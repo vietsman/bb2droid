@@ -20,6 +20,19 @@ static int failures;
 static uint32_t regs[0xe00 / 4];
 static unsigned int rings;
 
+static uint32_t gpio_pending;
+static uint32_t gpio_block;
+static uint32_t gpio_trigger;
+
+static uint32_t mock_gpio_info(uint32_t gpio, uint32_t info[5])
+{
+	(void)gpio;
+	info[1] = gpio_pending;
+	info[2] = gpio_block;
+	info[3] = gpio_trigger;
+	return 0;
+}
+
 static void doorbell(void)
 {
 	rings++;
@@ -166,6 +179,36 @@ int main(void)
 			CHECK(rings == before + 1);
 		}
 		q20pm_mpm_pins[57].trigger = 1;
+	}
+
+	/* GPIO wakeup status: a mapped GPIO enables its MPM interrupt from
+	 * the pending bit, and the aggregate interrupt 64 takes detect and
+	 * polarity from the last info read (block 1, trigger 2 -> 2). */
+	{
+		unsigned int before = rings;
+
+		regs[0x9d8 / 4] = 0;
+		regs[0x9d8 / 4 + 1] = 0;
+		regs[0x9e0 / 4 + 2] = 0;
+		regs[0x9e8 / 4 + 2] = 0;
+		gpio_pending = 1;
+		gpio_block = 1;
+		gpio_trigger = 2;
+		q20pm_mpmint_update_gpio_wakeup_status(&mpm, mock_gpio_info, false);
+		CHECK(q20pm_mpmint_is_enabled(&mpm, 1));
+		CHECK(regs[0x9e0 / 4 + 2] == 1);
+		CHECK(regs[0x9e8 / 4 + 2] == 0);
+		CHECK(rings == before + 1);
+
+		/* Not pending: the interrupt is disabled; block 0 trigger 2
+		 * maps to 3 (detect and polarity). */
+		gpio_pending = 0;
+		gpio_block = 0;
+		q20pm_mpmint_update_gpio_wakeup_status(&mpm, mock_gpio_info, true);
+		CHECK(!q20pm_mpmint_is_enabled(&mpm, 1));
+		CHECK(regs[0x9e0 / 4 + 2] == 1);
+		CHECK(regs[0x9e8 / 4 + 2] == 1);
+		CHECK(rings == before + 1);
 	}
 
 	if (failures) {

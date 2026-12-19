@@ -268,6 +268,45 @@ bool q20pm_mpmint_is_clear_before(uint32_t pin)
 	return (q20pm_mpm_pins[pin].trigger - 2) <= 1;
 }
 
+/*
+ * The GPIO interrupt info the platform reads for a pin
+ * (pwrMgrUtils_getGpioIntrInfo 0x14604): [1] pending, [2] block,
+ * [3] trigger.  The callback returns 0 on success.
+ */
+typedef uint32_t (*q20pm_gpio_intr_info_fn)(uint32_t gpio, uint32_t info[5]);
+
+/*
+ * HAL_mpmint_update_gpio_wakeup_status 0x1c90c: enable each mapped GPIO's
+ * MPM interrupt from its pending bit, then program the aggregate interrupt
+ * 64 from the last info read.  Interrupt 64 indexes word 2 of the mask
+ * arrays, past the two declared masks, exactly as the binary does.
+ */
+void q20pm_mpmint_update_gpio_wakeup_status(struct q20pm_mpmint *mpm,
+					   q20pm_gpio_intr_info_fn get_gpio_intr_info,
+					   bool deferred)
+{
+	static const uint8_t trigger_map[2][3] = { { 0, 2, 3 }, { 1, 3, 2 } };
+	uint32_t info[5] = { 0, 0, 0, 0, 0 };
+	uint32_t i;
+
+	for (i = 0; i < 64; i++) {
+		uint32_t gpio = q20pm_mpm_pins[i].gpio & 0xff;
+
+		if (gpio == 0xff)
+			continue;
+		if (get_gpio_intr_info(gpio, info) != 0)
+			continue;
+		if (info[1] != 0)
+			mpm->enable[i >> 5] |= 1u << (i & 0x1f);
+		else
+			mpm->enable[i >> 5] &= ~(1u << (i & 0x1f));
+	}
+	if (info[2] <= 1 && info[3] <= 2)
+		q20pm_mpmint_set_trigger(mpm, 64, trigger_map[info[2]][info[3]]);
+	if (!deferred && mpm->doorbell != NULL)
+		mpm->doorbell();
+}
+
 /* HAL_mpmint_setup_interrupts 0x1c8b0. */
 void q20pm_mpmint_setup_interrupts(struct q20pm_mpmint *mpm,
 				  const struct q20pm_mpmint_entry *entries,

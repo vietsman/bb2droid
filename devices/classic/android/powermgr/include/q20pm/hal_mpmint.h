@@ -118,4 +118,14 @@ bool q20pm_mpmint_is_gpio_supported(uint32_t gpio, uint32_t *pin);
 /* HAL_mpmint_IsClearBefore 0x1c890: the pin's trigger is 2 or 3. */
 bool q20pm_mpmint_is_clear_before(uint32_t pin);
 
+/* The GPIO interrupt info the platform reads for a pin
+ * (pwrMgrUtils_getGpioIntrInfo 0x14604): [1] pending, [2] block,
+ * [3] trigger.  Returns 0 on success. */
+typedef uint32_t (*q20pm_gpio_intr_info_fn)(uint32_t gpio, uint32_t info[5]);
+
+/* HAL_mpmint_update_gpio_wakeup_status 0x1c90c. */
+void q20pm_mpmint_update_gpio_wakeup_status(struct q20pm_mpmint *mpm,
+					   q20pm_gpio_intr_info_fn get_gpio_intr_info,
+					   bool deferred);
+
 #endif /* Q20PM_HAL_MPMINT_H */
