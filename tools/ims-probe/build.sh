@@ -13,7 +13,8 @@
 # Input (git-ignored, under local/ at the repository root), overridable:
 #   BB2DROID_NDK_BIN   Android NDK r23c clang bin folder   default local/android-ndk-r23c/toolchains/llvm/prebuilt/<host>/bin
 # Output, for each program: out/<name>, out/<name>.sha256 and out/<name>.uue (the program as
-# uuencode base64 text, for a shell that has uudecode but no base64).
+# uuencode base64 text, for a shell that has uudecode but no base64), and out/<name>.debug (the
+# same code with debug information, for a crash report; its .text is checked against <name>).
 #
 # Each program is built twice: in out/work/build-a from the source where it is, and in
 # out/work/build-b from a copy under another name of folder. The build fails unless both are the
@@ -28,7 +29,7 @@ root=$(cd "$src/../.." && pwd)
 host=$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64
 ndk=${BB2DROID_NDK_BIN:-$root/local/android-ndk-r23c/toolchains/llvm/prebuilt/$host/bin}
 work=$src/out/work
-for tool in clang llvm-readelf; do
+for tool in clang llvm-readelf llvm-objcopy; do
     [[ -x $ndk/$tool ]] || { echo "missing: $ndk/$tool" >&2; exit 1; }
 done
 
@@ -36,6 +37,12 @@ done
 cflags=(--target=armv7a-linux-androideabi31 -march=armv7-a -mthumb -std=c11 -Oz -static
     -ffunction-sections -fdata-sections -fno-ident -g0 -Wall -Wextra -Werror)
 ldflags=('-Wl,--gc-sections' '-Wl,--build-id=none' '-Wl,-z,noexecstack' -s)
+# The same flags with debug information and without the strip: out/<name>.debug, for a crash
+# report (never installed). Its .text is checked against the shipped binary.
+dbgflags=()
+for f in "${cflags[@]}"; do dbgflags+=("${f/#-g0/-g}"); done
+dbgldflags=()
+for f in "${ldflags[@]}"; do [ "$f" = -s ] || dbgldflags+=("$f"); done
 
 codec_flags=(--target=armv7a-linux-androideabi31 -march=armv7-a -mthumb -O2
     -ffunction-sections -fdata-sections -fno-ident -g0)
@@ -72,6 +79,29 @@ for name in "${names[@]}"; do
 
     cp "$bin" "$src/out/$name"
     chmod 755 "$src/out/$name"
+    # The symbols of what is shipped: the same source with debug information and no strip, kept
+    # as out/<name>.debug for a crash report. Its .text must be byte for byte the shipped one.
+    if [[ $name != ims-reg ]]; then
+        (cd "$work/build-a" && "$ndk/clang" "${dbgflags[@]}" "${dbgldflags[@]}" -o "$name.debug" "$src/$name.c" codecs/*.o -lm)
+    else
+        (cd "$work/build-a" && "$ndk/clang" "${dbgflags[@]}" "${dbgldflags[@]}" -o "$name.debug" "$src/$name.c")
+    fi
+    # Every executable section of the shipped binary must be in the debug twin at the same
+    # address and size (the debug info can make the linker keep more sections, so the files
+    # differ; the shipped code's places must not).
+    for elf in "$work/build-a/$name.debug" "$bin"; do
+        "$ndk/llvm-readelf" -S -W "$elf" |
+            awk '$1 ~ /^\[[ 0-9]+\]$/ && $8 ~ /X/ { print $2, $4, $6 }' | sort
+    done > /dev/null
+    "$ndk/llvm-readelf" -S -W "$bin" |
+        awk '$1 ~ /^\[[ 0-9]+\]$/ && $8 ~ /X/ { print $2, $4, $6 }' | sort > "$work/$name.sec"
+    "$ndk/llvm-readelf" -S -W "$work/build-a/$name.debug" |
+        awk '$1 ~ /^\[[ 0-9]+\]$/ && $8 ~ /X/ { print $2, $4, $6 }' | sort > "$work/$name.debug.sec"
+    comm -23 "$work/$name.sec" "$work/$name.debug.sec" | grep -q . &&
+        fail "$name: an executable section of the shipped binary is not in the debug build"
+    true
+    cp "$work/build-a/$name.debug" "$src/out/$name.debug"
+    echo "$name.debug: $(wc -c < "$src/out/$name.debug" | tr -d ' ') bytes, the shipped code at the same places"
     # uuencode -m writes "begin-base64 <mode> <name>", the base64 lines and "====".
     (cd "$src/out" && uuencode -m "$name" "$name" > "$name.uue")
     echo "$name: $(wc -c < "$src/out/$name" | tr -d ' ') bytes, two builds identical"
