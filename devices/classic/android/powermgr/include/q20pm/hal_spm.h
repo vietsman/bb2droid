@@ -51,6 +51,24 @@ void q20pm_spm_config_pmic_data0(struct q20pm_spm *spm, uint32_t data,
 void q20pm_spm_config_pmic_data1(struct q20pm_spm *spm, uint32_t data,
 				 uint32_t mask);
 
+/* Further SPM registers: configuration and SAW state. */
+#define Q20PM_SPM_INFO 0x04
+#define Q20PM_SPM_CFG 0x08
+#define Q20PM_SPM_SAW_STATUS0 0x0c
+#define Q20PM_SPM_SAW_STATUS1 0x10
+#define Q20PM_SPM_VCTL 0x14
+#define Q20PM_SPM_RESET 0x30
+
+void q20pm_spm_config_clk_div(struct q20pm_spm *spm, uint32_t divider);
+void q20pm_spm_config_pmic_interface(struct q20pm_spm *spm, uint32_t enable);
+void q20pm_spm_config_vctl(struct q20pm_spm *spm, uint32_t value);
+uint8_t q20pm_spm_get_vctl(struct q20pm_spm *spm);
+uint32_t q20pm_spm_get_saw_info(struct q20pm_spm *spm);
+/* The L2 block sees 23 status bits, the cores 22. */
+uint32_t q20pm_spm_get_saw_status0(struct q20pm_spm *spm, unsigned int core);
+uint32_t q20pm_spm_get_saw_status1(struct q20pm_spm *spm);
+void q20pm_spm_reset(struct q20pm_spm *spm);
+
 /*
  * The low-power-mode table (off_41518 at vaddr 0x42d20, command bytes at
  * 0x42ce0), read from the binary's data segment.  Each entry names an

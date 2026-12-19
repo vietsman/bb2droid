@@ -40,6 +40,51 @@ void q20pm_spm_config_pmic_data1(struct q20pm_spm *spm, uint32_t data,
 		(spm->regs[Q20PM_SPM_PMIC_DATA1 / 4] & 0xff00ff00u);
 }
 
+void q20pm_spm_config_clk_div(struct q20pm_spm *spm, uint32_t divider)
+{
+	spm->regs[Q20PM_SPM_CFG / 4] =
+		(divider & 0x1fu) | (spm->regs[Q20PM_SPM_CFG / 4] & 0xffffffe0u);
+}
+
+void q20pm_spm_config_pmic_interface(struct q20pm_spm *spm, uint32_t enable)
+{
+	spm->regs[Q20PM_SPM_CFG / 4] =
+		((enable & 1u) << 5) | (spm->regs[Q20PM_SPM_CFG / 4] & 0xffffffdfu);
+}
+
+void q20pm_spm_config_vctl(struct q20pm_spm *spm, uint32_t value)
+{
+	spm->regs[Q20PM_SPM_VCTL / 4] =
+		(spm->regs[Q20PM_SPM_VCTL / 4] & 0xffff0000u) | (value & 0xffffu);
+}
+
+uint8_t q20pm_spm_get_vctl(struct q20pm_spm *spm)
+{
+	return (uint8_t)spm->regs[Q20PM_SPM_VCTL / 4];
+}
+
+uint32_t q20pm_spm_get_saw_info(struct q20pm_spm *spm)
+{
+	return spm->regs[Q20PM_SPM_INFO / 4];
+}
+
+uint32_t q20pm_spm_get_saw_status0(struct q20pm_spm *spm, unsigned int core)
+{
+	uint32_t mask = core == 2 ? 0x7fffffu : 0x3fffffu;
+
+	return spm->regs[Q20PM_SPM_SAW_STATUS0 / 4] & mask;
+}
+
+uint32_t q20pm_spm_get_saw_status1(struct q20pm_spm *spm)
+{
+	return spm->regs[Q20PM_SPM_SAW_STATUS1 / 4];
+}
+
+void q20pm_spm_reset(struct q20pm_spm *spm)
+{
+	spm->regs[Q20PM_SPM_RESET / 4] |= 1u;
+}
+
 /*
  * vaddr 0x42ce0..0x42d20 of powermgr_asic_8960.so.  LPM 0 and 7 are the
  * two-byte "03 0f" sequence; 2, 3, 8 and 9 are the core shutdown

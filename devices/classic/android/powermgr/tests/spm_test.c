@@ -96,6 +96,29 @@ int main(void)
 	q20pm_spm_program_lpm(&spm, &q20pm_spm_lpms[0][1]);
 	CHECK(regs[Q20PM_SPM_CMD_RAM / 4 + 1] == 0x10010709);
 
+	/* Configuration and SAW state registers. */
+	memset(regs, 0, sizeof(regs));
+	q20pm_spm_config_clk_div(&spm, 0x15);
+	CHECK(regs[Q20PM_SPM_CFG / 4] == 0x15);
+	q20pm_spm_config_pmic_interface(&spm, 1);
+	CHECK(regs[Q20PM_SPM_CFG / 4] == 0x35);
+	q20pm_spm_config_pmic_interface(&spm, 0);
+	CHECK(regs[Q20PM_SPM_CFG / 4] == 0x15);
+	regs[Q20PM_SPM_VCTL / 4] = 0xaabbccdd;
+	q20pm_spm_config_vctl(&spm, 0x1234);
+	CHECK(regs[Q20PM_SPM_VCTL / 4] == 0xaabb1234);
+	CHECK(q20pm_spm_get_vctl(&spm) == 0x34);
+	regs[Q20PM_SPM_INFO / 4] = 0x11223344;
+	CHECK(q20pm_spm_get_saw_info(&spm) == 0x11223344);
+	regs[Q20PM_SPM_SAW_STATUS0 / 4] = 0xffffffff;
+	CHECK(q20pm_spm_get_saw_status0(&spm, 0) == 0x3fffff);
+	CHECK(q20pm_spm_get_saw_status0(&spm, 2) == 0x7fffff);
+	regs[Q20PM_SPM_SAW_STATUS1 / 4] = 0x55667788;
+	CHECK(q20pm_spm_get_saw_status1(&spm) == 0x55667788);
+	regs[Q20PM_SPM_RESET / 4] = 0;
+	q20pm_spm_reset(&spm);
+	CHECK(regs[Q20PM_SPM_RESET / 4] == 1);
+
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return EXIT_FAILURE;
