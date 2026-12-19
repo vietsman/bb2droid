@@ -88,6 +88,9 @@ changing the component.
     Android does not have, or has only an inadequate equivalent of, the first choice is to
     bring BB10's own driver behaviour over (its sequences, its register values, its state
     machine), not to reshape an Android driver into a replica of it by guesswork.
+15. **Do not stop working until the final ported Android drivers are built and on parity with
+    BB10's** - as if they were compiled for Android from the same source code as the BB10
+    drivers.
 
 ## Build
 
