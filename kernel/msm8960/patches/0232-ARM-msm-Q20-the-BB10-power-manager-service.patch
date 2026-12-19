@@ -1,0 +1,336 @@
+From df3cc7c6517fa38bc8468df31263701ee1424c5f Mon Sep 17 00:00:00 2001
+From: Alex Nguyen <alexviean@gmail.com>
+Date: Fri, 18 Dec 2026 22:54:15 -0600
+Subject: [PATCH] ARM: msm: Q20: the BB10 power manager service
+
+/dev/q20pm is the hardware service of the BB10 power manager port.  BB10's
+power manager owns the sleep policy and writes its votes into the RPM
+message page itself; on Android the kernel owns that page, so the q20pmd
+daemon places its votes through this driver instead.
+
+msm_rpm_set() writes one 32-bit word per resource, but BB10's sleep set
+votes two words for S1, SMPS3 and LDO24, so the RPM driver gains
+msm_rpm_set_raw(): the same context, selector masks, doorbell and
+acknowledge protocol, writing a payload of any size at the resource's
+offset.  WFI is not offered: halting the core belongs to the kernel's idle
+and suspend path.  Built in both Android configurations.
+---
+ arch/arm/configs/q20_android_defconfig      |  1 +
+ arch/arm/configs/q20_android_test_defconfig |  1 +
+ arch/arm/mach-msm/Kconfig                   | 11 +++
+ arch/arm/mach-msm/Makefile                  |  1 +
+ arch/arm/mach-msm/include/mach/rpm.h        |  8 ++
+ arch/arm/mach-msm/q20-powermgr.c            | 77 +++++++++++++++++++
+ arch/arm/mach-msm/rpm.c                     | 84 +++++++++++++++++++++
+ include/linux/q20pm.h                       | 36 +++++++++
+ 8 files changed, 219 insertions(+)
+ create mode 100644 arch/arm/mach-msm/q20-powermgr.c
+ create mode 100644 include/linux/q20pm.h
+
+diff --git a/arch/arm/configs/q20_android_defconfig b/arch/arm/configs/q20_android_defconfig
+index 4dfa853..5582ef4 100644
+--- a/arch/arm/configs/q20_android_defconfig
++++ b/arch/arm/configs/q20_android_defconfig
+@@ -426,6 +426,7 @@ CONFIG_Q20_INPUT=y
+ # CONFIG_Q20_FORCE_UP is not set
+ CONFIG_Q20_SMP=y
+ CONFIG_Q20_SUSPEND=y
++CONFIG_Q20_POWERMGR=y
+ CONFIG_Q20_GPU=y
+ CONFIG_MSM_KGSL=y
+ # CONFIG_MSM_KGSL_2D is not set
+diff --git a/arch/arm/configs/q20_android_test_defconfig b/arch/arm/configs/q20_android_test_defconfig
+index a69becb..deb4182 100644
+--- a/arch/arm/configs/q20_android_test_defconfig
++++ b/arch/arm/configs/q20_android_test_defconfig
+@@ -457,6 +457,7 @@ CONFIG_Q20_INPUT_LOG=y
+ # CONFIG_Q20_FORCE_UP is not set
+ CONFIG_Q20_SMP=y
+ CONFIG_Q20_SUSPEND=y
++CONFIG_Q20_POWERMGR=y
+ CONFIG_Q20_GPU=y
+ CONFIG_MSM_KGSL=y
+ # CONFIG_MSM_KGSL_2D is not set
+diff --git a/arch/arm/mach-msm/Kconfig b/arch/arm/mach-msm/Kconfig
+index 3490329..a595f3d 100644
+--- a/arch/arm/mach-msm/Kconfig
++++ b/arch/arm/mach-msm/Kconfig
+@@ -1351,6 +1351,17 @@ config Q20_SUSPEND
+ 	  handled here: a test must stay below their deadlines.  Hidden while
+ 	  the q20_defconfig initramfs is built in, like Q20_USB.
+ 
++config Q20_POWERMGR
++	bool "Q20: the BB10 power manager service (/dev/q20pm)"
++	depends on MACH_BB_CLASSIC && MSM_RPM
++	help
++	  Builds q20-powermgr.c: /dev/q20pm, the hardware service of the
++	  BB10 power manager port.  The q20pmd daemon holds BB10's sleep
++	  policy and places its resource votes in the RPM sleep set through
++	  the kernel's RPM driver instead of writing the RPM message page
++	  itself.  WFI is not offered: halting the core is the kernel's idle
++	  and suspend path.  See devices/classic/android/powermgr.
++
+ config Q20_GPU
+ 	bool "Q20: Adreno 225 bring-up after the handoff"
+ 	depends on INITRAMFS_SOURCE="" || INITRAMFS_SOURCE="/src/q20-initramfs-test/initramfs.list"
+diff --git a/arch/arm/mach-msm/Makefile b/arch/arm/mach-msm/Makefile
+index 1ecf930..237be48 100644
+--- a/arch/arm/mach-msm/Makefile
++++ b/arch/arm/mach-msm/Makefile
+@@ -342,6 +342,7 @@ obj-$(CONFIG_MACH_BB_CLASSIC) += board-q20.o
+ obj-$(CONFIG_Q20_USB) += board-q20-usb.o
+ obj-$(CONFIG_Q20_STAY_AWAKE) += board-q20-awake.o
+ obj-$(CONFIG_Q20_SUSPEND) += board-q20-suspend.o
++obj-$(CONFIG_Q20_POWERMGR) += q20-powermgr.o
+ obj-$(CONFIG_Q20_TFT_WDT) += board-q20-tft.o
+ obj-$(CONFIG_Q20_TLMM) += board-q20-tlmm.o
+ obj-$(CONFIG_Q20_WIFI) += board-q20-wifi.o
+diff --git a/arch/arm/mach-msm/include/mach/rpm.h b/arch/arm/mach-msm/include/mach/rpm.h
+index 0adb453..e738271 100644
+--- a/arch/arm/mach-msm/include/mach/rpm.h
++++ b/arch/arm/mach-msm/include/mach/rpm.h
+@@ -1066,6 +1066,13 @@ struct msm_rpm_iv_pair {
+ 	uint32_t value;
+ };
+ 
++/* A multi-word request: a resource whose payload is wider than one word. */
++struct msm_rpm_raw_pair {
++	uint32_t id;
++	uint32_t size;
++	const void *data;
++};
++
+ struct msm_rpm_notification {
+ 	struct list_head list;  /* reserved for RPM use */
+ 	struct semaphore sem;
+@@ -1131,6 +1138,7 @@ int msm_rpm_local_request_is_outstanding(void);
+ int msm_rpm_get_status(struct msm_rpm_iv_pair *status, int count);
+ int msm_rpm_set(int ctx, struct msm_rpm_iv_pair *req, int count);
+ int msm_rpm_set_noirq(int ctx, struct msm_rpm_iv_pair *req, int count);
++int msm_rpm_set_raw(int ctx, struct msm_rpm_raw_pair *req, int count);
+ 
+ static inline int msm_rpm_set_nosleep(
+ 	int ctx, struct msm_rpm_iv_pair *req, int count)
+diff --git a/arch/arm/mach-msm/q20-powermgr.c b/arch/arm/mach-msm/q20-powermgr.c
+new file mode 100644
+index 0000000..0eb2570
+--- /dev/null
++++ b/arch/arm/mach-msm/q20-powermgr.c
+@@ -0,0 +1,77 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Copyright The bb2droid Authors */
++
++/*
++ * The BB10 power manager's hardware service for the BlackBerry Classic.
++ *
++ * BB10's power manager (powermgr_asic_8960.so) is a QNX user-space process
++ * that owns the sleep policy and writes its votes into the RPM message page
++ * itself.  On Android the kernel owns that page, so this driver offers the
++ * policy the one operation it cannot do itself: placing a resource vote
++ * through the kernel's RPM driver.
++ *
++ * The q20pmd daemon (devices/classic/android/powermgr) holds the policy.
++ * WFI is not offered here: halting the core belongs to the kernel's idle and
++ * suspend path (pm-8x60.c), not to an ioctl.
++ */
++
++#include <linux/fs.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/miscdevice.h>
++#include <linux/module.h>
++#include <linux/q20pm.h>
++#include <linux/uaccess.h>
++
++#include <mach/rpm.h>
++
++#define Q20PM_RPM_MAX_SIZE 12
++
++static long q20pm_ioctl(struct file *file, unsigned int command,
++		       unsigned long argument)
++{
++	struct q20pm_rpm_pair pair;
++	struct msm_rpm_raw_pair request;
++	int context;
++
++	switch (command) {
++	case Q20PM_IOC_RPM_SET:
++		context = MSM_RPM_CTX_SET_SLEEP;
++		break;
++	case Q20PM_IOC_RPM_SET_ACTIVE:
++		context = MSM_RPM_CTX_SET_0;
++		break;
++	default:
++		return -ENOTTY;
++	}
++	if (copy_from_user(&pair, (const void __user *)argument, sizeof(pair)))
++		return -EFAULT;
++	if (pair.size > Q20PM_RPM_MAX_SIZE || (pair.size & 3) != 0)
++		return -EINVAL;
++	request.id = pair.id;
++	request.size = pair.size;
++	request.data = pair.data;
++	return msm_rpm_set_raw(context, &request, 1);
++}
++
++static const struct file_operations q20pm_fops = {
++	.owner = THIS_MODULE,
++	.unlocked_ioctl = q20pm_ioctl,
++	.llseek = no_llseek,
++};
++
++static struct miscdevice q20pm_device = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "q20pm",
++	.fops = &q20pm_fops,
++};
++
++static int __init q20pm_init(void)
++{
++	int rc = misc_register(&q20pm_device);
++
++	if (rc)
++		pr_err("q20pm: cannot register the misc device (%d)\n", rc);
++	return rc;
++}
++device_initcall(q20pm_init);
+diff --git a/arch/arm/mach-msm/rpm.c b/arch/arm/mach-msm/rpm.c
+index 1f91788..150c373 100644
+--- a/arch/arm/mach-msm/rpm.c
++++ b/arch/arm/mach-msm/rpm.c
+@@ -739,6 +739,90 @@ int msm_rpm_set_noirq(int ctx, struct msm_rpm_iv_pair *req, int count)
+ }
+ EXPORT_SYMBOL(msm_rpm_set_noirq);
+ 
++/*
++ * Writes a resource payload of size bytes at the resource's word offset,
++ * under the same locks and with the same acknowledge protocol as
++ * msm_rpm_set().  The ack readback of the shared request state is skipped
++ * (count 0): the caller gets the context and selector acknowledgements.
++ */
++static int msm_rpm_set_raw_exclusive(int ctx, struct msm_rpm_raw_pair *req,
++				    int count)
++{
++	DECLARE_COMPLETION_ONSTACK(ack);
++	unsigned long flags;
++	uint32_t ctx_mask = msm_rpm_get_ctx_mask(ctx);
++	uint32_t ctx_mask_ack = 0;
++	uint32_t sel_masks_ack[SEL_MASK_SIZE];
++	uint32_t sel_masks[SEL_MASK_SIZE] = {0};
++	uint32_t sel;
++	int i, j;
++
++	for (i = 0; i < count; i++) {
++		sel = msm_rpm_map_id_to_sel(req[i].id);
++		if (sel > msm_rpm_data.sel_last) {
++			pr_err("%s(): RPM ID %d not defined for target\n",
++				__func__, req[i].id);
++			return -EINVAL;
++		}
++		sel_masks[msm_rpm_get_sel_mask_reg(sel)] |=
++			msm_rpm_get_sel_mask(sel);
++	}
++
++	msm_rpm_request_irq_mode.req = NULL;
++	msm_rpm_request_irq_mode.count = 0;
++	msm_rpm_request_irq_mode.ctx_mask_ack = &ctx_mask_ack;
++	msm_rpm_request_irq_mode.sel_masks_ack = sel_masks_ack;
++	msm_rpm_request_irq_mode.done = &ack;
++
++	spin_lock_irqsave(&msm_rpm_lock, flags);
++	spin_lock(&msm_rpm_irq_lock);
++
++	BUG_ON(msm_rpm_request);
++	msm_rpm_request = &msm_rpm_request_irq_mode;
++
++	for (i = 0; i < count; i++) {
++		BUG_ON(target_enum(req[i].id) >= MSM_RPM_ID_LAST);
++		for (j = 0; j < req[i].size; j += 4)
++			msm_rpm_write(MSM_RPM_PAGE_REQ,
++				target_enum(req[i].id) + j / 4,
++				((const uint32_t *)req[i].data)[j / 4]);
++	}
++
++	msm_rpm_write_contiguous(MSM_RPM_PAGE_CTRL,
++		target_ctrl(MSM_RPM_CTRL_REQ_SEL_0),
++		sel_masks, msm_rpm_sel_mask_size);
++	msm_rpm_write(MSM_RPM_PAGE_CTRL,
++		target_ctrl(MSM_RPM_CTRL_REQ_CTX_0), ctx_mask);
++
++	mb();
++	msm_rpm_send_req_interrupt();
++
++	spin_unlock(&msm_rpm_irq_lock);
++	spin_unlock_irqrestore(&msm_rpm_lock, flags);
++
++	wait_for_completion(&ack);
++
++	BUG_ON((ctx_mask_ack & ~(msm_rpm_get_ctx_mask(MSM_RPM_CTX_REJECTED)))
++		!= ctx_mask);
++	BUG_ON(memcmp(sel_masks, sel_masks_ack, sizeof(sel_masks_ack)));
++
++	return (ctx_mask_ack & msm_rpm_get_ctx_mask(MSM_RPM_CTX_REJECTED))
++		? -ENOSPC : 0;
++}
++
++int msm_rpm_set_raw(int ctx, struct msm_rpm_raw_pair *req, int count)
++{
++	int rc;
++
++	if (ctx >= MSM_RPM_CTX_SET_COUNT)
++		return -EINVAL;
++	mutex_lock(&msm_rpm_mutex);
++	rc = msm_rpm_set_raw_exclusive(ctx, req, count);
++	mutex_unlock(&msm_rpm_mutex);
++	return rc;
++}
++EXPORT_SYMBOL(msm_rpm_set_raw);
++
+ /*
+  * Issue a resource request to RPM to clear resource values.  Once the
+  * values are cleared, the resources revert back to their default values
+diff --git a/include/linux/q20pm.h b/include/linux/q20pm.h
+new file mode 100644
+index 0000000..64b4d2f
+--- /dev/null
++++ b/include/linux/q20pm.h
+@@ -0,0 +1,36 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Copyright The bb2droid Authors */
++#ifndef _LINUX_Q20PM_H
++#define _LINUX_Q20PM_H
++
++#include <linux/ioctl.h>
++#include <linux/types.h>
++
++/*
++ * The interface of the BB10 power manager's hardware service.
++ *
++ * BB10's power manager owns the sleep policy and writes its votes into the
++ * RPM message page itself.  On Android the kernel owns that page, so
++ * /dev/q20pm offers the policy the one operation it cannot do itself:
++ * placing a resource vote through the kernel's RPM driver.
++ */
++
++/* One RPM resource vote: the id, the payload size in bytes (a multiple of
++ * four, at most 12) and the payload words.  The RPM votes S1, SMPS3 and
++ * LDO24 as two words each. */
++struct q20pm_rpm_pair {
++	__u32 id;
++	__u32 size;
++	__u32 data[3];
++};
++
++#define Q20PM_IOC_MAGIC 'Q'
++
++/* Place a vote in the RPM sleep set, BB10's sleep context. */
++#define Q20PM_IOC_RPM_SET _IOW(Q20PM_IOC_MAGIC, 1, struct q20pm_rpm_pair)
++/* Place a vote in the active set. */
++#define Q20PM_IOC_RPM_SET_ACTIVE _IOW(Q20PM_IOC_MAGIC, 2, struct q20pm_rpm_pair)
++
++#define Q20PM_IOC_MAXNR 2
++
++#endif /* _LINUX_Q20PM_H */
+-- 
+2.56.1
+
