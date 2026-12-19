@@ -79,18 +79,12 @@ changing the component.
 11. A new dependency needs an entry in `THIRD-PARTY-NOTICES.md` in the same change.
 12. Do not weaken, skip or delete a test or a static check to make something pass.
 13. **Do not change the hardware's behaviour. Change Android's assumptions to match
-    the hardware.** The port controls Android, not the hardware: when Android expects
-    something the hardware does not do, the Android side is adapted - the kernel drivers,
-    the HALs, the framework - instead of reshaping the hardware to fit Android's
-    assumptions. Operating a device as it is (the charger within BB10's own limits, the
-    clocks needed to run Android) is not a change of its behaviour.
-14. **Port BB10's drivers before changing Android's.** When the hardware needs a behaviour
-    Android does not have, or has only an inadequate equivalent of, the first choice is to
-    bring BB10's own driver behaviour over (its sequences, its register values, its state
-    machine), not to reshape an Android driver into a replica of it by guesswork.
-15. **Do not stop working until the final ported Android drivers are built and on parity with
-    BB10's** - as if they were compiled for Android from the same source code as the BB10
-    drivers.
+    the hardware.**
+14. **Prioritize porting BB10's drivers over changing Android's drivers to replicate the
+    behaviours.**
+15. **Do not stop working until you have built the final ported Android drivers, on parity with
+    the BB10 drivers** - as if they were compiled for Android from the same source code as the
+    BB10 drivers.
 
 ## Build
 
