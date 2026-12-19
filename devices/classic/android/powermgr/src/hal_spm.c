@@ -90,12 +90,36 @@ void q20pm_spm_program_lpm(struct q20pm_spm *spm, const struct q20pm_spm_lpm *lp
 	uint32_t i;
 
 	for (i = 0; i < lpm->length; i++) {
-		uint32_t byte = q20pm_spm_commands[lpm->command + i];
+		uint32_t byte = spm->commands[lpm->command + i];
 		uint32_t lane = i & 3;
 		uint32_t mask = 0x7fu << (lane * 8);
 		volatile uint32_t *word =
 			&spm->regs[(Q20PM_SPM_CMD_RAM / 4) + (i >> 2)];
 
 		*word = (*word & ~mask) | ((byte & 0x7fu) << (lane * 8));
+	}
+}
+
+void q20pm_spm_init(struct q20pm_spm *spm, volatile uint32_t *regs)
+{
+	uint32_t i;
+
+	spm->regs = regs;
+	for (i = 0; i < sizeof(spm->commands); i++)
+		spm->commands[i] = q20pm_spm_commands[i];
+}
+
+void q20pm_spm_set_rpm_handshake_mode(struct q20pm_spm *spm,
+				      unsigned int core, uint32_t mode)
+{
+	uint32_t value = mode == 1 ? 3 : 7;
+	size_t count = q20pm_spm_lpm_count(core);
+	size_t i;
+
+	for (i = 0; i < count; i++) {
+		const struct q20pm_spm_lpm *lpm = &q20pm_spm_lpms[core][i];
+
+		if (lpm->length != 0)
+			spm->commands[lpm->command + lpm->patch_offset] = (uint8_t)value;
 	}
 }

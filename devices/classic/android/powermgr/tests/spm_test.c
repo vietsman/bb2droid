@@ -30,6 +30,8 @@ static void reset(uint32_t value)
 
 int main(void)
 {
+	q20pm_spm_init(&spm, regs);
+
 	/* Enable only touches bit 0. */
 	reset(0xdeadbeef);
 	q20pm_spm_enable(&spm, 0);
@@ -80,6 +82,19 @@ int main(void)
 	CHECK(regs[Q20PM_SPM_CMD_RAM / 4 + 1] == 0x10010309);
 	CHECK(regs[Q20PM_SPM_CMD_RAM / 4 + 2] == 0x240c3054);
 	CHECK(regs[Q20PM_SPM_CMD_RAM / 4 + 3] == 0x00000f30);
+
+	/* RPM handshake mode patches the command byte of every LPM of the
+	 * core, and only that core. */
+	q20pm_spm_set_rpm_handshake_mode(&spm, 0, 1);
+	CHECK(spm.commands[0x02 + 5] == 3);
+	CHECK(spm.commands[0x10 + 5] == 3);
+	q20pm_spm_set_rpm_handshake_mode(&spm, 0, 0);
+	CHECK(spm.commands[0x02 + 5] == 7);
+	CHECK(spm.commands[0x10 + 5] == 7);
+	CHECK(spm.commands[0x1f] == 0x03);
+	memset(regs, 0, sizeof(regs));
+	q20pm_spm_program_lpm(&spm, &q20pm_spm_lpms[0][1]);
+	CHECK(regs[Q20PM_SPM_CMD_RAM / 4 + 1] == 0x10010709);
 
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

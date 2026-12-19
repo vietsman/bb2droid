@@ -17,7 +17,13 @@
 
 struct q20pm_spm {
 	volatile uint32_t *regs;
+	/* Mutable copy of the command bytes: the RPM handshake mode patches
+	 * them before they are programmed into the command RAM. */
+	uint8_t commands[0x40];
 };
+
+/* Copy the BB10 command bytes into the block. */
+void q20pm_spm_init(struct q20pm_spm *spm, volatile uint32_t *regs);
 
 /* Register offsets in the SPM block. */
 #define Q20PM_SPM_CTL 0x20
@@ -74,5 +80,12 @@ size_t q20pm_spm_lpm_count(unsigned int core);
  * masked to 7 bits.
  */
 void q20pm_spm_program_lpm(struct q20pm_spm *spm, const struct q20pm_spm_lpm *lpm);
+
+/*
+ * HAL_spm_Set_RPM_HandshakeMode 0x1d8b8: for every LPM of the core, patch
+ * the command byte at its patch offset with 3 (mode 1) or 7 (mode 0).
+ */
+void q20pm_spm_set_rpm_handshake_mode(struct q20pm_spm *spm,
+				      unsigned int core, uint32_t mode);
 
 #endif /* Q20PM_HAL_SPM_H */
