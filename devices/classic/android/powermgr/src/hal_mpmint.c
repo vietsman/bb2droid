@@ -216,3 +216,54 @@ void q20pm_mpmint_init_all(struct q20pm_mpmint *mpm)
 	q20pm_mpmint_all_disable(mpm);
 	q20pm_mpmint_all_clear(mpm);
 }
+
+/* HAL_mpmint_GetNumber 0x1c7a4 and HAL_mpmint_GetNumberPhysical 0x1c7aa. */
+uint32_t q20pm_mpmint_get_number(void)
+{
+	return 64;
+}
+
+/* HAL_mpmint_IsSupported 0x1c7b0. */
+bool q20pm_mpmint_is_supported(uint32_t interrupt)
+{
+	return interrupt <= 0x3f;
+}
+
+/*
+ * HAL_mpmint_IsGpio 0x1c80c: the GPIO byte of a pin, 0xff meaning none.
+ * The binary does not bounds-check the pin; the port does.
+ */
+bool q20pm_mpmint_is_gpio(uint32_t pin, uint32_t *gpio)
+{
+	uint32_t value;
+
+	if (pin >= 64)
+		return false;
+	value = q20pm_mpm_pins[pin].gpio & 0xff;
+	if (value == 0xff)
+		return false;
+	*gpio = value;
+	return true;
+}
+
+/* HAL_mpmint_IsGpioSupported 0x1c7de: find the pin carrying a GPIO. */
+bool q20pm_mpmint_is_gpio_supported(uint32_t gpio, uint32_t *pin)
+{
+	uint32_t i;
+
+	for (i = 0; i < 64; i++) {
+		if ((q20pm_mpm_pins[i].gpio & 0xff) == gpio) {
+			*pin = i;
+			return true;
+		}
+	}
+	return false;
+}
+
+/* HAL_mpmint_IsClearBefore 0x1c890: trigger 2 or 3. */
+bool q20pm_mpmint_is_clear_before(uint32_t pin)
+{
+	if (pin >= 64)
+		return false;
+	return (q20pm_mpm_pins[pin].trigger - 2) <= 1;
+}

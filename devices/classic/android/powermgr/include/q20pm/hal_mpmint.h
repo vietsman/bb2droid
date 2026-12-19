@@ -84,4 +84,17 @@ extern const struct q20pm_mpm_pin q20pm_mpm_pins[64];
 /* HAL_mpmint_Init 0x1c760: apply every pin's trigger, disable and clear. */
 void q20pm_mpmint_init_all(struct q20pm_mpmint *mpm);
 
+/* HAL_mpmint_GetNumber 0x1c7a4 / GetNumberPhysical 0x1c7aa: 64. */
+uint32_t q20pm_mpmint_get_number(void);
+
+/* HAL_mpmint_IsSupported 0x1c7b0: interrupt <= 0x3f. */
+bool q20pm_mpmint_is_supported(uint32_t interrupt);
+
+/* HAL_mpmint_IsGpio 0x1c80c / IsGpioSupported 0x1c7de, over the pin map. */
+bool q20pm_mpmint_is_gpio(uint32_t pin, uint32_t *gpio);
+bool q20pm_mpmint_is_gpio_supported(uint32_t gpio, uint32_t *pin);
+
+/* HAL_mpmint_IsClearBefore 0x1c890: the pin's trigger is 2 or 3. */
+bool q20pm_mpmint_is_clear_before(uint32_t pin);
+
 #endif /* Q20PM_HAL_MPMINT_H */

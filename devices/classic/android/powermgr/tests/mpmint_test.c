@@ -131,6 +131,21 @@ int main(void)
 		}
 	}
 
+	/* Small accessors over the pin map. */
+	CHECK(q20pm_mpmint_get_number() == 64);
+	CHECK(q20pm_mpmint_is_supported(0x3f));
+	CHECK(!q20pm_mpmint_is_supported(0x40));
+	{
+		uint32_t gpio = 0;
+		uint32_t pin = 0;
+
+		CHECK(q20pm_mpmint_is_gpio(1, &gpio) && gpio == (5166u & 0xff));
+		CHECK(!q20pm_mpmint_is_gpio(0, &gpio));
+		CHECK(q20pm_mpmint_is_gpio_supported(5166u & 0xff, &pin) && pin == 1);
+		CHECK(q20pm_mpmint_is_clear_before(0));
+		CHECK(!q20pm_mpmint_is_clear_before(57));
+	}
+
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return EXIT_FAILURE;
