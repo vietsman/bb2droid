@@ -48,4 +48,57 @@ int q20pm_rpm_set_ack_parameters(struct q20pm_rpm_message *message,
 				uint32_t set, uint32_t ack,
 				const uint32_t selectors[3]);
 
+/*
+ * RPM message queue, ported from RPM_Wire_SendFromQueue 0x3148c and
+ * RPM_Wire_CollectAcknowledgements 0x31510.
+ *
+ * Nodes are queued between head and tail; send marks them state 1 and
+ * rings the RPM, collect turns them state 2 once the RPM's ack
+ * selectors cover their resource, then clears the ack.
+ */
+enum q20pm_rpm_node_state {
+	Q20PM_RPM_NODE_PENDING = 0,
+	Q20PM_RPM_NODE_SENT = 1,
+	Q20PM_RPM_NODE_ACKED = 2,
+};
+
+struct q20pm_rpm_node {
+	struct q20pm_rpm_node *next; /* [0] */
+	uint32_t state;             /* [1] */
+	uint32_t set;               /* [4] */
+	uint32_t resource;          /* [5] */
+	uint32_t size;              /* [6] */
+	const void *data;           /* [8] */
+};
+
+struct q20pm_rpm_queue {
+	struct q20pm_rpm_node *head; /* +0x10 */
+	struct q20pm_rpm_node *tail; /* +0x14 */
+};
+
+struct q20pm_rpm_wire_ops {
+	int (*set_resource_request)(uint32_t set, uint32_t resource,
+				    uint32_t size, const void *data);
+	int (*set_request_parameters)(uint32_t set, uint32_t request,
+				      const uint32_t selectors[3]);
+	int (*send_msg_interrupt)(uint32_t set);
+	int (*get_ack_parameters)(uint32_t set, uint32_t *ack,
+				  uint32_t selectors[3]);
+	int (*set_ack_parameters)(uint32_t set, uint32_t ack,
+				  const uint32_t selectors[3]);
+};
+
+/* RPMUtil_SetResourceInd: set the resource's bit in the selector words. */
+void q20pm_rpm_set_resource_ind(uint32_t resource, uint32_t selectors[3]);
+
+void q20pm_rpm_wire_send_from_queue(struct q20pm_rpm_queue *queue,
+				   const struct q20pm_rpm_wire_ops *ops,
+				   uint32_t change_request);
+
+/* Returns 0 when the ack was collected and cleared, 2 when a queued node
+ * names an out-of-range resource, -1 when the RPM ack could not be read
+ * or written. */
+int q20pm_rpm_wire_collect_acknowledgements(struct q20pm_rpm_queue *queue,
+					   const struct q20pm_rpm_wire_ops *ops);
+
 #endif /* Q20PM_RPM_H */

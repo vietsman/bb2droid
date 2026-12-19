@@ -40,9 +40,9 @@ $(BUILD)/actions_test: src/actions.c src/lpr.c tests/actions_test.c include/q20p
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ src/actions.c src/lpr.c tests/actions_test.c
 
-$(BUILD)/rpm_test: src/rpm_resources.c tests/rpm_test.c include/q20pm/rpm.h
+$(BUILD)/rpm_test: src/rpm_resources.c src/rpm_wire.c tests/rpm_test.c include/q20pm/rpm.h
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -o $@ src/rpm_resources.c tests/rpm_test.c
+	$(CC) $(CFLAGS) -o $@ src/rpm_resources.c src/rpm_wire.c tests/rpm_test.c
 
 test: $(TESTS)
 	./$(BUILD)/lpr_test
