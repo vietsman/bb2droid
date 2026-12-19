@@ -81,6 +81,10 @@ int main(void)
 	q20pm_mpmint_all_clear(&mpm);
 	CHECK(regs[0x9f0 / 4] == 0xffffffff && regs[0x9f0 / 4 + 1] == 0xffffffff);
 
+	/* The MPM timer is read stably. */
+	regs[0x24 / 4] = 0x12345678;
+	CHECK(q20pm_mpm_get_sclk_count(&mpm) == 0x12345678);
+
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);
 		return EXIT_FAILURE;

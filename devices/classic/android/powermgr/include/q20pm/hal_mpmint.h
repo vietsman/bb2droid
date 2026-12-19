@@ -27,6 +27,7 @@ struct q20pm_mpmint {
 	volatile uint32_t *polarity; /* +0x9e8 */
 	volatile uint32_t *clear;    /* +0x9f0 */
 	volatile uint32_t *wakeup;   /* +0xdf8 */
+	volatile uint32_t *sclk_count; /* +0x24 */
 	void (*doorbell)(void);
 };
 
@@ -50,5 +51,8 @@ void q20pm_mpmint_mask_clear(struct q20pm_mpmint *mpm, uint32_t index,
 void q20pm_mpmint_all_enable(struct q20pm_mpmint *mpm);
 void q20pm_mpmint_all_disable(struct q20pm_mpmint *mpm);
 void q20pm_mpmint_all_clear(struct q20pm_mpmint *mpm);
+
+/* HAL_mpm_GetCurrentSclkCount 0x1c398: the MPM timer, read stably. */
+uint32_t q20pm_mpm_get_sclk_count(struct q20pm_mpmint *mpm);
 
 #endif /* Q20PM_HAL_MPMINT_H */

@@ -12,6 +12,7 @@ void q20pm_mpmint_init(struct q20pm_mpmint *mpm, volatile uint32_t *base,
 	mpm->polarity = base + 0x9e8 / 4;
 	mpm->clear = base + 0x9f0 / 4;
 	mpm->wakeup = base + 0xdf8 / 4;
+	mpm->sclk_count = base + 0x24 / 4;
 	mpm->doorbell = doorbell;
 }
 
@@ -112,4 +113,18 @@ void q20pm_mpmint_all_clear(struct q20pm_mpmint *mpm)
 		mpm->clear[i] = 0xffffffffu;
 	if (mpm->doorbell != NULL)
 		mpm->doorbell();
+}
+
+/*
+ * HAL_mpm_GetCurrentSclkCount 0x1c398: read the MPM timer at block + 0x24
+ * until two consecutive reads agree, so a tick boundary cannot return a
+ * torn value.
+ */
+uint32_t q20pm_mpm_get_sclk_count(struct q20pm_mpmint *mpm)
+{
+	uint32_t value = *mpm->sclk_count;
+
+	while (*mpm->sclk_count != value)
+		value = *mpm->sclk_count;
+	return value;
 }

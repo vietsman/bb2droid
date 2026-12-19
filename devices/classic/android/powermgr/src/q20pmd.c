@@ -208,17 +208,18 @@ int main(int argc, char **argv)
 	}
 
 	for (i = 0; i < 3; i++) {
-		daemon.spm[i].regs = daemon.shadow[i];
 		if (daemon.apply && addresses[i] != 0) {
 			if (q20pm_mmio_open(&daemon.mmio[i], "/dev/mem", addresses[i], 0x100) != 0) {
 				fprintf(stderr, "q20pmd: cannot map SPM block %u at 0x%lx: %s\n",
 					i, (unsigned long)addresses[i], strerror(errno));
 				return EXIT_FAILURE;
 			}
-			daemon.spm[i].regs = daemon.mmio[i].base;
+			q20pm_spm_init(&daemon.spm[i], daemon.mmio[i].base);
 			daemon.mapped[i] = 1;
-		} else if (daemon.apply) {
-			fprintf(stderr, "q20pmd: SPM block %u has no address, writes are discarded\n", i);
+		} else {
+			q20pm_spm_init(&daemon.spm[i], daemon.shadow[i]);
+			if (daemon.apply)
+				fprintf(stderr, "q20pmd: SPM block %u has no address, writes are discarded\n", i);
 		}
 	}
 

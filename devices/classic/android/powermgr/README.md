@@ -55,10 +55,12 @@ providers, action addresses and flags, and the 16 composite sleep-set
 recipes.  `src/bb10_build.c` instantiates that inventory as engine
 objects and resolves each recipe's components by name.
 
-Ported from the hardware HAL so far: the SPM register operations
-(`src/hal_spm.c`, control, low-power mode, PMIC data words).  The MPM
-HAL of this build is a set of empty stubs - the RPM programs the MPM
-from the request page - so there is nothing to port there.
+Ported from the hardware HAL so far: the SPM register operations and
+low-power-mode tables (`src/hal_spm.c`), and the MPM interrupt
+controller with the MPM timer read (`src/hal_mpmint.c`).  The MPM
+sleep-mode configuration setters of this build are empty stubs - the
+RPM programs the MPM from the request page - while `HAL_mpm_Init` only
+stores its config pointer.
 
 The daemon `q20pmd` loads the inventory and runs the sleep loop; it is a
 dry run unless `--apply` is given, and the RPM and WFI platform calls are
