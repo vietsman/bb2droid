@@ -6,7 +6,7 @@ BUILD := build
 
 TESTS := $(BUILD)/lpr_test $(BUILD)/engine_test $(BUILD)/cycle_test $(BUILD)/modes_test $(BUILD)/spm_test $(BUILD)/build_test $(BUILD)/mpmint_test $(BUILD)/actions_test $(BUILD)/rpm_test $(BUILD)/sleep_test $(BUILD)/platform_test
 
-all: $(TESTS)
+all: $(TESTS) $(BUILD)/q20pmd
 
 $(BUILD)/lpr_test: src/lpr.c tests/lpr_test.c include/q20pm/lpr.h
 	@mkdir -p $(BUILD)
@@ -51,6 +51,10 @@ $(BUILD)/sleep_test: src/sleep.c src/solver.c src/lpr.c tests/sleep_test.c inclu
 $(BUILD)/platform_test: src/platform_android.c tests/platform_test.c include/q20pm/platform.h include/q20pm/lpr.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ src/platform_android.c tests/platform_test.c
+
+$(BUILD)/q20pmd: src/q20pmd.c src/sleep.c src/solver.c src/lpr.c src/bb10_modes.c src/bb10_build.c src/actions.c src/hal_spm.c src/platform_android.c $(wildcard include/q20pm/*.h)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -o $@ src/q20pmd.c src/sleep.c src/solver.c src/lpr.c src/bb10_modes.c src/bb10_build.c src/actions.c src/hal_spm.c src/platform_android.c
 
 test: $(TESTS)
 	./$(BUILD)/lpr_test

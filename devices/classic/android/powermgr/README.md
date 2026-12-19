@@ -18,7 +18,16 @@ The reconstruction notes and the port plan are in
 |---|---|
 | `include/q20pm/lpr.h` | The LPR/LPRM model and registry API |
 | `src/lpr.c` | Latency and power evaluation, registry policy |
-| `tests/lpr_test.c` | Host test of the engine |
+| `src/solver.c` | The legacy sleep solver |
+| `src/actions.c` | The 24 sleep-mode actions |
+| `src/hal_spm.c`, `src/hal_mpmint.c` | SPM and MPM interrupt HAL |
+| `src/bb10_modes.c` | The extracted BB10 mode inventory |
+| `src/bb10_build.c` | Inventory to engine objects, action binding |
+| `src/sleep.c` | The sleep decision loop |
+| `src/rpm_resources.c`, `src/rpm_wire.c` | RPM accessors, parameters and wire |
+| `src/platform_android.c` | /dev/mem MMIO and the MPM tick |
+| `src/q20pmd.c` | The daemon (dry run by default) |
+| `tests/` | Host tests, one per module |
 
 ## Build and test
 
@@ -51,7 +60,8 @@ Ported from the hardware HAL so far: the SPM register operations
 HAL of this build is a set of empty stubs - the RPM programs the MPM
 from the request page - so there is nothing to port there.
 
-Not yet ported: the action functions behind the recorded addresses
-(they are unanalysed code in the image and cannot be decompiled with the
-current tooling), the RPM message-queue platform layer, and the Android
-service around it.
+The daemon `q20pmd` loads the inventory and runs the sleep loop; it is a
+dry run unless `--apply` is given, and the RPM and WFI platform calls are
+logged as needing the kernel glue.  Not yet ported: the SPM low-power
+command tables (data that the current provider cannot read) and the
+kernel-side glue that supplies RPM and idle callout access.
