@@ -123,19 +123,20 @@ int main(void)
 	CHECK(out.modes[1] == &light);
 	CHECK(out.backoff == 0);
 
-	for (i = 0; i < out.count; i++) {
-		q20pm_mode_enter(out.modes[i], remaining);
-		remaining = out.modes[i]->duration;
-	}
-	for (i = out.count; i-- > 0;)
+	/* BB10 flow: enter every mode of the set, reverse it, then iterate
+	 * it again to exit. */
+	q20pm_modes_enter_and_reverse(out.modes, out.count, remaining);
+	for (i = 0; i < out.count; i++)
 		q20pm_mode_exit(out.modes[i]);
 
 	trace[trace_len] = '\0';
 	CHECK(strcmp(trace, "ABCcba") == 0);
-	/* Each action saw less time than the one before it. */
+	/* Every action saw less than the full duration, and inside the
+	 * two-component mode each one less than the previous. */
 	CHECK(duration_count == 3);
-	CHECK(durations[0] < 1000 && durations[0] > durations[1] &&
-	      durations[1] > durations[2]);
+	CHECK(durations[0] < 1000);
+	CHECK(durations[1] < durations[0]);
+	CHECK(durations[2] < 1000);
 
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

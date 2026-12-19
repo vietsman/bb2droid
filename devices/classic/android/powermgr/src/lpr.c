@@ -457,3 +457,23 @@ void q20pm_mode_exit(struct q20pm_mode *mode)
 		mode->entered[i] = NULL;
 	}
 }
+
+/*
+ * sleep_modes_enter_and_reverse 0x1a47a: enter every mode of the set,
+ * then reverse the set in place (the binary swaps the list's next links
+ * and its head/tail at +8/+12).
+ */
+void q20pm_modes_enter_and_reverse(struct q20pm_mode **modes, size_t count,
+				   q20pm_tick_t duration)
+{
+	size_t i;
+
+	for (i = 0; i < count; i++)
+		q20pm_mode_enter(modes[i], duration);
+	for (i = 0; i < count / 2; i++) {
+		struct q20pm_mode *swap = modes[i];
+
+		modes[i] = modes[count - 1 - i];
+		modes[count - 1 - i] = swap;
+	}
+}

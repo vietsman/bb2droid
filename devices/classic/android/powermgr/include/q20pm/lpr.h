@@ -166,6 +166,14 @@ int32_t q20pm_mode_power(struct q20pm_mode *mode, uint32_t x, uint32_t level);
 void q20pm_mode_enter(struct q20pm_mode *mode, q20pm_tick_t duration);
 void q20pm_mode_exit(struct q20pm_mode *mode);
 
+/*
+ * Enter every mode of a sleep set with the same duration, then reverse
+ * the set in place so iterating it again exits the modes in the right
+ * order (sleep_modes_enter_and_reverse 0x1a47a).
+ */
+void q20pm_modes_enter_and_reverse(struct q20pm_mode **modes, size_t count,
+				   q20pm_tick_t duration);
+
 struct q20pm_registry;
 
 struct q20pm_lpr {
