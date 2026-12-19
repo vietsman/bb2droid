@@ -4,7 +4,7 @@ CC ?= cc
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O2 -Iinclude
 BUILD := build
 
-TESTS := $(BUILD)/lpr_test $(BUILD)/engine_test $(BUILD)/cycle_test $(BUILD)/modes_test $(BUILD)/spm_test $(BUILD)/build_test $(BUILD)/mpmint_test $(BUILD)/actions_test $(BUILD)/rpm_test $(BUILD)/sleep_test $(BUILD)/platform_test
+TESTS := $(BUILD)/lpr_test $(BUILD)/engine_test $(BUILD)/cycle_test $(BUILD)/modes_test $(BUILD)/spm_test $(BUILD)/build_test $(BUILD)/mpmint_test $(BUILD)/actions_test $(BUILD)/rpm_test $(BUILD)/sleep_test $(BUILD)/platform_test $(BUILD)/rpm_sleep_test
 
 all: $(TESTS) $(BUILD)/q20pmd
 
@@ -52,6 +52,10 @@ $(BUILD)/platform_test: src/platform_android.c tests/platform_test.c include/q20
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ src/platform_android.c tests/platform_test.c
 
+$(BUILD)/rpm_sleep_test: src/rpm_sleep.c src/rpm_resources.c tests/rpm_sleep_test.c include/q20pm/rpm_sleep.h include/q20pm/rpm.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -o $@ src/rpm_sleep.c src/rpm_resources.c tests/rpm_sleep_test.c
+
 $(BUILD)/q20pmd: src/q20pmd.c src/sleep.c src/solver.c src/lpr.c src/bb10_modes.c src/bb10_build.c src/actions.c src/hal_spm.c src/platform_android.c $(wildcard include/q20pm/*.h)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ src/q20pmd.c src/sleep.c src/solver.c src/lpr.c src/bb10_modes.c src/bb10_build.c src/actions.c src/hal_spm.c src/platform_android.c
@@ -68,6 +72,7 @@ test: $(TESTS)
 	./$(BUILD)/rpm_test
 	./$(BUILD)/sleep_test
 	./$(BUILD)/platform_test
+	./$(BUILD)/rpm_sleep_test
 
 clean:
 	rm -rf $(BUILD)
